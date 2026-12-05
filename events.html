@@ -302,6 +302,7 @@
       <a href="events.html" class="active" aria-current="page">Events</a>
       <a href="concurrency.html">Concurrency</a>
       <a href="commitment.html">Commitments</a>
+      <a href="safeblocks.html">SafeBlocks</a>
       <a href="std.html">Library</a>
       <a href="web.html">Web</a>
       <a href="gui.html">GUI</a>
@@ -371,7 +372,7 @@
           Vela has no default constructor that always runs.</li>
       </ul>
       <p>
-        One problem led to this idea. <a href="index.html#shared">Shared fields</a> can count how often
+        One problem led to this idea. <a href="vela.html#shared">Shared fields</a> can count how often
         <code>X.new(…)</code> is called, but not how many values of <code>X</code> exist. A literal skips
         <code>new</code>, a copy makes a second value without calling anything, and nothing runs when a value goes away.
         Events on a shape's own life, <code>oninit</code> and <code>ondrop</code>, answer that problem
@@ -829,8 +830,8 @@ record.paused       <span class="comment">; true or false</span></code></pre>
       <h3 id="regions">Memory inside an event</h3>
       <p>
         <span class="badge b-sugg">Suggestion</span> Each run of an event is its own block, so it gets a
-        <a href="index.html#default-region">default region</a> that is freed at its <code>fi</code>, like any
-        <a href="index.html#blocks"><code>block</code></a>. An event can't keep anything it allocates unless it stores
+        <a href="vela.html#default-region">default region</a> that is freed at its <code>fi</code>, like any
+        <a href="vela.html#blocks"><code>block</code></a>. An event can't keep anything it allocates unless it stores
         it in something that lives longer (a shared field in a static region, if Vela expands
         <a href="future.html#global-region-extras"><code>global</code> regions</a>).
       </p>

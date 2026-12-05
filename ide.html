@@ -280,6 +280,7 @@
       <a href="events.html">Events</a>
       <a href="concurrency.html">Concurrency</a>
       <a href="commitment.html">Commitments</a>
+      <a href="safeblocks.html">SafeBlocks</a>
       <a href="std.html">Library</a>
       <a href="web.html">Web</a>
       <a href="gui.html">GUI</a>
@@ -459,7 +460,7 @@ Press Ctrl+C to stop.</pre>
         <div class="card">
           <h4>Errors as you type</h4>
           <p>The compiler's error is underlined in place, marked in the gutter, explained on hover, and listed under
-            Problems. <kbd>F8</kbd> jumps to it. A <a href="index.html#warnings">warning</a>, something the program
+            Problems. <kbd>F8</kbd> jumps to it. A <a href="vela.html#warnings">warning</a>, something the program
             may not mean though it builds, is marked the same way in the warning color.</p>
         </div>
         <div class="card">
@@ -488,12 +489,12 @@ Press Ctrl+C to stop.</pre>
             <code>str</code> after a number's, a bool's, text's, an array's, a slice's, a tuple's, a pointer's, or a
             <code>maybe</code>'s, which fills in <code>str() at r</code>, and
             <code>copy</code> after a value holding text, a slice, or a pointer, and <code>type</code> after every value's
-            (which hovers with what <a href="index.html#type-of"><code>x.type</code></a> reads); <code>int</code> and <code>float</code>
+            (which hovers with what <a href="vela.html#type-of"><code>x.type</code></a> reads); <code>int</code> and <code>float</code>
             after a <code>scan</code>'s prompt, the two numbers that form reads; the cases still missing after
             <code>case</code> and <code>case Kind.</code>, including <code>{value}</code>,
             <code>none</code>, and <code>failure e</code> (the variants of
-            <a href="index.html#reading-numbers"><code>ParseError</code></a> and
-            <a href="index.html#reading-input"><code>InputError</code></a> among them, which no file declares);
+            <a href="vela.html#reading-numbers"><code>ParseError</code></a> and
+            <a href="vela.html#reading-input"><code>InputError</code></a> among them, which no file declares);
             the case forms that fit after <code>is</code> (a tuple's names among them); the regions
             visible after <code>@</code>, and the ones <code>new</code>, <code>scan</code>, or <code>copy</code> can allocate in after <code>new@</code>, <code>scan(…)@</code>,
             <code>copy()@</code>, and a <code>new</code>'s, <code>scan</code>'s, or <code>copy</code>'s <code>at</code>, or as the argument for a task's <code>region</code> parameter; and
@@ -524,11 +525,11 @@ Press Ctrl+C to stop.</pre>
             member, with <code>alters</code> after its <code>priv</code>; a shape's also offers <code>read</code>,
             with <code>flex</code>, <code>read</code>, and <code>new</code> after <code>shared</code> (a kind's, only
             <code>new</code>). After a shape's name and a dot, <code>Point.</code>, its
-            <a href="index.html#shared">shared fields</a> and <a href="index.html#shared-methods">shared methods</a> are
+            <a href="vela.html#shared">shared fields</a> and <a href="vela.html#shared-methods">shared methods</a> are
             offered, and after a value's name its fields and methods, with the default methods it has from the
-            <a href="index.html#patterns">patterns</a> it follows; after a type's <code>:</code> in <code>&lt; &gt;</code>,
+            <a href="vela.html#patterns">patterns</a> it follows; after a type's <code>:</code> in <code>&lt; &gt;</code>,
             the five words and the patterns; after a kind's name its variants (with those it has from the kinds it
-            <a href="index.html#kind-imitation">imitates</a>) and shared methods, never after a value's name or in a literal;
+            <a href="vela.html#kind-imitation">imitates</a>) and shared methods, never after a value's name or in a literal;
             a shared field hovers as <code>shared flex made: int</code>, saying who may change it, and a shared method
             as <code>shared new(x: int) -&gt; Point</code>, colored as a method where it is declared and called. In a task's or a method's parameters, where a name goes,
             <code>flex</code> and <code>flex&amp;</code>, which make the parameter the task's own copy to change, or
@@ -571,7 +572,7 @@ Press Ctrl+C to stop.</pre>
             <code>fi</code>, <code>else</code>, <code>case</code>, or <code>}</code> lines it up with its block. An
             <code>else when</code> lines up as its <code>else</code> does and indents its own block, since one
             <code>fi</code> closes the whole chain. A <code>match</code> or a <code>when</code>
-            <a href="index.html#choices">used as a value</a> opens its block wherever it is written, so
+            <a href="vela.html#choices">used as a value</a> opens its block wherever it is written, so
             <code>fixed area = match s</code> takes its cases at the <code>fixed</code>'s own level. A line that closes
             every block it opens, as a one-line plan B does, opens none of them. Blocks, a method's
             among them, fold from the gutter.</p>
@@ -808,7 +809,7 @@ Press Ctrl+C to stop.</pre>
       </div>
       <p>
         Vela Studio marks every mistake the compiler finds in a file, each under the word it is about, and lists
-        them all in Problems (see <a href="index.html#limits">Current Limits</a>). The line a mistake is on is the
+        them all in Problems (see <a href="vela.html#limits">Current Limits</a>). The line a mistake is on is the
         only one left without types, so hover, completion, and Go to Definition keep working around it. Ideas for
         what comes next are in <a href="future.html">Future Directions</a>.
       </p>

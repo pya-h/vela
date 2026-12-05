@@ -297,6 +297,7 @@
       <a href="events.html">Events</a>
       <a href="concurrency.html">Concurrency</a>
       <a href="commitment.html">Commitments</a>
+      <a href="safeblocks.html">SafeBlocks</a>
       <a href="std.html">Library</a>
       <a href="web.html">Web</a>
       <a href="gui.html">GUI</a>
@@ -313,7 +314,7 @@
   <main>
     <p>
       This page is the long guide to Vela's memory model. The language reference has the short version in
-      <a href="index.html#regions">Memory and Regions</a>; this page explains the idea behind it, answers
+      <a href="vela.html#regions">Memory and Regions</a>; this page explains the idea behind it, answers
       <a href="#needs">which types need a region and which don't</a>, walks through using it step by step, lists what it
       can't do yet (with a workaround for each), and collects ideas for where it could go.
       Every complete program on this page compiles and prints the output shown below it; the shorter pieces marked
@@ -442,7 +443,7 @@
         <li><strong>No leaks past a block.</strong> Every way out of a block frees its regions: its <code>fi</code>, the
           end of a plan B block, and a <code>&lt;-</code> from anywhere inside it.</li>
         <li><strong>No null pointers.</strong> A <code>^T@r</code> always points to something; one that may be missing is
-          a <code>maybe ^T@r</code>, which must be checked before use (see <a href="index.html#maybe">Maybe and Errors</a>).</li>
+          a <code>maybe ^T@r</code>, which must be checked before use (see <a href="vela.html#maybe">Maybe and Errors</a>).</li>
         <li><strong>No hidden costs.</strong> No garbage collector, no reference counts, and no run-time checks when a
           pointer is used.</li>
       </ul>
@@ -467,7 +468,7 @@
             <li>Lifetimes are blocks you can see, named in types you can read</li>
             <li>Few rules to learn; no lifetime annotations beyond a region's name</li>
             <li>Tasks that only read are generic over regions for free (no extra argument), as they are over the types
-              they take (<a href="index.html#generics">Types a declaration takes</a>)</li>
+              they take (<a href="vela.html#generics">Types a declaration takes</a>)</li>
             <li>A natural fit for work that happens in phases: a request, a frame, a loop pass, a compiler pass</li>
           </ul>
         </div>
@@ -908,7 +909,7 @@ no spare yet
         <li><strong>At a <code>&lt;-</code>.</strong> In <code>first_square_over</code>, the send frees <code>work</code>
           (after computing <code>square^</code>, the value it sends), even though it happens deep inside a loop.</li>
         <li><strong>At the end of a plan B's block,</strong> after its last line has given its value.</li>
-        <li><strong>At the <code>fi</code> of a <a href="index.html#blocks"><code>block</code></a>,</strong> a block of its
+        <li><strong>At the <code>fi</code> of a <a href="vela.html#blocks"><code>block</code></a>,</strong> a block of its
           own, written anywhere a statement is, for a region (and the files opened in it) that should end before the
           task does, with no loop or condition around it.</li>
       </ul>
@@ -955,7 +956,7 @@ no spare yet
           it. It works on a list in any region, and costs nothing extra at run time. <code>sum(none)</code> works too.
           It calls itself for the rest of the list rather than moving a <code>flex</code> cursor along it, since its
           parameter is a fixed name and no <code>flex</code> name may be given what one owns (see
-          <a href="index.html#fixed-owns">What a fixed name owns</a>).</li>
+          <a href="vela.html#fixed-owns">What a fixed name owns</a>).</li>
       </ul>
 
       <h3 id="lesson-tasks">Lesson 5: Tasks and regions</h3>
@@ -1030,7 +1031,7 @@ no spare yet
 
       <p>
         A parameter that changes the caller's value is written <code>flex&amp;</code>, and the call gives the place with
-        <code>&amp;</code> (see <a href="index.html#parameters">Parameters that change</a>). Its type names a region like
+        <code>&amp;</code> (see <a href="vela.html#parameters">Parameters that change</a>). Its type names a region like
         any other, so what the task puts there stays in that region: <code>prepend</code> links a new node into the
         caller's list, and <code>grow</code> adds to the caller's slice, both in <code>r</code>. A place of another
         region is refused, since the task would leave a pointer to <code>r</code> in it: given a list of a region
@@ -1069,7 +1070,7 @@ no spare yet
         A task that takes its region <em>last</em> can be given it after the call instead, as <code>new</code> is:
         <code>copy(tree) at kept</code> or <code>copy(tree)@kept</code> is <code>copy(tree, kept)</code>. After a
         <code>+</code> chain of text, <code>at r</code> is the whole chain's, and a part names its own with <code>@</code>
-        (see <a href="index.html#region-after-call">The region after a call</a>); with a block's
+        (see <a href="vela.html#region-after-call">The region after a call</a>); with a block's
         <a href="#default-region">default region</a>, a call that names none uses it.
       </p>
 
@@ -1182,14 +1183,14 @@ false</pre>
         that doesn't.
       </p>
       <p>
-        One region is made without being written: <a href="index.html#show"><code>show(card)</code></a> writes a shape or
+        One region is made without being written: <a href="vela.html#show"><code>show(card)</code></a> writes a shape or
         kind with its own <code>str</code>, and that text goes in a region the line gets for itself, freed as soon as the
         line ends. It is the region a program would have declared around the <code>show</code> and thrown away after it,
         so printing a value of your own needs no region of yours; a region you declare is still the place for text you
         keep, pass on, or send back.
       </p>
       <p>
-        A <a href="index.html#methods">method</a> of such a shape or kind is called on a value in some region, which its
+        A <a href="vela.html#methods">method</a> of such a shape or kind is called on a value in some region, which its
         header and body name <code>@this</code>. It can send what the value holds there, and take pointers into it, and
         each call works out which region that is from the value. It isn't given the region itself, so it can't allocate
         there; to make something, it takes a region, as a task does:
@@ -1311,7 +1312,7 @@ not a digit
         at the end of the pass, so only the lists that were copied stay allocated. A copy keeps a node two pointers share as
         one node, and copies a cycle as a cycle; where nothing names the region to copy into, write it:
         <code>draft.copy() at kept</code> (or <code>draft.copy()@kept</code>). See
-        <a href="index.html#copy">Copying into another region</a> for what a copy covers.
+        <a href="vela.html#copy">Copying into another region</a> for what a copy covers.
       </p>
 
       <h3 id="lesson-slices">Lesson 9: Slices in a region</h3>
@@ -1473,7 +1474,7 @@ pass 1
         <li><strong>Everything that makes memory takes it:</strong> <code>new</code>, <code>new [T](…)</code>, joining
           text, text holding values, <code>x.str()</code> and <code>text(x)</code>, <code>scan(prompt)</code>, and a
           call of a task or method that takes its region last and leaves it out
-          (<a href="index.html#region-after-call"><code>label(n)</code></a>). A region a task takes anywhere else is
+          (<a href="vela.html#region-after-call"><code>label(n)</code></a>). A region a task takes anywhere else is
           still passed by name: <code>collect(kept, 4)</code>.</li>
         <li><strong>A copy is the exception.</strong> <code>x.copy()</code> goes where the value it becomes goes, which
           says more than a default could, so a copy that nothing gives a region still asks for one.</li>
@@ -1541,7 +1542,7 @@ pass 1
           <tr><td><code>expected type maybe ^Node@_, got ^Node@a</code></td><td><code>@_</code> means "no region": the value was made without any pointer into one, so it can't be given a pointer (see <a href="#limit-pattern">this limitation</a>).</td></tr>
           <tr><td><code>method 'Named.point' takes 'to' in '@this', the region the value it is called on lives in</code></td><td>A method's parameter is in the value's own region. Allocate the argument where the value lives.</td></tr>
           <tr><td><code>'@this' is the region the value this method is called on lives in, which a method isn't given, so it can't allocate there</code></td><td>Grow the value where it is kept, outside the method (see <a href="#limit-method">this limitation</a>).</td></tr>
-          <tr><td><code>this value is in region 'r', which is freed when the case ends, so it can't be the match's value</code></td><td>A <code>match</code> or a <code>when</code> <a href="index.html#choices">used as a value</a> gives it from a region declared inside a branch. Declare the region outside, or copy the value into one that lasts: <code>x.copy() at kept</code>.</td></tr>
+          <tr><td><code>this value is in region 'r', which is freed when the case ends, so it can't be the match's value</code></td><td>A <code>match</code> or a <code>when</code> <a href="vela.html#choices">used as a value</a> gives it from a region declared inside a branch. Declare the region outside, or copy the value into one that lasts: <code>x.copy() at kept</code>.</td></tr>
           <tr><td><code>Vela has no 'free'</code></td><td>Memory is freed when the region's block ends; use a smaller region to free sooner.</td></tr>
         </table>
       </div>
@@ -1648,7 +1649,7 @@ pass 1
           one), or copy the value from the other region. A task's <em>results</em> are separate values, so each may be
           in a region of its own: <code>task both(a: region, b: region) -&gt; ^int@a, ^int@b</code> is fine, and
           <code>fixed x, y = both(first, second)</code> receives them (see
-          <a href="index.html#results">Several Results</a>). It is one value holding both that can't.</p>
+          <a href="vela.html#results">Several Results</a>). It is one value holding both that can't.</p>
         <pre class="program" data-file="w_pair.vela"><span class="keyword">shape</span> Pair
     first: ^int
     second: ^int
@@ -1859,7 +1860,7 @@ chosen = item^.title
         <span class="badge b-done">Done in part</span> A task that takes its region <em>last</em> is now given it after
         the call, as <code>new</code> is: <code>push(list, 1) at nodes</code> or <code>push(list, 1)@nodes</code>, and a
         call that leaves it out takes the block's <a href="#default-region">default region</a> (see
-        <a href="index.html#region-after-call">The region after a call</a>). What follows is still open for a region
+        <a href="vela.html#region-after-call">The region after a call</a>). What follows is still open for a region
         taken anywhere but last, and for working the region out from the arguments.
       </p>
 
@@ -1875,7 +1876,7 @@ list = nodes.push(list, <span class="number">1</span>)       <span class="commen
             regions share the variables' names and have no fields, the checker tells <code>nodes.push(…)</code> from a field
             access by looking <code>nodes</code> up.</li>
           <li><strong>Conflict with methods:</strong> this is the real cost. Vela now has
-            <a href="index.html#methods">methods</a>, where <code>p.shift(2, 2)</code> finds <code>shift</code> in
+            <a href="vela.html#methods">methods</a>, where <code>p.shift(2, 2)</code> finds <code>shift</code> in
             <code>p</code>'s shape. <code>nodes.push(…)</code> would give <code>.name(…)</code> a second lookup rule ("a task
             whose first parameter is a region"), decided by whether the left side is a region; a region has no methods, so
             the two never meet, but a reader has to know which the left side is.</li>
@@ -1927,7 +1928,7 @@ list = push[nodes](list, <span class="number">1</span>)</pre>
             (<code>f[int](x)</code>) the same way.</li>
           <li><strong>Room to grow:</strong> a task or a shape takes types in angle brackets today
             (<code>task first&lt;T&gt;(…)</code>, <code>shape Box&lt;T&gt;</code>, see
-            <a href="index.html#generics">Types a declaration takes</a>), and a type it takes names no region of its
+            <a href="vela.html#generics">Types a declaration takes</a>), and a type it takes names no region of its
             own; a shape given types names the one its values live in, <code>Box&lt;text&gt;@r</code>. Regions are compile-time parameters too, so a task that wrote both
             would have two lists, <code>task find&lt;T&gt;[r](…)</code>, or one that holds types and regions together.
             Shapes could take several regions the same way (see below).</li>
@@ -2101,7 +2102,7 @@ head.next = push(nodes, <span class="keyword">none</span>, <span class="number">
         <p>
           Done (2026-09-17): <code>value.copy()</code> copies into the region the place it goes names, as in
           <code>node^.title = line.copy()</code>, or into <code>r</code> with <code>value.copy() at r</code> (or
-          <code>value.copy()@r</code>) where nothing names one; see <a href="index.html#copy">Copying into another region</a>.
+          <code>value.copy()@r</code>) where nothing names one; see <a href="vela.html#copy">Copying into another region</a>.
           It copies text, slices' items, and what pointers point to, all the way down, and lifted the limit that a value
           holding pointers couldn't be copied to another region whole. The compiler generates a copy for each type the
           program copies; linked data can share nodes or form cycles, so a copy keeps a table of what it has already copied

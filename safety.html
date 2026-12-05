@@ -281,6 +281,7 @@
       <a href="events.html">Events</a>
       <a href="concurrency.html">Concurrency</a>
       <a href="commitment.html">Commitments</a>
+      <a href="safeblocks.html">SafeBlocks</a>
       <a href="std.html">Library</a>
       <a href="web.html">Web</a>
       <a href="gui.html">GUI</a>
@@ -313,7 +314,7 @@
       <strong>How to read the marks.</strong>
       <span class="badge b-checked">checked</span> is refused by the compiler today;
       <span class="badge b-trapped">trapped</span> stops the running program with a message saying where;
-      <span class="badge b-warned">warned</span> builds, with a <a href="index.html#warnings">warning</a>;
+      <span class="badge b-warned">warned</span> builds, with a <a href="vela.html#warnings">warning</a>;
       <span class="badge b-design">by design</span> is how the feature is meant to work, written down so it is known;
       <span class="badge b-open">open</span> is a concern neither catches;
       <span class="badge b-later">later</span> waits for a feature Vela doesn't have yet.
@@ -333,7 +334,7 @@
                 slices count as two places even when they view the same items (see <a href="#slice-copies">below</a>).</td>
               <td class="when"><span class="badge b-checked">checked</span></td>
               <td>A task changing a value through one parameter while it reads it through another. See
-                <a href="index.html#parameters">Parameters</a>.</td>
+                <a href="vela.html#parameters">Parameters</a>.</td>
             </tr>
             <tr>
               <td>A large plain parameter, <code>x: T</code>, is read where the caller keeps it only when nothing
@@ -341,7 +342,7 @@
                 later argument that calls a task. Anything else is copied first.</td>
               <td class="when"><span class="badge b-checked">checked</span></td>
               <td>A value given as a copy changing under the task. See
-                <a href="index.html#large-values">Large values</a>.</td>
+                <a href="vela.html#large-values">Large values</a>.</td>
             </tr>
             <tr>
               <td>A reference names a place: never an item of a slice, which moves when the slice grows, a part
@@ -349,7 +350,7 @@
                 may be an item of a slice; see <a href="#method-on-a-slice-item">below</a>.)</td>
               <td class="when"><span class="badge b-checked">checked</span></td>
               <td>A reference to memory that has moved, or to a value that is gone. See
-                <a href="index.html#references">References</a>.</td>
+                <a href="vela.html#references">References</a>.</td>
             </tr>
             <tr>
               <td>A pointer always points to something (a missing one is a <code>maybe ^T</code>). A pointer, a
@@ -359,7 +360,7 @@
               <td class="when"><span class="badge b-checked">checked</span></td>
               <td>Null pointers, and pointers into memory that was freed. See
                 <a href="regions.html#guarantees">What regions guarantee</a> and
-                <a href="index.html#region-lifetime">A region lives until its block closes</a>.</td>
+                <a href="vela.html#region-lifetime">A region lives until its block closes</a>.</td>
             </tr>
             <tr>
               <td>A task value always holds a task (a missing one is a <code>maybe</code>), is called with the
@@ -374,7 +375,7 @@
               <td class="when"><span class="badge b-checked">checked</span></td>
               <td>Calling through a null or stray function pointer, or with the wrong values; a place changed through
                 one parameter while read through another; a value sent in a region that ends first. See
-                <a href="index.html#task-types-places">Places and regions</a>.</td>
+                <a href="vela.html#task-types-places">Places and regions</a>.</td>
             </tr>
             <tr>
               <td>A plain lambda takes nothing from the code around it, and one that keeps what it uses,
@@ -384,22 +385,22 @@
                 as a place, <code>[flex&amp; count, @r]</code>, is one declared before <code>r</code>, in its block or one
                 around it, so the lambda ends first.</td>
               <td class="when"><span class="badge b-checked">checked</span></td>
-              <td>A closure reading a dead stack frame, or memory its region freed. See <a href="index.html#lambdas">Lambdas</a>
-                and <a href="index.html#kept-lambdas">Lambdas that keep what they use</a>.</td>
+              <td>A closure reading a dead stack frame, or memory its region freed. See <a href="vela.html#lambdas">Lambdas</a>
+                and <a href="vela.html#kept-lambdas">Lambdas that keep what they use</a>.</td>
             </tr>
             <tr>
               <td>A <code>[flex @r]</code> lambda, which changes what it keeps, is never copied: held in a
                 <code>flex</code> variable, given as a place, or named by a reference.</td>
               <td class="when"><span class="badge b-checked">checked</span></td>
               <td>Two copies changing one hidden block, each seeing the other's changes as its own (a shared mutable
-                closure). See <a href="index.html#kept-lambdas">Lambdas that keep what they use</a>.</td>
+                closure). See <a href="vela.html#kept-lambdas">Lambdas that keep what they use</a>.</td>
             </tr>
             <tr>
               <td>A tuple's items never change, neither assigned nor changed by a method that <code>alters</code>
                 them, and hold nothing that changes through a pointer, a slice, or an array.</td>
               <td class="when"><span class="badge b-checked">checked</span></td>
               <td>A value that looks unchangeable changing through another name. See
-                <a href="index.html#tuples">Tuples</a>.</td>
+                <a href="vela.html#tuples">Tuples</a>.</td>
             </tr>
             <tr>
               <td>Nothing is read before it is set: every binding has a value, every field of a literal is given
@@ -407,53 +408,53 @@
                 a value sends one on every path.</td>
               <td class="when"><span class="badge b-checked">checked</span></td>
               <td>Reading memory that holds nothing yet. See
-                <a href="index.html#tasks">Tasks</a>, <a href="index.html#field-defaults">field defaults</a>, and
-                <a href="index.html#named-results">Named Results</a>.</td>
+                <a href="vela.html#tasks">Tasks</a>, <a href="vela.html#field-defaults">field defaults</a>, and
+                <a href="vela.html#named-results">Named Results</a>.</td>
             </tr>
             <tr id="asserts">
               <td><code>assert cond, msg</code> and <code>!assert cond, msg</code> statements verify invariants and contract
                 conditions in place, compiling to zero-allocation C checks that trap immediately on failure with location and message.</td>
               <td class="when"><span class="badge b-trapped">trapped</span></td>
-              <td>Silent execution continuation on violated state invariants or pre/post-conditions. See <a href="index.html#assert">Assertions</a>.</td>
+              <td>Silent execution continuation on violated state invariants or pre/post-conditions. See <a href="vela.html#assert">Assertions</a>.</td>
             </tr>
             <tr>
               <td>Bitwise shifts (<code>&lt;&lt;</code>, <code>&gt;&gt;</code>) verify that the shift count is non-negative and
                 strictly less than the bit width of the integer type (e.g. <code>0..64</code> for <code>int</code>, <code>0..8</code> for <code>unit</code>).</td>
               <td class="when"><span class="badge b-trapped">trapped</span></td>
-              <td>C undefined behavior and platform-dependent instruction results on oversized or negative bit shifts. See <a href="index.html#bitwise">Bitwise operators</a>.</td>
+              <td>C undefined behavior and platform-dependent instruction results on oversized or negative bit shifts. See <a href="vela.html#bitwise">Bitwise operators</a>.</td>
             </tr>
             <tr>
               <td>Range steps (<code>start..step..end</code>) verify step &ne; 0 (constant 0 rejected at compile time). Stepping loops compute
                 induction increments using unsigned modular arithmetic. Stepped ranges on slices (<code>xs[a..s..b]</code>) are rejected.</td>
               <td class="when"><span class="badge b-checked">checked</span> <span class="badge b-trapped">trapped</span></td>
-              <td>Infinite loops on zero step, non-contiguous slice stride errors, and signed integer overflow UB at 64-bit bounds. See <a href="index.html#range-step">Ranges and stepping</a>.</td>
+              <td>Infinite loops on zero step, non-contiguous slice stride errors, and signed integer overflow UB at 64-bit bounds. See <a href="vela.html#range-step">Ranges and stepping</a>.</td>
             </tr>
             <tr>
               <td>A <code>maybe</code> is opened before its value is used, and <code>==</code> compares it only
                 with <code>none</code>.</td>
               <td class="when"><span class="badge b-checked">checked</span></td>
               <td>Using a value that isn't there, and mistaking an empty value for one that holds
-                something. See <a href="index.html#maybe">Maybe and Errors</a> and
-                <a href="index.html#maybe-compare">comparing a maybe</a>.</td>
+                something. See <a href="vela.html#maybe">Maybe and Errors</a> and
+                <a href="vela.html#maybe-compare">comparing a maybe</a>.</td>
             </tr>
             <tr>
               <td>The error of a <code>T ~ E</code> isn't dropped by a call written as a statement, or bound to
                 <code>_</code>.</td>
               <td class="when"><span class="badge b-checked">checked</span></td>
               <td>A failure going unnoticed (one kept in a variable still can; see
-                <a href="#dropped-errors">below</a>). See <a href="index.html#maybe">Maybe and Errors</a>.</td>
+                <a href="#dropped-errors">below</a>). See <a href="vela.html#maybe">Maybe and Errors</a>.</td>
             </tr>
             <tr>
               <td>A <code>match</code> covers every variant of its kind.</td>
               <td class="when"><span class="badge b-checked">checked</span></td>
-              <td>A value no case handles. See <a href="index.html#kinds">Kinds</a>.</td>
+              <td>A value no case handles. See <a href="vela.html#kinds">Kinds</a>.</td>
             </tr>
             <tr>
               <td>A shared field holds nothing in a region, its first value is worked out before the program runs,
                 and shared fields whose first values name each other in a circle are refused.</td>
               <td class="when"><span class="badge b-checked">checked</span></td>
               <td>A shared field pointing into freed memory, or read before it has a value. See
-                <a href="index.html#shared">Shared fields</a>.</td>
+                <a href="vela.html#shared">Shared fields</a>.</td>
             </tr>
             <tr>
               <td>A decorator's and a wrapper's values, worked out where the program starts, hold nothing in a region
@@ -463,14 +464,14 @@
               <td class="when"><span class="badge b-checked">checked</span></td>
               <td>A wrapper reading its value before it is set, which for a task value would call through a null
                 pointer, and a decorator's value skipping the decorators after it. See
-                <a href="index.html#decorators">Decorators</a>.</td>
+                <a href="vela.html#decorators">Decorators</a>.</td>
             </tr>
             <tr>
               <td>Code nests at most 100 levels deep, and a type given to a generic is at most 24 types deep and
                 1000 parts.</td>
               <td class="when"><span class="badge b-checked">checked</span></td>
               <td>The compiler running out of stack or memory on a program instead of saying what is
-                wrong. See <a href="index.html#limits">Current Limits</a>.</td>
+                wrong. See <a href="vela.html#limits">Current Limits</a>.</td>
             </tr>
             <tr>
               <td>An <code>int</code> never wraps: overflow, and division or remainder by zero, stop the program;
@@ -479,15 +480,15 @@
                 <code>unit(n)</code> and <code>char(n)</code> do the same for a number that doesn't fit.</td>
               <td class="when"><span class="badge b-trapped">trapped</span></td>
               <td>The undefined behavior C has for them, and a byte that quietly wraps around. See
-                <a href="index.html#int-limits">Numbers</a>, <a href="index.html#units">Units</a>, and
-                <a href="index.html#chars">Chars</a>.</td>
+                <a href="vela.html#int-limits">Numbers</a>, <a href="vela.html#units">Units</a>, and
+                <a href="vela.html#chars">Chars</a>.</td>
             </tr>
             <tr>
               <td><code>int(x)</code> of a <code>float</code> that is <code>nan</code> or too large for an
                 <code>int</code> stops the program.</td>
               <td class="when"><span class="badge b-trapped">trapped</span></td>
               <td>A number that means nothing. See
-                <a href="index.html#conversions">Conversions</a>.</td>
+                <a href="vela.html#conversions">Conversions</a>.</td>
             </tr>
             <tr>
               <td>Every index and range of an array, a slice, or text is checked (a constant one when compiling),
@@ -497,15 +498,15 @@
                 is never a place, so text still never changes.</td>
               <td class="when"><span class="badge b-trapped">trapped</span></td>
               <td>Reading or writing outside a value, and text that isn't UTF-8. See
-                <a href="index.html#arrays">Arrays</a>, <a href="index.html#slices">Slices</a>,
-                <a href="index.html#safe-index">Safe index</a>, and <a href="index.html#text-parts">parts of text</a>.</td>
+                <a href="vela.html#arrays">Arrays</a>, <a href="vela.html#slices">Slices</a>,
+                <a href="vela.html#safe-index">Safe index</a>, and <a href="vela.html#text-parts">parts of text</a>.</td>
             </tr>
             <tr>
               <td><code>add</code> and <code>del</code> check their index, and <code>del()</code> on an empty slice
                 stops the program.</td>
               <td class="when"><span class="badge b-trapped">trapped</span></td>
               <td>Changing a slice outside its items. See
-                <a href="index.html#slice-changes">Adding and taking out items</a>.</td>
+                <a href="vela.html#slice-changes">Adding and taking out items</a>.</td>
             </tr>
             <tr>
               <td>A <code>File</code> whose region closed it fails with <code>NotOpen</code> from every method,
@@ -659,7 +660,7 @@ show(y)                            <span class="comment">; 2</span></code></pre>
           That is what a reference is for, and a <code>fixed&amp;</code> parameter is the same inside the task.
           What the word promises is that the reader doesn't change the place, not that nothing does. A reader who
           needs the value to stay as it was keeps a copy: <code>fixed v = y</code>, or a
-          <a href="index.html#fixed-parameters"><code>fixed x</code></a> parameter.
+          <a href="vela.html#fixed-parameters"><code>fixed x</code></a> parameter.
         </p>
       </div>
 
@@ -667,7 +668,7 @@ show(y)                            <span class="comment">; 2</span></code></pre>
         <h3>A place a lambda keeps, given beside it <span class="badge b-open">open</span></h3>
         <p>
           A call never gives one place twice where one of them changes it (see
-          <a href="index.html#task-types-places">Places and regions</a>). A lambda that keeps a variable as a place,
+          <a href="vela.html#task-types-places">Places and regions</a>). A lambda that keeps a variable as a place,
           <code>[flex&amp; count, @s]</code>, is a second name for it that the call doesn't see, so it can be given
           beside the place itself:
         </p>
@@ -696,7 +697,7 @@ show(y)                            <span class="comment">; 2</span></code></pre>
           A plain parameter, <code>x: T</code>, is a copy, or for a value larger than 64 bytes, the caller's own
           place. Its value is the same either way, but what reads where the value is sees the difference:
           <code>&amp;x</code>, and <code>==</code> on a shape, an array, or a tuple, which compare by where the
-          value is. Such a read is a <a href="index.html#warnings">warning</a> that says which way the compiler went;
+          value is. Such a read is a <a href="vela.html#warnings">warning</a> that says which way the compiler went;
           <code>fixed x</code> and <code>fixed&amp; x</code> say which is meant.
         </p>
       </div>
@@ -810,7 +811,7 @@ show(a.len, <span class="string">" "</span>, a == b)                 <span class
       <div class="entry" id="slice-copies">
         <h3>A copy of a slice shares its items <span class="badge b-design">by design</span></h3>
         <p>
-          A slice is a view of items in a region, a <a href="index.html#whole-twofold-place">twofold</a> value, so a copy
+          A slice is a view of items in a region, a <a href="vela.html#whole-twofold-place">twofold</a> value, so a copy
           of it, a <code>fixed</code> of it, or a parameter given
           it, sees the same items, and a write through one is seen through all. Nothing is written through a
           <code>fixed</code> name or a plain parameter, at any depth, but a <code>flex</code> one that shares the
@@ -834,7 +835,7 @@ show(a.len, <span class="string">" "</span>, a == b)                 <span class
           items stays linked or not by where its items happen to be: an <code>add</code> that needs more room copies
           the items to a block of its own, after which writes are no longer seen, while one that finds room, and a
           <code>del</code>, keep the two on the same items (see
-          <a href="index.html#slices">Copies and parts</a>), and the compiler warns where a task leans on it (see
+          <a href="vela.html#slices">Copies and parts</a>), and the compiler warns where a task leans on it (see
           <a href="#slice-views">below</a>). A <code>bind</code> slice never adds or takes out items,
           so its copies stay on the same items, and a task taking one as <code>bind</code> goes where a task type says
           <code>flex</code>.
@@ -880,13 +881,13 @@ show(v[0], <span class="string">" "</span>, v[1])                  <span class="
         <p>
           <code>each v in xs</code> is the same: it goes through the items where they were when it started, as many as
           there were, so an item deleted during the loop is still read. <code>each v in &amp;xs</code> goes through
-          <code>xs</code> as it is at each pass instead (see <a href="index.html#arrays">Arrays</a>).
+          <code>xs</code> as it is at each pass instead (see <a href="vela.html#arrays">Arrays</a>).
         </p>
         <p>
           The compiler warns where a task does this: a copy or part used after a <code>del</code> on the slice it was
           made of, an item written through either after an <code>add</code>, and an <code>add</code> or
           <code>del</code> on a <code>flex</code> slice parameter, once in each task for each case
-          (<code>--repeat-warnings</code> shows every place; see <a href="index.html#slice-warnings">Warnings</a>).
+          (<code>--repeat-warnings</code> shows every place; see <a href="vela.html#slice-warnings">Warnings</a>).
         </p>
         <dl>
           <dt>Ways it could go</dt>
@@ -1111,7 +1112,7 @@ show(v[0], <span class="string">" "</span>, v[1])                  <span class="
 show(xs[i] + (n + 1))                  <span class="comment">; vela: integer overflow at 5:21 in task 'main', not the index</span></code></pre>
         <p>
           Either way the program stops, with a message saying where. Ordering every part that may stop the program
-          would take the C compiler's freedom to arrange arithmetic (see <a href="index.html#limits">Current Limits</a>).
+          would take the C compiler's freedom to arrange arithmetic (see <a href="vela.html#limits">Current Limits</a>).
         </p>
       </div>
 

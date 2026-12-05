@@ -223,6 +223,7 @@
       <a href="events.html">Events</a>
       <a href="concurrency.html">Concurrency</a>
       <a href="commitment.html">Commitments</a>
+      <a href="safeblocks.html">SafeBlocks</a>
       <a href="std.html" class="active" aria-current="page">Library</a>
       <a href="web.html">Web</a>
       <a href="gui.html">GUI</a>
@@ -241,7 +242,7 @@
       <h2 id="using">Using the library</h2>
       <p>
         Vela's library is a set of modules written in Vela that come with the compiler. A program brings one in
-        the way it brings in a <a href="index.html#modules">module of its own</a>, with <code>include</code> and a path
+        the way it brings in a <a href="vela.html#modules">module of its own</a>, with <code>include</code> and a path
         that starts with <code>std</code>:
       </p>
       <pre><span class="keyword">include</span> std/files {File}          <span class="comment">; File, by its own name</span>
@@ -250,7 +251,7 @@
       <p>
         Nothing is read from the disk to find it: the library is part of the compiler, so the command, Vela Studio,
         and the web editor all have the same library, and a program needs nothing installed beside the compiler.
-        Everything the <a href="index.html#modules">module rules</a> say holds for it too: <code>priv</code> keeps what
+        Everything the <a href="vela.html#modules">module rules</a> say holds for it too: <code>priv</code> keeps what
         a module keeps to itself, names brought in may be renamed with <code>=&gt;</code>, and a file includes each
         module once.
       </p>
@@ -271,8 +272,8 @@
     <section>
       <h2 id="collections">std/collections</h2>
       <p>
-        Lazy <a href="index.html#iterators">iterators</a> and eager tasks over the items of a
-        <a href="index.html#slices">slice</a>. The pattern <code>Iterator&lt;T&gt;</code> is one <code>next()</code> after
+        Lazy <a href="vela.html#iterators">iterators</a> and eager tasks over the items of a
+        <a href="vela.html#slices">slice</a>. The pattern <code>Iterator&lt;T&gt;</code> is one <code>next()</code> after
         another; a slice has its chain members (<code>map</code>, <code>filter</code>, <code>take</code>,
         <code>skip</code>, <code>zip</code>, <code>enumerate</code>, and the consumers <code>collect</code>,
         <code>fold</code>, <code>find</code>, <code>all</code>, <code>any</code>) in a file that includes the module, each
@@ -284,8 +285,8 @@
         <code>each x in it</code> goes through any iterator.
       </p>
       <p>
-        The eager tasks are written to be read in a <a href="index.html#pipes">pipe</a>: each takes the slice first, then
-        what it does with an item (a task value, or a <a href="index.html#shortcut-lambdas">one-line lambda</a>, whose
+        The eager tasks are written to be read in a <a href="vela.html#pipes">pipe</a>: each takes the slice first, then
+        what it does with an item (a task value, or a <a href="vela.html#shortcut-lambdas">one-line lambda</a>, whose
         types the slice tells), then, for those that make a new slice, the region it goes in, last, so
         <code>at r</code> gives it. Brought in with <code>include std/collections (map, filter)</code>, or named
         <code>collections.map(…)</code> after <code>include std/collections</code>.
@@ -340,9 +341,9 @@
         Files on the disk. A <code>File</code> is made from its path, and making one opens nothing: it is a value
         that names a file, which its methods ask about, open, read, write, rename, and delete. A file is opened in
         a <a href="regions.html">region</a>, which closes it when its block ends, as it frees its memory (a
-        <a href="index.html#blocks"><code>block … fi</code></a> makes a block anywhere, for just that);
+        <a href="vela.html#blocks"><code>block … fi</code></a> makes a block anywhere, for just that);
         <code>close()</code> closes it sooner. Everything that touches the disk can fail, with a
-        <a href="#file-error"><code>FileError</code></a> that a <a href="index.html#maybe">plan B</a> handles.
+        <a href="#file-error"><code>FileError</code></a> that a <a href="vela.html#maybe">plan B</a> handles.
       </p>
       <pre><span class="keyword">include</span> std/files {File, FileMode}
 
@@ -368,7 +369,7 @@
 
       <h3 id="file">File</h3>
       <p>
-        Its fields are <a href="index.html#read-fields"><code>read</code></a> fields: any code reads them, and only
+        Its fields are <a href="vela.html#read-fields"><code>read</code></a> fields: any code reads them, and only
         File's own <code>alters</code> methods change them. <code>path</code> is given when a File is made; the
         others start at their own values, which no literal gives.
       </p>
@@ -410,7 +411,7 @@
         <code>rename</code>, and <code>delete</code> can fail, and their results are <code>~ FileError</code>. The
         methods marked <code>alters</code> change the File, so they are called on a <code>flex</code> variable (or
         through a pointer). The ones that take a region take it last, so it is written after the call:
-        <code>notes.read() at r</code>, as <a href="index.html#region-after-call">any such call</a> may.
+        <code>notes.read() at r</code>, as <a href="vela.html#region-after-call">any such call</a> may.
       </p>
 
       <h3 id="file-mode">FileMode</h3>
@@ -544,7 +545,7 @@ show(kept.line() <span class="keyword">at</span> r { <span class="keyword">failu
         lowest limb first. Every arithmetic operation strictly follows Vela's checked-arithmetic safety: any overflow
         past 512 bits or division by zero immediately stops the program with an informative runtime trap.
         <code>Int512</code> follows the module's <code>Numeric&lt;T&gt;</code> pattern, so it also answers the
-        <a href="index.html#operators">operators the pattern names</a>: <code>a + b</code>, <code>a * b</code>,
+        <a href="vela.html#operators">operators the pattern names</a>: <code>a + b</code>, <code>a * b</code>,
         <code>-a</code>, and <code>a &lt; b</code> read as the methods plus, times, neg, and cmp, both operands
         <code>Int512</code>.
       </p>
@@ -607,7 +608,7 @@ show(kept.line() <span class="keyword">at</span> r { <span class="keyword">failu
     <section>
       <h2 id="loops">std/loops</h2>
       <p>
-        What a <a href="index.html#loop-values">loop that gives a value</a> fails with, <code>LoopResult&lt;B, M&gt;</code>:
+        What a <a href="vela.html#loop-values">loop that gives a value</a> fails with, <code>LoopResult&lt;B, M&gt;</code>:
         a kind that takes types, written in Vela. A loop gives a value in any file, with or without this module; a
         file that writes <code>LoopResult</code> itself, in a type or a variant, brings it in by name
         (<em>unknown type 'LoopResult'; it is in Vela's library, and 'include std/loops {LoopResult}' brings it
@@ -646,7 +647,7 @@ show(kept.line() <span class="keyword">at</span> r { <span class="keyword">failu
     <section>
       <h2 id="math">std/math</h2>
       <p>
-        Numbers beyond arithmetic: the <a href="index.html#macros">macros</a> <code>P</code> (pi) and <code>e</code>, and
+        Numbers beyond arithmetic: the <a href="vela.html#macros">macros</a> <code>P</code> (pi) and <code>e</code>, and
         tasks for powers, trigonometry, exponentials, and logarithms. Every task takes and gives
         <code>float</code>s, so an int is written as a float (<code>math.sin(1.0)</code>) or turned into one
         (<code>math.sin(float(n))</code>). Angles are in radians.
@@ -665,12 +666,12 @@ show(kept.line() <span class="keyword">at</span> r { <span class="keyword">failu
         <tr><th>Name</th><th>What it is</th></tr>
         <tr><td><code>P</code></td><td>pi, 3.141592653589793, a macro</td></tr>
         <tr><td><code>e</code></td><td>Euler's number, 2.718281828459045, a macro; <code>math.e ** x</code> is computed as <code>math.exp(x)</code>, which C works out more closely than a power</td></tr>
-        <tr><td><code>pow(x, y)</code></td><td><code>x</code> raised to the power <code>y</code>, as <a href="index.html#powers"><code>x ** y</code></a> is for floats</td></tr>
+        <tr><td><code>pow(x, y)</code></td><td><code>x</code> raised to the power <code>y</code>, as <a href="vela.html#powers"><code>x ** y</code></a> is for floats</td></tr>
         <tr><td><code>sin(x)</code>, <code>cos(x)</code>, <code>tan(x)</code></td><td>the sine, cosine, and tangent of an angle</td></tr>
         <tr><td><code>asin(x)</code>, <code>acos(x)</code>, <code>atan(x)</code></td><td>the angle whose sine, cosine, or tangent is <code>x</code></td></tr>
         <tr><td><code>sinh(x)</code>, <code>cosh(x)</code>, <code>tanh(x)</code></td><td>the hyperbolic sine, cosine, and tangent</td></tr>
         <tr><td><code>exp(x)</code></td><td><code>e</code> raised to the power <code>x</code></td></tr>
-        <tr><td><code>log(x, base = 10.0)</code></td><td>the power <code>base</code> is raised to for <code>x</code>, base 10 when the call leaves it out (see <a href="index.html#optional-arguments">optional arguments</a>); with <code>e</code> it is the natural logarithm. Bases 2, 10, and <code>e</code> are C's own <code>log2</code>, <code>log10</code>, and <code>log</code>, which are exact where a quotient of logarithms may not be.</td></tr>
+        <tr><td><code>log(x, base = 10.0)</code></td><td>the power <code>base</code> is raised to for <code>x</code>, base 10 when the call leaves it out (see <a href="vela.html#optional-arguments">optional arguments</a>); with <code>e</code> it is the natural logarithm. Bases 2, 10, and <code>e</code> are C's own <code>log2</code>, <code>log10</code>, and <code>log</code>, which are exact where a quotient of logarithms may not be.</td></tr>
       </table>
       <p>
         A value outside what a task takes gives what C's gives, as float arithmetic does: <code>math.log(-1.0)</code>

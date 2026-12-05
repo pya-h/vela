@@ -257,6 +257,7 @@
       <a href="events.html">Events</a>
       <a href="concurrency.html">Concurrency</a>
       <a href="commitment.html">Commitments</a>
+      <a href="safeblocks.html">SafeBlocks</a>
       <a href="std.html">Library</a>
       <a href="web.html">Web</a>
       <a href="gui.html">GUI</a>
@@ -295,7 +296,7 @@
       <h3>The idea</h3>
       <p>
         A task's type says how each parameter is given (see
-        <a href="index.html#task-values">Tasks as values</a>). The trick is that a mark before the
+        <a href="vela.html#task-values">Tasks as values</a>). The trick is that a mark before the
         type of a parameter, <code>fixed</code> or <code>bind</code>, does not make another type of
         value: <code>(int) -&gt; int</code> and <code>(fixed int) -&gt; int</code> are the same type, as
         <code>bind x: int</code> and <code>fixed x: int</code> are of one type, and differ only in what may be done
@@ -385,7 +386,7 @@
       <h3>On a twofold value</h3>
       <p>
         Here the filter matters to the caller too. A slice, a map and a pointer are
-        <a href="index.html#whole-twofold-place">twofold</a>: a task's copy of one names the caller's items, so a task
+        <a href="vela.html#whole-twofold-place">twofold</a>: a task's copy of one names the caller's items, so a task
         that changes them changes what the caller sees. Narrowing the input range is then a promise about the
         caller's data:
       </p>
@@ -427,7 +428,7 @@ report(drain, scores)        <span class="comment">; the idea: refused, drain ch
           the callback, and tells whoever writes the callback what it may not do.</li>
         <li><strong>Handing out read-only data safely.</strong> A call through a <code>(fixed T) -&gt; Y</code>
           cannot change what it is given, so such a call may be given what a <code>fixed</code> name owns (see
-          <a href="index.html#fixed-owns">What a fixed name owns</a>), which a call through a type that
+          <a href="vela.html#fixed-owns">What a fixed name owns</a>), which a call through a type that
           may change it never is. The mark is what buys that, as the plain type may not.</li>
         <li><strong>Checkers, validators and observers.</strong> A task that looks at data to decide or log
           something has no business changing it; the mark makes the type say so.</li>
@@ -465,7 +466,7 @@ report(drain, scores)        <span class="comment">; the idea: refused, drain ch
           <code>flex</code> before the type of a value copied whole read as nothing: <code>(fixed int) -&gt; int</code>,
           <code>(bind int) -&gt; int</code>, <code>(flex int) -&gt; int</code> and <code>(int) -&gt; int</code> are
           one type, and each takes <code>reads</code> and <code>counts_down</code> alike. The marks are allowed, and
-          filter nothing (see <a href="index.html#task-types-flex">A value the task changes through</a>).</li>
+          filter nothing (see <a href="vela.html#task-types-flex">A value the task changes through</a>).</li>
         <li><strong>On a twofold value, the filter exists with the plain type as its narrowest end.</strong>
           <code>(fixed [int]@r) -&gt; int</code> is the same as <code>([int]@r) -&gt; int</code>, and both take only a
           task that reads. <code>(bind [int]@r) -&gt; int</code> takes tasks that read or are written

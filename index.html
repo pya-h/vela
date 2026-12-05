@@ -223,6 +223,7 @@
       <a href="events.html">Events</a>
       <a href="concurrency.html">Concurrency</a>
       <a href="commitment.html">Commitments</a>
+      <a href="safeblocks.html">SafeBlocks</a>
       <a href="std.html">Library</a>
       <a href="web.html">Web</a>
       <a href="gui.html">GUI</a>
@@ -5793,6 +5794,7 @@ show(area(square))             <span class="comment">; error: unknown task 'area
         <li><strong>Isolated Actors:</strong> Encapsulated <code>actor</code> declarations with private state, <code>on Msg(...)</code> handlers, <code>spawn</code>, and an M:N worker-pool scheduler. See <a href="actors.html">Actors</a> and <a href="concurrency.html">Concurrency &amp; Design Boundaries</a>.</li>
         <li><strong>Reactive Events:</strong> Compile-time-verified <code>event</code> hooks on field mutations (<code>on</code>), reads (<code>on read</code>), call interception (<code>before</code>/<code>after</code>), and lifecycle (<code>on init</code>, <code>on drop</code>, <code>on start</code>, <code>on end</code>) guarded by transitive <code>alters(...)</code> contracts and guarded cycle termination. See <a href="events.html">Vela Events</a> and <a href="safety.html#data-races">Safety &amp; Race Guarantees</a>.</li>
         <li><strong>Performance &amp; Engineering Benchmarks:</strong> Cross-language comparisons against C, Rust, Go, and Zig across 9 workloads plus an interactive optimization simulator in <a href="benchmarks.html">Benchmarks &amp; Roadmap</a>.</li>
+        <li><strong>Shared-Memory Concurrency Proposal:</strong> Architectural evaluation of scoped automatic locking (<code>sync ... fi</code> / SafeBlocks) for future shared state in <a href="safeblocks.html">SafeBlocks &amp; Scoped Locking</a>.</li>
       </ul>
     </section>
 

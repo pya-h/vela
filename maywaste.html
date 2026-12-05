@@ -254,6 +254,7 @@
       <a href="events.html">Events</a>
       <a href="concurrency.html">Concurrency</a>
       <a href="commitment.html">Commitments</a>
+      <a href="safeblocks.html">SafeBlocks</a>
       <a href="std.html">Library</a>
       <a href="web.html">Web</a>
       <a href="gui.html">GUI</a>
@@ -290,8 +291,8 @@
         <h3><code>same</code> <span class="badge b-watch">watch</span></h3>
         <p>
           <code>&lt;T: same&gt;</code> lets a task that takes types compare its values with <code>==</code> (see
-          <a href="index.html#generics">Generics</a>). Since <code>==</code> came to compare every type by its own
-          rule (see <a href="index.html#comparing">Comparing</a>): numbers by value, text by its bytes, pointers and
+          <a href="vela.html#generics">Generics</a>). Since <code>==</code> came to compare every type by its own
+          rule (see <a href="vela.html#comparing">Comparing</a>): numbers by value, text by its bytes, pointers and
           slices by what they point to, and arrays, shapes and tuples by where they are, almost every type is
           <code>same</code>. What is left out is a <code>maybe</code> of its own (a kind that carries one compares
           it), a value that can fail (<code>T ~ E</code>), a region, and a kind that carries a value that can fail.
@@ -355,7 +356,7 @@ x.str(r)
 text(x) <span class="keyword">at</span> r
 text(x)@r</code></pre>
         <p>
-          All five are the same call (see <a href="index.html#str">Values as text</a>): <code>at r</code> and
+          All five are the same call (see <a href="vela.html#str">Values as text</a>): <code>at r</code> and
           <code>@r</code> are how every call that takes its region last is written, and <code>text(x)</code> names
           the type the value becomes, as <code>int(x)</code> and <code>float(x)</code> do.
         </p>
@@ -375,7 +376,7 @@ text(x)@r</code></pre>
       <div class="entry" id="new-forms">
         <h3><code>new T(v) at r</code> and <code>new@r T(v)</code> <span class="badge b-merge">merge</span></h3>
         <p>
-          Both copy a value into a region (see <a href="index.html#regions">Regions</a>) and mean exactly the same.
+          Both copy a value into a region (see <a href="vela.html#regions">Regions</a>) and mean exactly the same.
         </p>
         <dl>
           <dt>Why it may waste</dt>
@@ -411,14 +412,14 @@ text(x)@r</code></pre>
         <p>
           A <code>fixed x: T</code> parameter is always a copy, and a plain <code>x: T</code> is a copy too unless
           the value takes more than 64 bytes, when the compiler reads it where the caller keeps it (see
-          <a href="index.html#fixed-parameters">Parameters that read</a>). The two differ only for a large value, and
+          <a href="vela.html#fixed-parameters">Parameters that read</a>). The two differ only for a large value, and
           only where the body reads where the value is: <code>==</code> on it, or <code>&amp;x</code>.
         </p>
         <dl>
           <dt>Why it may waste</dt>
           <dd>For a value of 64 bytes or less, <code>fixed x</code> and <code>x</code> give the same program, and for
             a larger one <code>fixed x</code> costs a copy the compiler would have saved. Most of its use may be to
-            silence the <a href="index.html#warnings">warning</a>, which <code>~=</code> does too.</dd>
+            silence the <a href="vela.html#warnings">warning</a>, which <code>~=</code> does too.</dd>
           <dt>Why it stays</dt>
           <dd>It is the one way to say "a place of its own" when a body compares by where a value is; without it,
             what <code>x == y</code> means would rest on a size.</dd>
@@ -433,7 +434,7 @@ text(x)@r</code></pre>
         <h3><code>x.type</code> <span class="badge b-watch">watch</span></h3>
         <p>
           <code>x.type</code> is the type of a value as text, known to the compiler (see
-          <a href="index.html#type-of">The type of a value</a>).
+          <a href="vela.html#type-of">The type of a value</a>).
         </p>
         <dl>
           <dt>Why it may waste</dt>
@@ -449,7 +450,7 @@ text(x)@r</code></pre>
         <h3>Showing an address, <code>show(&amp;x)</code> <span class="badge b-watch">watch</span></h3>
         <p>
           <code>&amp;x</code> can be shown and turned into text as well as compared (see
-          <a href="index.html#addresses">Addresses</a>).
+          <a href="vela.html#addresses">Addresses</a>).
         </p>
         <dl>
           <dt>Why it may waste</dt>
