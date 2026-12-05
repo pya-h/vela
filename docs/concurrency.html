@@ -297,6 +297,7 @@
       <a href="events.html">Events</a>
       <a href="concurrency.html" class="active" aria-current="page">Concurrency</a>
       <a href="commitment.html">Commitments</a>
+      <a href="safeblocks.html">SafeBlocks</a>
       <a href="std.html">Library</a>
       <a href="web.html">Web</a>
       <a href="gui.html">GUI</a>
@@ -415,6 +416,7 @@
         <ul>
           <li><strong>Locks trade data races for deadlocks and torn invariants:</strong> Manual mutexes make it easy to lock in inconsistent orders (deadlock), forget a lock on one code path (data race), or release a lock mid-update (half-broken state). Vela prefers isolating mutable state inside an <strong>Actor</strong> where concurrency is impossible inside message handlers.</li>
           <li><strong>Protecting closures and regions would bloat the type system:</strong> Allowing arbitrary closures to run concurrently with shared variables or pointers would require Rust-style <code>Send</code> / <code>Sync</code> marker traits and cross-thread borrow lifetimes on every signature and region. Keeping multithreading scoped to <code>actor</code> mailboxes and <code>own T</code> transfers eliminates shared aliasing without complicated lifetime annotations.</li>
+          <li><strong>Proposed scoped alternative (<a href="safeblocks.html">SafeBlocks</a>):</strong> If Vela adds shared-memory locking later, the active design proposal explores lexical <code>sync ... fi</code> / SafeBlock scopes paired with compiler-checked <code>sync</code> qualifiers, address-sorted entry locks, and Plan B failure recovery instead of manual <code>lock()</code>/<code>unlock()</code> calls.</li>
         </ul>
       </div>
 

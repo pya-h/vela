@@ -281,6 +281,7 @@
       <a href="events.html">Events</a>
       <a href="concurrency.html">Concurrency</a>
       <a href="commitment.html">Commitments</a>
+      <a href="safeblocks.html">SafeBlocks</a>
       <a href="std.html">Library</a>
       <a href="web.html">Web</a>
       <a href="gui.html">GUI</a>
@@ -590,6 +591,12 @@
           <h3>Indirect &amp; Value-Isolated <code>rush</code> Tasks <span class="badge b-idea">Idea</span></h3>
           <p>
             Extending <code>rush</code> beyond direct named tasks to support plain stateless lambdas and deep-copied immutable closures (<code>[fixed @r]</code>), while preserving the invariant that no mutable caller reference or <code>alters</code> method can cross into concurrent execution.
+          </p>
+        </div>
+        <div class="card" id="safeblocks-proposal">
+          <h3>Scoped Automatic Mutexes (<a href="safeblocks.html">SafeBlocks / <code>sync</code></a>) <span class="badge b-idea">Design Doc</span></h3>
+          <p>
+            A full design and trade-off analysis for automatic lock-scoped blocks &mdash; acquiring and releasing locks on shared references without manual <code>lock()</code>/<code>unlock()</code> calls, with address-sorted multi-lock ordering, <code>fixed&amp;</code>/<code>flex&amp;</code> RwLock inference, and Plan B timeout recovery. See the dedicated <a href="safeblocks.html">SafeBlocks documentation</a>.
           </p>
         </div>
       </div>
