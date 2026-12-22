@@ -330,8 +330,9 @@
       <a href="#idea">1. The Core Idea &amp; Naming</a>
       <a href="#analysis">2. Considerations &amp; Edge Cases</a>
       <a href="#impact">3. Feasibility &amp; Language Impact</a>
-      <a href="#examples">4. Code Scenarios</a>
-      <a href="#wrapup">5. Wrap-Up &amp; Pros / Cons</a>
+      <a href="#syntax-plans">4. Vela-Native Syntax Plans</a>
+      <a href="#examples">5. Code Scenarios</a>
+      <a href="#wrapup">6. Wrap-Up &amp; Pros / Cons</a>
     </div>
   </header>
 
@@ -380,7 +381,7 @@
               <li><code><span class="keyword">flex&amp;</span> param: int</code>, <code><span class="keyword">flex&amp;</span> t = &amp;param</code>, and <code>t++</code> are all valid Vela syntax today.</li>
               <li>Pointers allocate in a <a href="regions.html">region</a> (<code><span class="keyword">new</span> int(v) <span class="keyword">at</span> r</code>), and pointer dereference uses postfix <code>p^</code>.</li>
               <li><code><span class="keyword">fixed</span></code> forbids mutation at any depth, so mutating target data through a pointer uses <code><span class="keyword">flex</span></code> (or an explicitly synchronized cell).</li>
-              <li>Bare <code>{ ... }</code> after a line already parses as a Plan B block &mdash; an important grammar detail analyzed in Section 2.</li>
+              <li>Plan B <code>{ ... }</code> is strictly same-line after an expression in Vela's parser, leaving line-start braces, reference braces, and header-scoped blocks open &mdash; explored in <a href="#analysis">Section 2</a> and <a href="#syntax-plans">Section 4</a>.</li>
             </ul>
           </div>
         </div>
@@ -433,9 +434,9 @@
             </tr>
             <tr>
               <td><strong>SafeBlock</strong> (Working Name)</td>
-              <td><code>{ ... }</code></td>
+              <td><code>{ ... }</code> or <code>&amp;{ ... }</code></td>
               <td>Approachable and memorable; directly links to the user's goal of &ldquo;safe data sharing without lock headaches.&rdquo;</td>
-              <td>Works well as an informal doc term, but bare <code>{ ... }</code> conflicts with Plan B blocks in grammar.</td>
+              <td>Line-start <code>{ ... }</code> is LL(1)-clean in Vela's newline-aware parser, though visually shares braces with Plan B unless prefixed or guarded (see <a href="#syntax-plans">Section 4</a>).</td>
             </tr>
           </tbody>
         </table>
@@ -477,7 +478,7 @@
               <tr>
                 <td><strong><code>{ ... }</code></strong></td>
                 <td><code>{ count++ }</code></td>
-                <td><strong>Collides with Plan B &amp; shapes:</strong> <code>{</code> already starts shape literals (<code>Point { x: 1 }</code>) and Plan B fallbacks (<code>call() { failure e ... }</code>). After <code>load_config()</code> above, a newline <code>{ ... }</code> is ambiguous, and attaching lock-failure handling requires awkward double braces <code>{ ... } { failure e ... }</code>.</td>
+                <td><strong>LL(1)-clean at line/expression start, visually close to Plan B:</strong> Because <code>Newline</code> is an explicit token in Vela, a Plan B's <code>{</code> must appear on the <em>same line</em> as its value (and adjacent <code>} { failure e ... }</code> already ships for <code>=&gt;</code> continuations). Thus line-start <code>{ ... }</code> parses unambiguously, though it needs a checker guardrail so misplaced Plan Bs or C-style blocks don't compile silently (see <a href="#syntax-plans">Plan A in Section 4</a>).</td>
               </tr>
               <tr>
                 <td><strong><code>&lt; ... &gt;</code></strong></td>
@@ -701,7 +702,7 @@
               <td><strong>Syntax &amp; Readability</strong></td>
               <td>
                 <ul>
-                  <li>Vela's core visual contract is <em>blocks end in <code>fi</code>, and <code>{ ... }</code> means fallback or shape literal</em>. Reusing bare <code>{ ... }</code> breaks that visual intuition; writing <code>sync ... fi</code> (with optional <code>{ failure err ... }</code>) makes concurrency immediately scannable while matching <code>block ... fi</code>, <code>when ... fi</code>, and <code>select ... fi</code>.</li>
+                  <li>Vela's core visual contract separates normal <code>... fi</code> control blocks from specialized punctuation scopes (<code>{ ... }</code> Plan B, <code>=&gt; (v) { ... }</code> continuations, <code>[flex&amp; x]</code> kept-place headers). Choosing a clean, low-ceremony SafeBlock syntax &mdash; see the <a href="#syntax-plans">five Vela-native syntax plans in Section 4</a> &mdash; keeps critical sections immediately scannable in both multiline and one-line form.</li>
                 </ul>
               </td>
             </tr>
@@ -739,12 +740,253 @@
     </section>
 
     <!-- ============================================================ -->
-    <!-- SECTION 4: SAMPLE CODE SCENARIOS                             -->
+    <!-- SECTION 4: VELA-NATIVE SYNTAX PLANS                          -->
+    <!-- ============================================================ -->
+    <section id="syntax-plans">
+      <h2><span aria-hidden="true">✨</span> 4. Vela-Native Syntax Plans &amp; Ergonomic Styles</h2>
+      <p>
+        While a traditional <code>sync ... fi</code> block works mechanically, repeating a brand-new <code>sync</code> word three times (<code>sync flex hits</code>, <code>sync&amp; total</code>, <code>sync ... fi</code>) <em>and</em> requiring a dummy <code>flex&amp; t = &amp;total</code> binding inside the block feels heavy compared to the rest of Vela (<code>rush</code>, <code>&lt;&lt;-</code>, <code>|&gt;</code>, <code>xs[#i]</code>, kept lambdas). Reviewing Vela's actual lexer, parser, and reserved words unlocks a much cleaner foundation and five idiomatic syntax styles.
+      </p>
+
+      <div class="card">
+        <h3>
+          <span>Three Shared Foundations Across All Five Plans</span>
+          <span class="badge b-green">Zero Boilerplate</span>
+        </h3>
+        <ul>
+          <li><strong>Reuse Vela's existing <code>shared</code> keyword instead of inventing <code>sync</code> on types:</strong> <code>shared</code> is <em>already</em> a reserved keyword in Vela for shape fields (<code>shared flex made: int = 0</code>). Extending it to task variables (<code>shared flex hits = 0</code>) and task parameters (<code>shared&amp; total: int</code>) adds <strong>zero new type keywords</strong> while keeping ordinary variables 100% lock-free.</li>
+          <li><strong>Direct variable access inside the block (no dummy <code>flex&amp; t = &amp;total</code> required):</strong> Inside a SafeBlock, reading <code>hits</code> (e.g., <code>show(hits)</code>) automatically infers a shared read lock, and mutating <code>total += scaled</code> or <code>total++</code> automatically infers an exclusive write lock directly on <code>total</code>. Local reference aliases (<code>flex&amp; slot = &amp;buckets[i]</code>) remain optional convenience when indexing deep structures.</li>
+          <li><strong>Grounded in Vela's real parser rules:</strong> In Vela's lexer/parser, <code>Newline</code> is an explicit token and a Plan B's <code>{</code> must appear on the <em>same line</em> as its value (<code>expr { ... }</code>). Moreover, adjacent <code>} { failure err ... }</code> already ships in Vela's compiler for <a href="commitment.html">Commitment continuations</a> (<code>call() =&gt; (v) { ... } { failure err ... }</code>).</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <h3>
+          <span>Plan A &mdash; Pure Braces <code>{ ... }</code> (Original Sketch Refined, Zero New Keywords)</span>
+          <span class="badge b-blue">Minimalist</span>
+        </h3>
+        <p>
+          Because normal Vela control blocks close with <code>fi</code> and Plan B <code>{</code> is strictly postfix on the same line, standalone <code>{ ... }</code> at statement or primary-expression start has zero LL(1) grammar conflict. Timeout bounds sit right inside the opening brace (<code>{ after 25</code>), mirroring <code>{ failure err</code> in Plan B:
+        </p>
+<pre><code><span class="keyword">task</span> record_hit(<span class="keyword">shared&amp;</span> total: int, weight: int)
+    <span class="keyword">fixed</span> scaled = weight * <span class="number">2</span>
+    {
+        total += scaled
+        total++
+    }
+<span class="keyword">fi</span>
+
+<span class="comment">; One-liner (read lock inferred automatically since 'hits' is only read):</span>
+{ show(<span class="string">"final hits: "</span>, hits) }
+
+<span class="comment">; Timeout + Plan B (zero new keywords — 'shared', 'after', and 'failure' already exist):</span>
+<span class="keyword">fixed</span> ok = { <span class="keyword">after</span> <span class="number">25</span>
+    counter++
+    <span class="keyword">true</span>
+} { <span class="keyword">failure</span> err
+    <span class="keyword">false</span>
+}</code></pre>
+        <p>
+          <strong>Compiler Guardrail:</strong> If a <code>{ ... }</code> block touches <em>zero</em> <code>shared</code> variables, the type-checker rejects it with a targeted diagnostic (<em>&ldquo;this '{ ... }' accesses no shared state; use 'block ... fi' for a local scope, or place '{' on the previous line for a Plan B&rdquo;</em>) &mdash; preventing accidental C-style blocks or newline-wrapped Plan Bs from compiling silently.
+        </p>
+      </div>
+
+      <div class="card">
+        <h3>
+          <span>Plan B &mdash; Reference Braces <code>&amp;{ ... }</code> (Distinct Lock Symbol, Zero Visual Overlap)</span>
+          <span class="badge b-green">High Scannability</span>
+        </h3>
+        <p>
+          Prefixes <code>{</code> with Vela's <code>&amp;</code> place/reference symbol. Even when skimming code rapidly, <code>&amp;{ ... }</code> can never be visually confused with a Plan B <code>{ ... }</code>, a shape literal, generics <code>&lt;T&gt;</code>, or bitwise shifts <code>&gt;&gt;</code>:
+        </p>
+<pre><code><span class="keyword">task</span> record_hit(<span class="keyword">shared&amp;</span> total: int, weight: int)
+    <span class="keyword">fixed</span> scaled = weight * <span class="number">2</span>
+    &amp;{
+        total += scaled
+        total++
+    }
+<span class="keyword">fi</span>
+
+<span class="comment">; Ultra-compact one-liners:</span>
+&amp;{ total++ }
+&amp;{ show(<span class="string">"final hits: "</span>, hits) }
+
+<span class="comment">; Timeout + Plan B ('&amp;{' opens the lock scope; trailing '{' is unmistakably Plan B):</span>
+<span class="keyword">fixed</span> ok = &amp;{ <span class="keyword">after</span> <span class="number">25</span>
+    counter++
+    <span class="keyword">true</span>
+} { <span class="keyword">failure</span> err
+    <span class="keyword">false</span>
+}</code></pre>
+      </div>
+
+      <div class="card">
+        <h3>
+          <span>Plan C &mdash; Kept-Place Header <code>[flex&amp; x, &amp;y] { ... }</code> (Modeled on Kept Lambdas)</span>
+          <span class="badge b-pink">Explicit Lock Header</span>
+        </h3>
+        <p>
+          Vela already has an idiomatic syntax for declaring which outer places a scope borrows to read or mutate: <a href="vela.html#kept-lambdas">kept lambdas</a> write <code>[flex&amp; count, fixed&amp; big]</code>. Placing <code>[...]</code> before <code>{ ... }</code> states every locked target and its read (<code>&amp;x</code> / <code>fixed&amp; x</code>) vs. write (<code>flex&amp; x</code> / <code>bind&amp; x</code>) mode right at the block header &mdash; completely eliminating hidden body-scanning magic and solving dynamic conditional branches cleanly:
+        </p>
+<pre><code><span class="comment">; Single write lock:</span>
+[<span class="keyword">flex&amp;</span> total] {
+    total += scaled
+    total++
+}
+
+<span class="comment">; One-liner read lock:</span>
+[&amp;hits] { show(<span class="string">"final hits: "</span>, hits) }
+
+<span class="comment">; Multi-lock transfer (sorted by address automatically; dynamic index aliases work too):</span>
+[<span class="keyword">flex&amp;</span> from, <span class="keyword">flex&amp;</span> to] {
+    <span class="keyword">when</span> from.balance &lt; amount
+        &lt;- <span class="keyword">false</span>
+    <span class="keyword">fi</span>
+    from.balance -= amount
+    to.balance += amount
+    &lt;- <span class="keyword">true</span>
+}
+
+<span class="comment">; Timeout + Plan B:</span>
+<span class="keyword">fixed</span> ok = [<span class="keyword">flex&amp;</span> counter, <span class="keyword">after</span> <span class="number">25</span>] {
+    counter++
+    <span class="keyword">true</span>
+} { <span class="keyword">failure</span> err
+    <span class="keyword">false</span>
+}</code></pre>
+      </div>
+
+      <div class="card">
+        <h3>
+          <span>Plan D &mdash; Arrow Lock Scope <code>&amp;x =&gt; { ... }</code> (Unified with Commitments <code>=&gt;</code>)</span>
+          <span class="badge b-blue">Unified Concurrency</span>
+        </h3>
+        <p>
+          Vela already ships <code>expr =&gt; (v) { ... } { failure err ... }</code> for Commitments (&ldquo;when <code>expr</code> settles, run <code>{ ... }</code>, else <code>{ failure err ... }</code>&rdquo;). Extending <code>=&gt;</code> to a shared place <code>&amp;x</code> (or tuple of places <code>(&amp;a, &amp;b)</code>) unifies async continuations and synchronized lock scopes under one exact grammar already present in <code>parser.rs</code>:
+        </p>
+<pre><code><span class="comment">; Single lock (multiline &amp; one-liner):</span>
+&amp;total =&gt; {
+    total += scaled
+    total++
+}
+&amp;hits =&gt; { show(<span class="string">"final hits: "</span>, hits) }
+
+<span class="comment">; Multi-lock (address-sorted before entering '{'):</span>
+(&amp;from, &amp;to) =&gt; {
+    <span class="keyword">when</span> from.balance &lt; amount
+        &lt;- <span class="keyword">false</span>
+    <span class="keyword">fi</span>
+    from.balance -= amount
+    to.balance += amount
+    &lt;- <span class="keyword">true</span>
+}
+
+<span class="comment">; Optional scoped alias + timeout + Plan B:</span>
+<span class="keyword">fixed</span> ok = (&amp;counter <span class="keyword">after</span> <span class="number">25</span>) =&gt; (<span class="keyword">flex</span> c) {
+    c++
+    <span class="keyword">true</span>
+} { <span class="keyword">failure</span> err
+    <span class="keyword">false</span>
+}</code></pre>
+      </div>
+
+      <div class="card">
+        <h3>
+          <span>Plan E &mdash; Dual Prefix / Block Keyword <code>lock</code> (Like <code>rush</code> Inline, <code>... fi</code> Multiline)</span>
+          <span class="badge b-amber">Word-First Style</span>
+        </h3>
+        <p>
+          For Vela's English-word style (<code>when</code>, <code>each</code>, <code>rush</code>, <code>assert</code>), <code>lock</code> can act as a <strong>line prefix on a single statement (no closing <code>fi</code> needed!)</strong> &mdash; reading just like <code>rush fetch(id)</code> or <code>assert x &gt; 0</code> &mdash; while opening a standard <code>... fi</code> block whenever followed by a newline:
+        </p>
+<pre><code><span class="comment">; One-liners need NO 'fi' or braces — stops cleanly at end of line:</span>
+<span class="keyword">lock</span> total++
+<span class="keyword">lock</span> show(<span class="string">"final hits: "</span>, hits)
+
+<span class="comment">; Multiline opens a normal '... fi' block when 'lock' ends the header line:</span>
+<span class="keyword">lock</span>
+    <span class="keyword">when</span> from.balance &lt; amount
+        &lt;- <span class="keyword">false</span>
+    <span class="keyword">fi</span>
+    from.balance -= amount
+    to.balance += amount
+    &lt;- <span class="keyword">true</span>
+<span class="keyword">fi</span>
+
+<span class="comment">; Timeout + Plan B:</span>
+<span class="keyword">fixed</span> ok = <span class="keyword">lock</span> <span class="keyword">after</span> <span class="number">25</span>
+    counter++
+    &lt;- <span class="keyword">true</span>
+<span class="keyword">fi</span> { <span class="keyword">failure</span> err
+    &lt;- <span class="keyword">false</span>
+}</code></pre>
+      </div>
+
+      <h3>Side-by-Side Comparison of Syntax Plans</h3>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Plan</th>
+              <th>One-Liner</th>
+              <th>Multiline</th>
+              <th>Lock Targets</th>
+              <th>New Keywords</th>
+              <th>Standout Strength</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>A. Pure Braces</strong></td>
+              <td><code>{ total++ }</code></td>
+              <td><code>{<br>&nbsp;&nbsp;...<br>}</code></td>
+              <td>Auto-inferred from body</td>
+              <td><strong>0</strong></td>
+              <td>Closest to original sketch; zero syntactic noise.</td>
+            </tr>
+            <tr>
+              <td><strong>B. Ref Braces</strong></td>
+              <td><code>&amp;{ total++ }</code></td>
+              <td><code>&amp;{<br>&nbsp;&nbsp;...<br>}</code></td>
+              <td>Auto-inferred from body</td>
+              <td><strong>0</strong></td>
+              <td><code>&amp;</code> signals reference locking and separates visually from Plan B <code>{ ... }</code>.</td>
+            </tr>
+            <tr>
+              <td><strong>C. Kept Header</strong></td>
+              <td><code>[&amp;hits] { show(hits) }</code></td>
+              <td><code>[flex&amp; a, flex&amp; b] {<br>&nbsp;&nbsp;...<br>}</code></td>
+              <td>Explicit in <code>[...]</code> header</td>
+              <td><strong>0</strong></td>
+              <td>Mirrors kept lambdas; explicit read/write lock list solves dynamic branches.</td>
+            </tr>
+            <tr>
+              <td><strong>D. Arrow Scope</strong></td>
+              <td><code>&amp;total =&gt; { total++ }</code></td>
+              <td><code>(&amp;a, &amp;b) =&gt; {<br>&nbsp;&nbsp;...<br>}</code></td>
+              <td>Explicit before <code>=&gt;</code></td>
+              <td><strong>0</strong></td>
+              <td>Reuses Commitments' exact <code>=&gt; { ... } { failure err ... }</code> grammar.</td>
+            </tr>
+            <tr>
+              <td><strong>E. <code>lock</code> Prefix/Block</strong></td>
+              <td><code>lock total++</code></td>
+              <td><code>lock<br>&nbsp;&nbsp;...<br>fi</code></td>
+              <td>Auto-inferred (or <code>lock &amp;a, &amp;b</code>)</td>
+              <td><strong>1</strong> (<code>lock</code>)</td>
+              <td>Effortless braceless one-liners like <code>rush</code> + classic <code>... fi</code> multiline blocks.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ============================================================ -->
+    <!-- SECTION 5: SAMPLE CODE SCENARIOS                             -->
     <!-- ============================================================ -->
     <section id="examples">
-      <h2><span aria-hidden="true">💻</span> 4. Proposed Syntax &amp; Usage Scenarios</h2>
+      <h2><span aria-hidden="true">💻</span> 5. End-to-End Usage Scenarios</h2>
       <p>
-        The snippets below illustrate the proposed design using Vela's real syntax conventions, showing the <strong>recommended <code>sync ... fi</code> + Plan B</strong> form (with annotations showing how each case maps back to the original <code>{ ... }</code> concept).
+        The scenarios below demonstrate full SafeBlock semantics across concurrency, multi-lock transfers, read/write lock inference, timeouts, and TOCTOU invariants (written in the keyworded <code>sync ... fi</code> baseline form; each maps 1-to-1 onto <a href="#syntax-plans">Plans A&ndash;E above</a>).
       </p>
 
       <h3>Scenario 1: Concurrent Worker Updating a Shared Parameter (Structured <code>rush</code>)</h3>
@@ -866,12 +1108,12 @@
     </section>
 
     <!-- ============================================================ -->
-    <!-- SECTION 5: WRAP-UP & PROS / CONS                             -->
+    <!-- SECTION 6: WRAP-UP & PROS / CONS                             -->
     <!-- ============================================================ -->
     <section id="wrapup">
-      <h2><span aria-hidden="true">📊</span> 5. Final Verdict: Pros &amp; Cons Comparison</h2>
+      <h2><span aria-hidden="true">📊</span> 6. Final Verdict: Pros &amp; Cons Comparison</h2>
       <p>
-        Automatically managed lexical locking blocks are a genuinely compelling idea for Vela <em>specifically</em> if grounded in explicit <code>sync</code> state markers and keyworded <code>sync ... fi</code> scopes rather than invisible magic over raw pointers. Below is the exact engineering trade-off balance:
+        Automatically managed lexical locking blocks are a genuinely compelling fit for Vela when grounded in explicit shared-state markers (<code>shared flex</code> / <code>shared&amp;</code> or <code>sync</code>) and one of the <a href="#syntax-plans">Vela-native SafeBlock syntaxes</a> rather than invisible magic over raw pointers. Below is the exact engineering trade-off balance:
       </p>
 
       <div class="table-wrap">
@@ -885,7 +1127,7 @@
           <tbody>
             <tr>
               <td><strong>Zero manual lock/unlock lifecycle:</strong> Impossible to forget an unlock on early return (<code>&lt;-</code>), <code>break</code>, or failure propagation (<code>!</code> / <code>fail</code>).</td>
-              <td><strong>Grammar &amp; readability conflict if bare <code>{ ... }</code> is used:</strong> Collides visually and syntactically with Vela Plan B blocks; requires <code>sync ... fi</code> or <code>sync { ... }</code> for clarity.</td>
+              <td><strong>Visual overlap if bare <code>{ ... }</code> is unguarded:</strong> Shares brace glyphs with Plan B fallbacks unless paired with a 0-shared-var compiler check (Plan A) or distinct opener (<code>&amp;{ ... }</code>, <code>[flex&amp; x] { ... }</code>, <code>&amp;x =&gt; { ... }</code>, <code>lock</code>).</td>
             </tr>
             <tr>
               <td><strong>Dramatically cleaner syntax than Rust/Go/C:</strong> Direct <code>t++</code> and field assignment on <code>flex&amp;</code> without <code>Arc&lt;Mutex&lt;T&gt;&gt;</code> wrappers or guard variables.</td>
@@ -910,8 +1152,8 @@
       <div class="card">
         <h3>Recommended Concrete Path Forward for Vela</h3>
         <ol>
-          <li><strong>Name &amp; Syntax:</strong> Prefer <strong><code>sync ... fi</code></strong> (supporting both multiline blocks and compact one-liners like <code>sync count++ fi</code>, optionally paired with <code>after &lt;ms&gt;</code> and trailing Plan B <code>{ failure err ... }</code>) rather than bare <code>{ ... }</code> or <code>&lt;&lt; ... &gt;&gt;</code>, avoiding Plan B and bitwise-shift grammar collisions.</li>
-          <li><strong>Type-Level Opt-In &amp; Synchronized Regions:</strong> Introduce a <code>sync</code> qualifier (<code>sync flex counter: int</code>, <code>shared sync flex</code> on shapes, and <code>sync&amp; param: int</code> permitted across <code>rush</code>) backed by a compact C11 atomic futex/rwlock header. Require region-backed <code>sync</code> containers (maps, slices, pointer graphs) to use an isolated private sub-region or an explicit <code>sync region r</code>, and reject any read/write outside <code>sync ... fi</code> at compile time.</li>
+          <li><strong>Pick One Vela-Native Block Syntax (<a href="#syntax-plans">Section 4</a>):</strong> Choose between minimalist braces (<code>{ ... }</code> with 0-shared-var guardrail, or distinct <code>&amp;{ ... }</code>), explicit target headers (<code>[flex&amp; x] { ... }</code> or <code>&amp;x =&gt; { ... }</code>), or prefix/block <code>lock</code> (<code>lock x++</code> / <code>lock ... fi</code>), paired with <code>after &lt;ms&gt;</code> and trailing Plan B <code>{ failure err ... }</code>.</li>
+          <li><strong>Reuse <code>shared</code> for Opt-In State &amp; Synchronized Regions:</strong> Extend Vela's existing <code>shared</code> keyword to task locals and parameters (<code>shared flex counter = 0</code>, <code>shared&amp; param: int</code> permitted across <code>rush</code>, alongside <code>shared flex</code> on shapes) backed by a compact C11 atomic futex/rwlock header. Require region-backed shared containers (maps, slices, pointer graphs) to use an isolated private sub-region or an explicit synchronized region, and reject any read/write outside a SafeBlock at compile time.</li>
           <li><strong>Entry-Sorted Locking, Scheduler Safety &amp; Event Discipline:</strong> Collect, deduplicate, and address-sort all lock targets on entry (inferring read vs. write mode from <code>fixed&amp;</code> vs. <code>flex&amp;</code>), forbid interior slice/pointer escapes without <code>.copy()</code>, reject channel/commitment awaits (<code>&lt;&lt;-</code>, <code>wait_and_receive</code>, <code>select</code>) inside <code>sync</code> as a hard error to prevent M:N worker-pool starvation, and either forbid synchronous <code>event</code> hooks on <code>sync</code> state or fold transitive <code>alters(...)</code> targets into the entry lock set.</li>
           <li><strong>Keep Actors &amp; Channels as Primary Architecture:</strong> Recommend <a href="actors.html">Actors</a> and <a href="channels.html">Channels</a> for decoupled pipelines and long-lived services, and position <strong>SafeBlocks (<code>sync</code>)</strong> as the fast, zero-ceremony tool for shared counters, caches, metrics, and parallel <code>rush</code> reductions.</li>
         </ol>
