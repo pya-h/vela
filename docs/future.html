@@ -594,9 +594,9 @@
           </p>
         </div>
         <div class="card" id="safeblocks-proposal">
-          <h3>Scoped Automatic Mutexes (<a href="safeblocks.html">SafeBlocks / <code>sync</code></a>) <span class="badge b-idea">Design Doc</span></h3>
+          <h3>Scoped Automatic Locking (<a href="safeblocks.html">SafeBlocks / <code>safe</code></a>) <span class="badge b-idea">Finalized Spec</span></h3>
           <p>
-            A full design and trade-off analysis for automatic lock-scoped blocks &mdash; acquiring and releasing locks on shared references without manual <code>lock()</code>/<code>unlock()</code> calls, with address-sorted multi-lock ordering, <code>fixed&amp;</code>/<code>flex&amp;</code> RwLock inference, and Plan B timeout recovery. See the dedicated <a href="safeblocks.html">SafeBlocks documentation</a>.
+            Finalized two-tier design pairing opt-in <code>safe</code> state with implicit <code>&amp;{ ... }</code> and explicit <code>&amp;[...] { ... }</code> scopes, address-sorted RwLock acquisition, split high-safety errors and performance warnings, <code>safe region r</code> soundness, and Plan B <code>after &lt;ms&gt;</code> timeout recovery. See <a href="safeblocks.html">SafeBlocks</a> (and the <a href="safeblocks-archive.html">Design Archive</a> for rejected syntax/keyword explorations).
           </p>
         </div>
       </div>

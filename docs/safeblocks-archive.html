@@ -1,0 +1,696 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Vela — SafeBlock Syntax &amp; Keyword Explorations (Design Archive)</title>
+  <style>
+    :root {
+      --bg: #0b0f19;
+      --bg-2: #111827;
+      --fg: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --accent-2: #a78bfa;
+      --accent-3: #34d399;
+      --accent-4: #f472b6;
+      --accent-warn: #fbbf24;
+      --accent-red: #f87171;
+      --code-bg: #1e293b;
+      --card-bg: #151c2c;
+      --border: #334155;
+    }
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--fg);
+      line-height: 1.68;
+    }
+    header {
+      padding: 4.5rem 1rem 3.5rem;
+      text-align: center;
+      background:
+        radial-gradient(circle at 20% 30%, rgba(167,139,250,0.14) 0%, transparent 42%),
+        radial-gradient(circle at 80% 70%, rgba(251,191,36,0.11) 0%, transparent 42%),
+        var(--bg-2);
+      border-bottom: 1px solid var(--border);
+    }
+    nav.top-nav {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 0.4rem 0.7rem;
+      max-width: 1120px;
+      margin: 0 auto 1.65rem;
+      padding: 0.55rem 0.85rem;
+      background: rgba(15, 23, 42, 0.7);
+      border: 1px solid rgba(51, 65, 85, 0.75);
+      border-radius: 999px;
+      backdrop-filter: blur(10px);
+    }
+    nav.top-nav a {
+      color: var(--muted);
+      text-decoration: none;
+      font-size: 0.86rem;
+      font-weight: 500;
+      padding: 0.28rem 0.68rem;
+      border-radius: 999px;
+      transition: color 0.15s ease, background 0.15s ease, transform 0.15s ease;
+    }
+    nav.top-nav a:hover, nav.top-nav a.active {
+      color: var(--accent);
+      background: rgba(56, 189, 248, 0.14);
+      transform: translateY(-1px);
+    }
+    h1 {
+      margin: 0;
+      font-size: clamp(2.1rem, 4.3vw, 3.2rem);
+      font-weight: 800;
+      letter-spacing: -0.03em;
+      background: linear-gradient(135deg, var(--accent-2), var(--accent-warn));
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+    .tagline {
+      margin: 1rem auto 0;
+      font-size: 1.12rem;
+      color: var(--muted);
+      max-width: 780px;
+    }
+    .toc-pills {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 0.5rem;
+      margin-top: 1.5rem;
+    }
+    .toc-pills a {
+      text-decoration: none;
+      font-size: 0.82rem;
+      font-weight: 600;
+      color: var(--fg);
+      background: rgba(30, 41, 59, 0.75);
+      border: 1px solid var(--border);
+      padding: 0.3rem 0.75rem;
+      border-radius: 999px;
+      transition: border-color 0.15s ease, color 0.15s ease;
+    }
+    .toc-pills a:hover {
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+    main {
+      max-width: 980px;
+      margin: 0 auto;
+      padding: 2.5rem 1.15rem 5rem;
+    }
+    h2 {
+      margin-top: 3.75rem;
+      font-size: 1.85rem;
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 0.55rem;
+    }
+    h3 {
+      margin-top: 2rem;
+      color: var(--accent);
+      font-size: 1.28rem;
+      display: flex;
+      align-items: center;
+      gap: 0.6rem;
+      flex-wrap: wrap;
+    }
+    h4 {
+      margin: 1.05rem 0 0.45rem;
+      color: var(--accent-3);
+      font-size: 1.02rem;
+    }
+    p { margin: 0.95rem 0; }
+    a { color: var(--accent); }
+    code {
+      font-family: "SF Mono", Monaco, "Cascadia Code", monospace;
+      background: var(--code-bg);
+      padding: 0.15rem 0.45rem;
+      border-radius: 0.35rem;
+      color: var(--accent);
+      font-size: 0.89rem;
+    }
+    pre {
+      background: var(--code-bg);
+      padding: 1.2rem;
+      border-radius: 0.75rem;
+      overflow-x: auto;
+      border: 1px solid var(--border);
+      line-height: 1.55;
+      margin: 1.1rem 0;
+    }
+    pre code { background: none; padding: 0; color: var(--fg); font-size: 0.88rem; }
+    .keyword { color: #f472b6; }
+    .type { color: #38bdf8; }
+    .string { color: #4ade80; }
+    .comment { color: var(--muted); font-style: italic; }
+    .number { color: #fbbf24; }
+    .badge {
+      display: inline-block;
+      padding: 0.18rem 0.62rem;
+      border-radius: 999px;
+      font-size: 0.73rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      vertical-align: middle;
+    }
+    .b-blue { background: rgba(56,189,248,0.15); color: var(--accent); border: 1px solid rgba(56,189,248,0.35); }
+    .b-green { background: rgba(52,211,153,0.15); color: var(--accent-3); border: 1px solid rgba(52,211,153,0.35); }
+    .b-amber { background: rgba(251,191,36,0.15); color: var(--accent-warn); border: 1px solid rgba(251,191,36,0.35); }
+    .b-pink { background: rgba(244,114,182,0.15); color: var(--accent-4); border: 1px solid rgba(244,114,182,0.35); }
+    .b-red { background: rgba(248,113,113,0.15); color: var(--accent-red); border: 1px solid rgba(248,113,113,0.35); }
+    .note {
+      background: rgba(56,189,248,0.08);
+      border-left: 4px solid var(--accent);
+      padding: 1rem 1.25rem;
+      border-radius: 0 0.55rem 0.55rem 0;
+      margin: 1.4rem 0;
+    }
+    .warn {
+      background: rgba(251,191,36,0.08);
+      border-left: 4px solid var(--accent-warn);
+      padding: 1rem 1.25rem;
+      border-radius: 0 0.55rem 0.55rem 0;
+      margin: 1.4rem 0;
+    }
+    .card {
+      background: var(--card-bg);
+      border: 1px solid var(--border);
+      border-radius: 0.75rem;
+      padding: 1.35rem 1.5rem;
+      margin: 1.4rem 0;
+      transition: transform 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+    }
+    .card:hover {
+      transform: translateY(-2px);
+      border-color: rgba(167, 139, 250, 0.42);
+      box-shadow: 0 10px 26px rgba(2, 6, 23, 0.32);
+    }
+    .card h3 {
+      margin-top: 0;
+      margin-bottom: 0.65rem;
+      justify-content: space-between;
+    }
+    .two-col {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+      gap: 1.15rem;
+      margin: 1.4rem 0;
+    }
+    .table-wrap {
+      border-radius: 10px;
+      overflow-x: auto;
+      margin: 1.35rem 0;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+    }
+    th, td {
+      border: 1px solid var(--border);
+      padding: 0.75rem 0.95rem;
+      text-align: left;
+      vertical-align: top;
+    }
+    th {
+      background: var(--card-bg);
+      color: var(--accent);
+    }
+    tr:nth-child(even) {
+      background: rgba(255,255,255,0.02);
+    }
+    ul, ol { padding-left: 1.35rem; }
+    li { margin: 0.45rem 0; }
+    footer {
+      border-top: 1px solid var(--border);
+      padding: 3rem 1rem;
+      text-align: center;
+      color: var(--muted);
+      font-size: 0.9rem;
+    }
+    main section { animation: velaFadeUp 0.4s ease both; }
+    @keyframes velaFadeUp {
+      from { opacity: 0; transform: translateY(10px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      main section, .card, nav.top-nav a {
+        animation: none !important;
+        transition: none !important;
+        transform: none !important;
+      }
+    }
+    #vela-scroll-bar {
+      position: fixed; top: 0; left: 0; height: 3px; width: 0%;
+      background: linear-gradient(90deg, var(--accent-2), var(--accent-warn));
+      z-index: 9999; pointer-events: none; transition: width 0.08s linear;
+    }
+    #vela-back-top {
+      position: fixed; bottom: 1.25rem; right: 1.25rem; z-index: 9998;
+      padding: 0.45rem 0.85rem; border-radius: 999px;
+      border: 1px solid var(--border);
+      background: rgba(17, 24, 39, 0.88);
+      color: var(--fg); font-size: 0.82rem; font-weight: 600;
+      cursor: pointer; opacity: 0; pointer-events: none;
+      backdrop-filter: blur(8px); transition: opacity 0.2s ease, transform 0.15s ease, border-color 0.15s ease;
+    }
+    #vela-back-top.visible { opacity: 1; pointer-events: auto; }
+    #vela-back-top:hover { transform: translateY(-2px); border-color: var(--accent); color: var(--accent); }
+  </style>
+</head>
+<body>
+  <header>
+    <nav class="top-nav" aria-label="Vela documentation">
+      <a href="vela.html">Guide</a>
+      <a href="regions.html">Regions</a>
+      <a href="safety.html">Safety</a>
+      <a href="channels.html">Channels</a>
+      <a href="channel-lifecycle.html">Lifecycle</a>
+      <a href="actors.html">Actors</a>
+      <a href="events.html">Events</a>
+      <a href="concurrency.html">Concurrency</a>
+      <a href="commitment.html">Commitments</a>
+      <a href="safeblocks.html" class="active">SafeBlocks</a>
+      <a href="std.html">Library</a>
+      <a href="web.html">Web</a>
+      <a href="gui.html">GUI</a>
+      <a href="ide.html">Studio</a>
+      <a href="comparison.html">Comparison</a>
+      <a href="benchmarks.html">Benchmarks</a>
+      <a href="future.html">Future</a>
+      <a href="tricks.html">Tricks</a>
+      <a href="maywaste.html">May Waste</a>
+      <a href="review.html">Review</a>
+    </nav>
+    <h1>SafeBlock Design Archive</h1>
+    <p class="tagline">
+      Historical record of alternative qualifier keywords, block delimiters, and syntax explorations evaluated before finalizing Vela's <code>safe</code> + two-tier <code>&amp;{ ... }</code> / <code>&amp;[...] { ... }</code> SafeBlock design.
+    </p>
+    <div style="margin-top: 1.15rem;">
+      <span class="badge b-amber">Design Archive</span>
+      <span class="badge b-pink">Historical Alternatives</span>
+      <span class="badge b-blue">Superseded by Final Spec</span>
+    </div>
+    <div class="toc-pills">
+      <a href="#keywords">1. Keyword Candidates</a>
+      <a href="#delimiters">2. Early Delimiters</a>
+      <a href="#syntax-plans">3. Archived Syntax Plans</a>
+    </div>
+  </header>
+
+  <main>
+    <div class="note">
+      <strong>Archive Notice:</strong> This page preserves the unselected alternatives considered during SafeBlock design. For the finalized, authoritative design &mdash; using the <strong><code>safe</code></strong> qualifier with <strong>two-tier <code>&amp;{ ... }</code> / <code>&amp;[...] { ... }</code></strong> blocks and split compile-time diagnostics &mdash; see <a href="safeblocks.html"><strong>SafeBlocks (Finalized Two-Tier Design)</strong></a>.
+    </div>
+
+    <!-- ============================================================ -->
+    <!-- SECTION 1: QUALIFIER KEYWORD CANDIDATES                      -->
+    <!-- ============================================================ -->
+    <section id="keywords">
+      <h2><span aria-hidden="true">🏷️</span> 1. Qualifier Keyword Candidates Evaluated</h2>
+      <p>
+        SafeBlocks require an opt-in qualifier on variables, parameters, shape fields, and regions so ordinary sequential Vela code pays zero bytes and zero CPU cycles. Eight candidate keywords were evaluated against Vela's existing modifier vocabulary (<code>fixed</code>, <code>flex</code>, <code>bind</code>, <code>hold</code>, <code>read</code>, <code>priv</code>, <code>shared</code>, <code>own</code>):
+      </p>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Candidate Keyword</th>
+              <th>Example Declaration</th>
+              <th>Strengths</th>
+              <th>Why Selected or Archived</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong><code>safe</code></strong> <span class="badge b-green">Selected Winner</span></td>
+              <td><code>safe flex hits = 0</code><br><code>safe&amp; total: int</code><br><code>shared safe flex count = 0</code></td>
+              <td>4 letters (matches <code>flex</code>, <code>bind</code>, <code>hold</code>, <code>read</code>, <code>rush</code>), natural English adjective, pairs 1-to-1 with <strong>SafeBlock</strong>, zero collisions in <code>std/</code>, <code>examples/</code>, <code>benchmarks/</code>, or doc programs.</td>
+              <td><strong>Adopted.</strong> Only 2 dummy helper functions named <code>safe</code> in <code>tests/run/task_values.vela</code> and <code>tests/fail/task_value_error_ignored.vela</code> need renaming when <code>Token::Safe</code> is added.</td>
+            </tr>
+            <tr>
+              <td><strong><code>shared</code></strong> (reused)</td>
+              <td><code>shared flex hits = 0</code><br><code>shared&amp; total: int</code></td>
+              <td>Zero new keywords; already reserved in Vela for shape-level fields.</td>
+              <td><strong>Archived for thread-sync use.</strong> On shapes, <code>shared</code> already means &ldquo;one plain global owned by the shape, with zero mutex&rdquo; (e.g., <code>Ticket.limit</code>). Overloading it for thread locking would either break single-threaded shapes or silently give one keyword two unrelated meanings. Kept strictly for shape-wide statics, composing cleanly as <code>shared safe flex</code>.</td>
+            </tr>
+            <tr>
+              <td><strong><code>guarded</code></strong></td>
+              <td><code>guarded flex hits = 0</code><br><code>guarded&amp; total: int</code></td>
+              <td>True English adjective matching Vela's <code>-ed</code> style (<code>fixed</code>, <code>shared</code>); conveys invariant protection clearly.</td>
+              <td><strong>Archived.</strong> Slightly overlaps conceptually with <code>when</code> event guards and Vela's <code>--guard</code> runtime flag; longer than <code>safe</code>.</td>
+            </tr>
+            <tr>
+              <td><strong><code>lockable</code></strong></td>
+              <td><code>lockable flex hits = 0</code><br><code>lockable&amp; total: int</code></td>
+              <td>Literal English adjective meaning &ldquo;can be locked&rdquo; without implying it is permanently frozen.</td>
+              <td><strong>Archived.</strong> Clear semantics, but 8 characters makes signatures like <code>shared lockable flex</code> verbose compared to <code>shared safe flex</code>.</td>
+            </tr>
+            <tr>
+              <td><strong><code>synced</code></strong> (runner-up)</td>
+              <td><code>synced flex hits = 0</code><br><code>synced&amp; total: int</code></td>
+              <td>Past-participle adjective of <code>sync</code> matching <code>fixed</code> / <code>shared</code>; aligns with <code>std/sync</code>.</td>
+              <td><strong>Archived (designated fallback).</strong> Would have been chosen only if <code>safe</code> had collided with core APIs or grammar.</td>
+            </tr>
+            <tr>
+              <td><strong><code>locked</code></strong></td>
+              <td><code>locked flex hits = 0</code><br><code>locked&amp; total: int</code></td>
+              <td>Immediately signals mutual exclusion.</td>
+              <td><strong>Archived.</strong> Misleading English tense &mdash; suggests a value is permanently locked/frozen even outside a SafeBlock.</td>
+            </tr>
+            <tr>
+              <td><strong><code>sync</code></strong></td>
+              <td><code>sync flex hits = 0</code><br><code>sync&amp; total: int</code></td>
+              <td>Short (4 chars), widely recognized from Java, Go, and <code>std/sync</code>.</td>
+              <td><strong>Archived.</strong> Verb/noun rather than adjective; also collided with earlier block drafts that wrote <code>sync ... fi</code> around <code>sync flex</code> variables.</td>
+            </tr>
+            <tr>
+              <td><strong><code>critical</code></strong></td>
+              <td><code>critical flex hits = 0</code><br><code>critical ... fi</code></td>
+              <td>Textbook OS name for a critical section; discourages bloated lock bodies.</td>
+              <td><strong>Archived.</strong> Too heavy to type in everyday signatures and parameters.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ============================================================ -->
+    <!-- SECTION 2: EARLY BLOCK DELIMITERS                            -->
+    <!-- ============================================================ -->
+    <section id="delimiters">
+      <h2><span aria-hidden="true">📐</span> 2. Early Block Delimiter &amp; Grammar Explorations</h2>
+      <p>
+        Before settling on <code>&amp;{ ... }</code> (implicit Tier 1) and <code>&amp;[...] { ... }</code> (explicit Tier 2), several alternative delimiters were tested against Vela's actual lexer (<code>src/lexer.rs</code>) and newline-aware recursive-descent parser (<code>src/parser.rs</code>).
+      </p>
+
+      <div class="card">
+        <h3>
+          <span>Original Sketch: Bare <code>{ ... }</code> with Plan B Interaction</span>
+          <span class="badge b-amber">Superseded</span>
+        </h3>
+        <div class="two-col">
+          <div>
+            <h4>Informal First Draft</h4>
+<pre><code><span class="comment">; Original concept: bare { ... } auto-locks any pointer/ref</span>
+<span class="keyword">task</span> func(<span class="keyword">flex&amp;</span> param: int)
+    {
+        <span class="keyword">flex&amp;</span> t = &amp;param
+        t++
+    } <span class="comment">; unlocks automatically here</span>
+<span class="keyword">fi</span></code></pre>
+          </div>
+          <div>
+            <h4>What Vela's Parser Revealed</h4>
+            <ul>
+              <li><code>Newline</code> is an explicit token in Vela: a Plan B's <code>{</code> must appear on the <em>same line</em> as its value (<code>expr { ... }</code>).</li>
+              <li>Line-start <code>{ ... }</code> is therefore LL(1)-parseable, <em>and</em> adjacent <code>} { failure err ... }</code> already ships for <code>=&gt;</code> continuations.</li>
+              <li>However, bare <code>{ ... }</code> looks visually identical to Plan B fallbacks and shape literals during fast scanning &mdash; adding <code>&amp;</code> eliminated that visual confusion completely.</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>
+          <span>Chevron Brackets: <code>&lt; ... &gt;</code> and <code>&lt;&lt; ... &gt;&gt;</code></span>
+          <span class="badge b-red">Rejected (Grammar Collisions)</span>
+        </h3>
+        <p>
+          Single and double angle brackets were explored in early notes (<code>.stuff/MY-NOTES.md</code>) for ultra-short one-liners such as <code>&lt; show(x) &gt;</code> or <code>&lt;&lt; show(x) &gt;&gt;</code>:
+        </p>
+<pre><code><span class="comment">; Early note idea — breaks on comparisons, generics, and shifts!</span>
+&lt;&lt;
+    <span class="keyword">flex&amp;</span> x = &amp;r
+    x += <span class="number">1</span>
+&gt;&gt;
+
+<span class="comment">; Collides directly with bitwise right-shift '&gt;&gt;' and nested generics:</span>
+&lt;&lt; y = mask &gt;&gt; <span class="number">2</span> &gt;&gt;          <span class="comment">; ambiguous closing '&gt;&gt;'!</span>
+&lt;&lt; ch = chan_new&lt;List&lt;int&gt;&gt;(<span class="number">4</span>) &gt;&gt;</code></pre>
+        <ul>
+          <li><strong><code>&lt; ... &gt;</code>:</strong> Severe ambiguity with relational comparisons (<code>&lt; a &lt; b &gt;</code>), generic type arguments (<code>chan_new&lt;int&gt;(4)</code>, <code>Option&lt;int&gt;.None</code>), and <code>&lt;&gt;</code> (<code>Token::NotSimilar</code>).</li>
+          <li><strong><code>&lt;&lt; ... &gt;&gt;</code>:</strong> Cannot confuse with <code>&lt;&lt;-</code> (a distinct token), <em>but</em> <code>&gt;&gt;</code> is bitwise right-shift and closes nested generics. In expression position, <code>&lt;&lt;</code> collides with left-shift, and there is no clean header slot for <code>after &lt;ms&gt;</code> timeouts.</li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- ============================================================ -->
+    <!-- SECTION 3: ARCHIVED VELA-NATIVE SYNTAX PLANS                 -->
+    <!-- ============================================================ -->
+    <section id="syntax-plans">
+      <h2><span aria-hidden="true">🗂️</span> 3. Archived Vela-Native Syntax Plans</h2>
+      <p>
+        These five complete syntax styles were drafted and compared side by side. Plan B (<code>&amp;{ ... }</code>) and a prefixed evolution of Plan C (<code>&amp;[...] { ... }</code>) merged into Vela's finalized <a href="safeblocks.html#two-tier">two-tier design</a>; the remaining options are preserved here for historical context.
+      </p>
+
+      <div class="card">
+        <h3>
+          <span>Archived Plan A &mdash; Pure Braces <code>{ ... }</code></span>
+          <span class="badge b-amber">Superseded by <code>&amp;{ ... }</code></span>
+        </h3>
+<pre><code><span class="keyword">task</span> record_hit(<span class="keyword">safe&amp;</span> total: int, weight: int)
+    <span class="keyword">fixed</span> scaled = weight * <span class="number">2</span>
+    {
+        total += scaled
+        total++
+    }
+<span class="keyword">fi</span>
+
+{ show(<span class="string">"final hits: "</span>, hits) }
+
+<span class="keyword">fixed</span> ok = { <span class="keyword">after</span> <span class="number">25</span>
+    counter++
+    <span class="keyword">true</span>
+} { <span class="keyword">failure</span> err
+    <span class="keyword">false</span>
+}</code></pre>
+        <p>
+          <strong>Why archived:</strong> Visually indistinguishable from Plan B <code>{ ... }</code> when skimming code or debugging a misplaced newline before a Plan B block. Adding the single <code>&amp;</code> prefix (<code>&amp;{ ... }</code>) made critical sections unmistakable at a glance with minimal extra typing.
+        </p>
+      </div>
+
+      <div class="card">
+        <h3>
+          <span>Archived Plan C (Unprefixed) &mdash; Kept-Place Header <code>[flex&amp; x, &amp;y] { ... }</code></span>
+          <span class="badge b-green">Evolved into Tier 2 <code>&amp;[...] { ... }</code></span>
+        </h3>
+<pre><code><span class="comment">; Modeled on Vela's kept lambdas: [flex&amp; count, fixed&amp; big](...)</span>
+[<span class="keyword">flex&amp;</span> total] {
+    total += scaled
+    total++
+}
+
+[&amp;hits] { show(<span class="string">"final hits: "</span>, hits) }
+
+<span class="keyword">fixed</span> ok = [<span class="keyword">flex&amp;</span> counter, <span class="keyword">after</span> <span class="number">25</span>] {
+    counter++
+    <span class="keyword">true</span>
+} { <span class="keyword">failure</span> err
+    <span class="keyword">false</span>
+}</code></pre>
+        <p>
+          <strong>Why refined:</strong> Unprefixed <code>[...]</code> starts array literals, slice shortcuts (<code>[1, 2, ...]</code>), and kept lambdas (<code>[flex&amp; count](...)</code>). Prefixing with <code>&amp;</code> (<strong><code>&amp;[flex&amp; total] { ... }</code></strong>) keeps Tier 1 (<code>&amp;{ ... }</code>) and Tier 2 (<code>&amp;[...] { ... }</code>) visually unified and removes any parser lookahead against array literals or lambdas.
+        </p>
+      </div>
+
+      <div class="card">
+        <h3>
+          <span>Archived Plan D &mdash; Arrow Lock Scope <code>&amp;x =&gt; { ... }</code></span>
+          <span class="badge b-blue">Not Selected</span>
+        </h3>
+        <p>
+          Unified lock scopes with Commitments' continuation arrow <code>expr =&gt; (v) { ... } { failure err ... }</code>:
+        </p>
+<pre><code>&amp;total =&gt; {
+    total += scaled
+    total++
+}
+&amp;hits =&gt; { show(<span class="string">"final hits: "</span>, hits) }
+
+(&amp;from, &amp;to) =&gt; {
+    <span class="keyword">when</span> from.balance &lt; amount
+        &lt;- <span class="keyword">false</span>
+    <span class="keyword">fi</span>
+    from.balance -= amount
+    to.balance += amount
+    &lt;- <span class="keyword">true</span>
+}
+
+<span class="keyword">fixed</span> ok = (&amp;counter <span class="keyword">after</span> <span class="number">25</span>) =&gt; (<span class="keyword">flex</span> c) {
+    c++
+    <span class="keyword">true</span>
+} { <span class="keyword">failure</span> err
+    <span class="keyword">false</span>
+}</code></pre>
+        <p>
+          <strong>Why archived:</strong> In Vela, <code>=&gt;</code> already conveys asynchronous completion (<code>rush fetch() =&gt; (u) { ... }</code>), named loops (<code>outer =&gt; each ...</code>), module aliases, and type aliases. Giving it synchronous mutex locking as well stretched one operator across too many concepts.
+        </p>
+      </div>
+
+      <div class="card">
+        <h3>
+          <span>Archived Plan E &mdash; Dual Prefix / Block Keyword <code>lock</code></span>
+          <span class="badge b-blue">Not Selected</span>
+        </h3>
+        <p>
+          Braceless line-prefix one-liners (mirroring <code>rush</code> and <code>assert</code>) paired with <code>lock ... fi</code> multiline blocks:
+        </p>
+<pre><code><span class="comment">; One-liners stop at end of line (no 'fi' or braces):</span>
+<span class="keyword">lock</span> total++
+<span class="keyword">lock</span> show(<span class="string">"final hits: "</span>, hits)
+
+<span class="comment">; Multiline opens a standard '... fi' block:</span>
+<span class="keyword">lock</span>
+    <span class="keyword">when</span> from.balance &lt; amount
+        &lt;- <span class="keyword">false</span>
+    <span class="keyword">fi</span>
+    from.balance -= amount
+    to.balance += amount
+    &lt;- <span class="keyword">true</span>
+<span class="keyword">fi</span>
+
+<span class="keyword">fixed</span> ok = <span class="keyword">lock</span> <span class="keyword">after</span> <span class="number">25</span>
+    counter++
+    &lt;- <span class="keyword">true</span>
+<span class="keyword">fi</span> { <span class="keyword">failure</span> err
+    &lt;- <span class="keyword">false</span>
+}</code></pre>
+        <p>
+          <strong>Why archived:</strong> Required introducing an extra keyword (<code>lock</code>) alongside <code>safe</code>, and mixed braceless one-liners with <code>... fi</code> multiline blocks.
+        </p>
+      </div>
+
+      <div class="card">
+        <h3>
+          <span>Archived Baseline &mdash; Traditional <code>sync ... fi</code> with Re-Binding</span>
+          <span class="badge b-amber">Superseded</span>
+        </h3>
+<pre><code><span class="keyword">task</span> record_hit(<span class="keyword">sync&amp;</span> total: int, weight: int)
+    <span class="keyword">fixed</span> scaled = weight * <span class="number">2</span>
+    <span class="keyword">sync</span>
+        <span class="keyword">flex&amp;</span> t = &amp;total    <span class="comment">; unnecessary ceremony removed in final design!</span>
+        t += scaled
+        t++
+    <span class="keyword">fi</span>
+<span class="keyword">fi</span>
+
+<span class="keyword">sync</span> show(<span class="string">"final hits: "</span>, hits) <span class="keyword">fi</span></code></pre>
+        <p>
+          <strong>Why archived:</strong> Repeated <code>sync</code> across declarations, parameters, and block headers, and required redundant <code>flex&amp; t = &amp;total</code> re-bindings inside the block.
+        </p>
+      </div>
+
+      <h3>Comparison Matrix: Archived Alternatives vs. Finalized Design</h3>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Style</th>
+              <th>One-Liner</th>
+              <th>Multiline</th>
+              <th>Explicit Header?</th>
+              <th>New Keywords</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Final: Two-Tier <code>&amp;{ }</code> / <code>&amp;[ ] { }</code></strong></td>
+              <td><code>&amp;{ total++ }</code></td>
+              <td><code>&amp;{ ... }</code> / <code>&amp;[flex&amp; a] { ... }</code></td>
+              <td>Tier 1 implicit, Tier 2 explicit</td>
+              <td><strong>1</strong> (<code>safe</code>)</td>
+              <td><span class="badge b-green">Finalized</span></td>
+            </tr>
+            <tr>
+              <td>Plan A: Pure Braces</td>
+              <td><code>{ total++ }</code></td>
+              <td><code>{ ... }</code></td>
+              <td>Implicit only</td>
+              <td>0&ndash;1</td>
+              <td>Archived (Plan B visual overlap)</td>
+            </tr>
+            <tr>
+              <td>Chevrons <code>&lt; &gt;</code> / <code>&lt;&lt; &gt;&gt;</code></td>
+              <td><code>&lt;&lt; show(x) &gt;&gt;</code></td>
+              <td><code>&lt;&lt; ... &gt;&gt;</code></td>
+              <td>Implicit only</td>
+              <td>0&ndash;1</td>
+              <td>Rejected (<code>&gt;&gt;</code> &amp; generics)</td>
+            </tr>
+            <tr>
+              <td>Plan C: Unprefixed <code>[...] { }</code></td>
+              <td><code>[&amp;hits] { show(hits) }</code></td>
+              <td><code>[flex&amp; a, flex&amp; b] { ... }</code></td>
+              <td>Explicit only</td>
+              <td>0&ndash;1</td>
+              <td>Refined into Tier 2 <code>&amp;[...] { }</code></td>
+            </tr>
+            <tr>
+              <td>Plan D: Arrow <code>&amp;x =&gt; { }</code></td>
+              <td><code>&amp;total =&gt; { total++ }</code></td>
+              <td><code>(&amp;a, &amp;b) =&gt; { ... }</code></td>
+              <td>Explicit only</td>
+              <td>0&ndash;1</td>
+              <td>Archived (<code>=&gt;</code> overloaded)</td>
+            </tr>
+            <tr>
+              <td>Plan E: <code>lock</code> Prefix/Block</td>
+              <td><code>lock total++</code></td>
+              <td><code>lock ... fi</code></td>
+              <td>Implicit (optional list)</td>
+              <td>2 (<code>safe</code> + <code>lock</code>)</td>
+              <td>Archived (extra keyword)</td>
+            </tr>
+            <tr>
+              <td>Baseline: <code>sync ... fi</code></td>
+              <td><code>sync x++ fi</code></td>
+              <td><code>sync ... fi</code></td>
+              <td>Implicit + dummy re-bind</td>
+              <td>1 (<code>sync</code>)</td>
+              <td>Archived (repetitive ceremony)</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <p>Vela Language Documentation &copy; 2026 &mdash; Design archive for SafeBlock syntax &amp; keyword explorations. See <a href="safeblocks.html">SafeBlocks</a> for the finalized two-tier specification.</p>
+  </footer>
+
+  <div id="vela-scroll-bar" aria-hidden="true"></div>
+  <button id="vela-back-top" type="button" aria-label="Back to top">&uarr; Top</button>
+  <script>
+    (function () {
+      const bar = document.getElementById('vela-scroll-bar');
+      const btn = document.getElementById('vela-back-top');
+      if (!bar || !btn) return;
+      function updateScroll() {
+        const doc = document.documentElement;
+        const max = doc.scrollHeight - doc.clientHeight;
+        bar.style.width = (max > 0 ? Math.min(100, (window.scrollY / max) * 100) : 0) + '%';
+        btn.classList.toggle('visible', window.scrollY > 360);
+      }
+      window.addEventListener('scroll', updateScroll, { passive: true });
+      btn.addEventListener('click', () => window.scrollTo({ top: 0, behavior: 'smooth' }));
+      updateScroll();
+    })();
+  </script>
+</body>
+</html>

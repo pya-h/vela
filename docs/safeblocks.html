@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Vela — SafeBlocks &amp; Scoped Automatic Mutexes (Design Analysis)</title>
+  <title>Vela — SafeBlocks: 'safe' &amp; Two-Tier Scoped Locking</title>
   <style>
     :root {
       --bg: #0b0f19;
@@ -34,7 +34,7 @@
       text-align: center;
       background:
         radial-gradient(circle at 20% 30%, rgba(56,189,248,0.14) 0%, transparent 42%),
-        radial-gradient(circle at 80% 70%, rgba(167,139,250,0.14) 0%, transparent 42%),
+        radial-gradient(circle at 80% 70%, rgba(52,211,153,0.13) 0%, transparent 42%),
         var(--bg-2);
       border-bottom: 1px solid var(--border);
     }
@@ -70,7 +70,7 @@
       font-size: clamp(2.2rem, 4.5vw, 3.35rem);
       font-weight: 800;
       letter-spacing: -0.03em;
-      background: linear-gradient(135deg, var(--accent), var(--accent-2));
+      background: linear-gradient(135deg, var(--accent), var(--accent-3));
       -webkit-background-clip: text;
       -webkit-text-fill-color: transparent;
     }
@@ -78,7 +78,7 @@
       margin: 1rem auto 0;
       font-size: 1.15rem;
       color: var(--muted);
-      max-width: 780px;
+      max-width: 790px;
     }
     .toc-pills {
       display: flex;
@@ -317,126 +317,86 @@
       <a href="maywaste.html">May Waste</a>
       <a href="review.html">Review</a>
     </nav>
-    <h1>SafeBlocks &amp; Scoped Locking</h1>
+    <h1>SafeBlocks &amp; <code>safe</code> Locking</h1>
     <p class="tagline">
-      Design proposal and deep architectural analysis for zero-ceremony shared-memory synchronization in Vela &mdash; using lexical scope blocks that acquire and release locks automatically.
+      Finalized specification for zero-ceremony shared-memory concurrency in Vela: opt-in <code>safe</code> state, two-tier <code>&amp;{ ... }</code> / <code>&amp;[...] { ... }</code> lock scopes, split compile-time diagnostics, and deadlock-free C11 execution.
     </p>
     <div style="margin-top: 1.15rem;">
-      <span class="badge b-amber">Design Proposal &bull; Unshipped</span>
-      <span class="badge b-blue">Shared-Memory Ergonomics</span>
-      <span class="badge b-pink">C11 Compiler &amp; Type-System Analysis</span>
+      <span class="badge b-green">Finalized Design Spec</span>
+      <span class="badge b-blue">Two-Tier &amp;{ } / &amp;[ ] { }</span>
+      <span class="badge b-amber">Awaiting Implementation</span>
     </div>
     <div class="toc-pills">
-      <a href="#idea">1. The Core Idea &amp; Naming</a>
-      <a href="#analysis">2. Considerations &amp; Edge Cases</a>
-      <a href="#impact">3. Feasibility &amp; Language Impact</a>
-      <a href="#syntax-plans">4. Vela-Native Syntax Plans</a>
+      <a href="#idea">1. Core Idea &amp; <code>safe</code></a>
+      <a href="#two-tier">2. Two-Tier Syntax &amp; Diagnostics</a>
+      <a href="#analysis">3. Compiler &amp; C11 Mechanics</a>
+      <a href="#impact">4. Performance &amp; Impact</a>
       <a href="#examples">5. Code Scenarios</a>
-      <a href="#wrapup">6. Wrap-Up &amp; Pros / Cons</a>
+      <a href="#wrapup">6. Pros &amp; Cons</a>
     </div>
   </header>
 
   <main>
     <div class="note">
-      <strong>Status Notice:</strong> SafeBlocks are an active language-design proposal, not yet implemented in the Vela compiler. Today, Vela performs concurrent execution using isolated <a href="actors.html">Actors</a>, <a href="channels.html"><code>Chan[own T]</code> channels</a>, and structured <a href="commitment.html"><code>rush</code> commitments</a> (see <a href="concurrency.html">Concurrency &amp; Boundaries</a>). This document evaluates how automatic lock-scoped blocks could add fine-grained shared state cleanly without sacrificing Vela's safety model.
+      <strong>Specification Status:</strong> This document defines the finalized design for Vela's <strong>SafeBlocks</strong> (planned for implementation; see <code>.stuff/safeblock-tasks.md</code> for the 9-phase roadmap). Today, Vela handles concurrency via isolated <a href="actors.html">Actors</a>, <a href="channels.html"><code>Chan[own T]</code> channels</a>, and structured <a href="commitment.html"><code>rush</code> commitments</a> (see <a href="concurrency.html">Concurrency &amp; Boundaries</a>).<br>
+      <strong>Design Archive:</strong> Historical explorations of alternative keywords (<code>shared</code>, <code>guarded</code>, <code>lockable</code>, <code>synced</code>, <code>sync</code>) and unselected syntaxes (<code>{ ... }</code>, <code>&lt;&lt; ... &gt;&gt;</code>, <code>&amp;x =&gt; { ... }</code>, <code>lock</code>, <code>sync ... fi</code>) are preserved in <a href="safeblocks-archive.html"><strong>SafeBlock Design Archive</strong></a>.
     </div>
 
     <!-- ============================================================ -->
-    <!-- SECTION 1: DESCRIPTION & NAMING                              -->
+    <!-- SECTION 1: CORE IDEA & 'safe'                                -->
     <!-- ============================================================ -->
     <section id="idea">
-      <h2><span aria-hidden="true">🔐</span> 1. The Idea: Scoped Automatic Mutual Exclusion</h2>
+      <h2><span aria-hidden="true">🔐</span> 1. Core Idea &amp; The <code>safe</code> Qualifier</h2>
       <p>
-        In almost every mainstream systems language, sharing mutable state across concurrent tasks demands two layers of ceremony: wrapping or pairing the data with an explicit lock (<code>Mutex&lt;T&gt;</code> in Rust, <code>sync.Mutex</code> in Go, <code>pthread_mutex_t</code> in C), and manually managing every lock acquisition, guard binding, and unlock path (<code>mu.Lock(); defer mu.Unlock()</code> or keeping RAII guards in tight sub-scopes). Forgetting one unlock creates a permanent deadlock; locking in reverse order across two fields creates an AB&ndash;BA deadlock; forgetting to lock on a single code path silently introduces a data race.
+        SafeBlocks let Vela programs share mutable state across concurrent <code>rush</code> workers and tasks without manual <code>lock()</code>/<code>unlock()</code> calls, guard wrapper types, or AB&ndash;BA deadlock risks. The entire mental model reduces to one sentence:
       </p>
-      <p>
-        Vela already distinguishes lexical code structure cleanly: normal control blocks use keyword-and-<code>fi</code> pairs (<code>task ... fi</code>, <code>when ... fi</code>, <code>each ... fi</code>, <code>block ... fi</code>), leaving curly braces <code>{ ... }</code> free for specialized scopes &mdash; currently shape literals and <a href="vela.html#maybe">Plan B fallbacks</a>. The <strong>SafeBlock</strong> proposal extends that distinction to concurrency:
-      </p>
+      <div class="note">
+        <strong>One Rule:</strong> Mark concurrently shared state with <strong><code>safe</code></strong>, and read or modify it only inside a <strong>SafeBlock</strong> (<code>&amp;{ ... }</code> or <code>&amp;[...] { ... }</code>). Ordinary non-<code>safe</code> variables pay <strong>zero memory bytes and zero CPU cycles</strong>.
+      </div>
+
+      <h3>Why <code>safe</code> (and Not <code>shared</code>)?</h3>
       <ul>
-        <li><strong>Scope-driven lock lifecycle:</strong> Entering a dedicated synchronization block establishes a critical section without manual <code>.lock()</code> or <code>.unlock()</code> calls.</li>
-        <li><strong>Reference &amp; pointer participation:</strong> Any shared variable, reference (<code>flex&amp;</code>, <code>bind&amp;</code>, <code>fixed&amp;</code>), or pointer (<code>^T</code>) bound or accessed inside the block is automatically synchronized for exclusive (or shared read) access across concurrent tasks.</li>
-        <li><strong>Normal Vela syntax inside:</strong> Inside the block, developers write plain field edits, slice operations, or statements like <code>t++</code> directly against the reference &mdash; no guard wrapper types or boilerplate dereferencing.</li>
-        <li><strong>Deterministic release on exit:</strong> Leaving the block by falling off the end, via early return (<code>&lt;-</code>), loop control (<code>break</code> / <code>continue</code>), or failure propagation (<code>!</code> / <code>fail</code>) releases every acquired lock cleanly.</li>
+        <li><strong>Matches Vela's vocabulary:</strong> <code>safe</code> is 4 letters (just like <code>flex</code>, <code>bind</code>, <code>hold</code>, <code>read</code>, <code>task</code>, <code>when</code>, <code>rush</code>), reads as a natural English adjective, and pairs 1-to-1 with <strong>SafeBlock</strong>.</li>
+        <li><strong>Zero collision with existing Vela code:</strong> <code>safe</code> has zero identifier uses across <code>std/</code>, <code>examples/</code>, <code>benchmarks/</code>, and documentation programs (only two dummy helper functions named <code>safe</code> in unit tests need renaming when <code>Token::Safe</code> is reserved).</li>
+        <li><strong>Preserves <code>shared</code> on shapes cleanly:</strong> In Vela today (<a href="vela.html#shared">Guide: Shared fields</a>), <code>shared</code> on a shape means &ldquo;one plain static global owned by the shape, with zero mutex.&rdquo; Keeping <code>shared</code> strictly for shape-wide statics ensures zero breakage for single-threaded code, while composing cleanly as <strong><code>shared safe flex</code></strong> when a shape-wide field is also thread-synchronized.</li>
+        <li><strong>No dummy re-binding inside blocks:</strong> Inside a SafeBlock, you read and mutate <code>safe</code> variables directly (<code>total += scaled</code>, <code>total++</code>, <code>show(hits)</code>) without writing redundant <code>flex&amp; t = &amp;total</code> aliases. Local aliases remain optional when convenient.</li>
       </ul>
 
-      <div class="card">
-        <h3>Original Concept Sketch vs. Authentic Vela Syntax</h3>
-        <p>
-          To ground the discussion accurately in Vela's grammar, compare the informal sketch against real Vela syntax rules:
-        </p>
-        <div class="two-col">
-          <div>
-            <h4>Informal Sketch</h4>
-<pre><code><span class="comment">; Working concept: { ... } auto-locks pointers/refs</span>
-<span class="keyword">task</span> func(<span class="keyword">flex&amp;</span> param: int)
-    {
-        <span class="keyword">flex&amp;</span> t = &amp;param
-        t++
-    } <span class="comment">; unlocks t automatically here</span>
-<span class="keyword">fi</span></code></pre>
-          </div>
-          <div>
-            <h4>Grounded Vela Details to Notice</h4>
-            <ul>
-              <li><code><span class="keyword">flex&amp;</span> param: int</code>, <code><span class="keyword">flex&amp;</span> t = &amp;param</code>, and <code>t++</code> are all valid Vela syntax today.</li>
-              <li>Pointers allocate in a <a href="regions.html">region</a> (<code><span class="keyword">new</span> int(v) <span class="keyword">at</span> r</code>), and pointer dereference uses postfix <code>p^</code>.</li>
-              <li><code><span class="keyword">fixed</span></code> forbids mutation at any depth, so mutating target data through a pointer uses <code><span class="keyword">flex</span></code> (or an explicitly synchronized cell).</li>
-              <li>Plan B <code>{ ... }</code> is strictly same-line after an expression in Vela's parser, leaving line-start braces, reference braces, and header-scoped blocks open &mdash; explored in <a href="#analysis">Section 2</a> and <a href="#syntax-plans">Section 4</a>.</li>
-            </ul>
-          </div>
-        </div>
-      </div>
-
-      <h3>What Should This Feature Be Named?</h3>
-      <p>
-        &ldquo;SafeBlock&rdquo; captures the friendly intent, yet in Vela ordinary <code>block ... fi</code> scopes and regions are <em>already</em> memory-safe. Naming a mutex construct &ldquo;SafeBlock&rdquo; risks implying that everything outside it is unsafe. Here are five naming candidates evaluated against Vela's vocabulary:
-      </p>
+      <h3>Complete <code>safe</code> Declaration &amp; Type Forms</h3>
       <div class="table-wrap">
         <table>
           <thead>
             <tr>
-              <th>Candidate Name</th>
-              <th>Block Syntax Option</th>
-              <th>What It Communicates</th>
-              <th>Fit with Vela</th>
+              <th>Form</th>
+              <th>Example Syntax</th>
+              <th>Meaning &amp; Lock Ownership</th>
             </tr>
           </thead>
           <tbody>
             <tr>
-              <td><strong><code>sync</code> / <code>SyncBlock</code></strong> <span class="badge b-green">Top Pick</span></td>
-              <td><code>sync ... fi</code> (multiline or one-line <code>sync x++ fi</code>)</td>
-              <td>Explicitly means thread synchronization, familiar across Java/Go/systems developers without implying normal blocks are unsafe.</td>
-              <td>Short, word-first like <code>when</code> and <code>block</code>; supports inline one-liners like lambdas; avoids colliding with <code>safety.html</code> or <code>--guard</code>.</td>
+              <td><strong>Local Variable</strong></td>
+              <td><code>safe flex hits = 0</code><br><code>safe bind cache := ["a": 1]</code><br><code>safe hold slot = ...</code></td>
+              <td>Attaches an inline <code>vela__rt__safelock_t</code> header to the binding. Note: <code>safe fixed</code> is diagnosed cleanly at compile time because <code>fixed</code> values are already immutable and race-free without locks.</td>
             </tr>
             <tr>
-              <td><strong>Chevron Block</strong></td>
-              <td><code>&lt;&lt; ... &gt;&gt;</code> (or <code>&lt; ... &gt;</code>)</td>
-              <td>Visually distinct critical-section brackets designed for compact one-liners like <code>&lt;&lt; show(x) &gt;&gt;</code>.</td>
-              <td><code>&lt; ... &gt;</code> collides with comparisons/generics; <code>&lt;&lt; ... &gt;&gt;</code> collides with bitwise shifts (<code>&gt;&gt;</code>) and nested generics inside the block (see Edge Case 1).</td>
+              <td><strong>Shape-Wide Field</strong></td>
+              <td><code>shared safe flex count: int = 0</code><br><code>priv shared safe flex last: int = 0</code></td>
+              <td>Combines shape-wide static storage (<code>shared</code>) with thread synchronization (<code>safe</code>). Allowed inside concurrent <code>rush</code> tasks (unlike plain <code>shared flex</code>, which remains single-threaded).</td>
             </tr>
             <tr>
-              <td><strong><code>critical</code> / <code>CritBlock</code></strong></td>
-              <td><code>critical ... fi</code></td>
-              <td>Classic OS textbook term (&ldquo;critical section&rdquo;) signaling mutual exclusion and urging developers to keep the body tiny.</td>
-              <td>Very clear semantics; slightly heavier to type if used often.</td>
+              <td><strong>Parameters &amp; Task Types</strong></td>
+              <td><code>safe&amp; total: int</code><br><code>safe fixed&amp; table: [text: float]@r</code><br><code>safe bind&amp; map: [:int]@r</code><br><code>(safe&amp; int) -&gt; nothing</code></td>
+              <td>Accepts a reference to a <code>safe</code> place (passed at call sites as <code>&amp;hits</code>). Permitted across <code>rush</code> because structured commitments cancel and join before the caller's frame or region closes.</td>
             </tr>
             <tr>
-              <td><strong><code>lock</code> / <code>LockBlock</code></strong></td>
-              <td><code>lock ... fi</code> or <code>lock(&amp;x) ... fi</code></td>
-              <td>Leaves zero ambiguity about runtime cost &mdash; developers immediately know locks are held inside.</td>
-              <td>Great clarity, though slightly emphasizes the mechanism rather than the data scope.</td>
+              <td><strong>Per-Element Sharded Collections</strong></td>
+              <td><code>[safe Account#256]</code><br><code>[safe int]@r</code></td>
+              <td>Each element carries its own lock header so concurrent workers can lock independent stripes (e.g., <code>&amp;[flex&amp; slot = &amp;ledger[i]]</code>) in parallel with minimal contention.</td>
             </tr>
             <tr>
-              <td><strong><code>guarded</code> / <code>GuardBlock</code></strong></td>
-              <td><code>guarded ... fi</code></td>
-              <td>Highlights invariant protection around state updates.</td>
-              <td>Partially collides conceptually with <code>when</code> event guards and Vela's runtime <code>--guard</code> mode.</td>
-            </tr>
-            <tr>
-              <td><strong>SafeBlock</strong> (Working Name)</td>
-              <td><code>{ ... }</code> or <code>&amp;{ ... }</code></td>
-              <td>Approachable and memorable; directly links to the user's goal of &ldquo;safe data sharing without lock headaches.&rdquo;</td>
-              <td>Line-start <code>{ ... }</code> is LL(1)-clean in Vela's newline-aware parser, though visually shares braces with Plan B unless prefixed or guarded (see <a href="#syntax-plans">Section 4</a>).</td>
+              <td><strong>Synchronized Region</strong></td>
+              <td><code>safe region r</code></td>
+              <td>Adds a lock protecting <code>r</code>'s bump allocator (<code>vela__rt__region_alloc</code>) so growing dynamic <code>safe</code> maps, slices, or text in <code>@r</code> never corrupts arena metadata across threads.</td>
             </tr>
           </tbody>
         </table>
@@ -444,536 +404,174 @@
     </section>
 
     <!-- ============================================================ -->
-    <!-- SECTION 2: CONSIDERATIONS, EDGE CASES & SUGGESTIONS          -->
+    <!-- SECTION 2: TWO-TIER SYNTAX & DIAGNOSTICS                     -->
     <!-- ============================================================ -->
-    <section id="analysis">
-      <h2><span aria-hidden="true">🧩</span> 2. Critical Considerations, Edge Cases &amp; Solutions</h2>
+    <section id="two-tier">
+      <h2><span aria-hidden="true">⚡</span> 2. Two-Tier SafeBlock Syntax &amp; Diagnostic Matrix</h2>
       <p>
-        Making shared-memory locking feel effortless in syntax pushes complexity from the user's hands onto the compiler and C11 runtime. For this idea to actually be sound, fast, and true to Vela's zero-UB guarantees, nine deep engineering challenges must be solved upfront.
+        SafeBlocks deliberately combine <strong>low-ceremony ergonomics</strong> for simple everyday updates with <strong>explicit header precision</strong> for complex, dynamic, or performance-critical code &mdash; unified under one <code>&amp;</code> prefix family that never collides with Vela's Plan B <code>{ ... }</code>, shape literals, generics, or bitwise shifts.
       </p>
 
-      <div class="card">
-        <h3>
-          <span>Edge Case 1: Block Delimiter Grammar &mdash; <code>{ ... }</code>, <code>&lt; ... &gt;</code>, <code>&lt;&lt; ... &gt;&gt;</code>, and One-Line <code>sync ... fi</code></span>
-          <span class="badge b-pink">Lexer &amp; Parser</span>
-        </h3>
-        <p>
-          <strong>The Problem:</strong> Because Vela has no semicolons terminating lines, any symbol-only delimiter for SafeBlocks must coexist cleanly with Vela's expression grammar, generics, bitwise shifts, and Plan B blocks:
-        </p>
-<pre><code><span class="keyword">fixed</span> cfg = load_config()
-{
-    <span class="keyword">flex&amp;</span> count = &amp;stats.hits
-    count++
-}</code></pre>
-        <div class="table-wrap">
-          <table>
-            <thead>
-              <tr>
-                <th>Delimiter</th>
-                <th>One-Liner Form</th>
-                <th>Concrete Lexer &amp; Parser Behavior in Vela</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td><strong><code>{ ... }</code></strong></td>
-                <td><code>{ count++ }</code></td>
-                <td><strong>LL(1)-clean at line/expression start, visually close to Plan B:</strong> Because <code>Newline</code> is an explicit token in Vela, a Plan B's <code>{</code> must appear on the <em>same line</em> as its value (and adjacent <code>} { failure e ... }</code> already ships for <code>=&gt;</code> continuations). Thus line-start <code>{ ... }</code> parses unambiguously, though it needs a checker guardrail so misplaced Plan Bs or C-style blocks don't compile silently (see <a href="#syntax-plans">Plan A in Section 4</a>).</td>
-              </tr>
-              <tr>
-                <td><strong><code>&lt; ... &gt;</code></strong></td>
-                <td><code>&lt; show(x) &gt;</code></td>
-                <td><strong>Severe ambiguity:</strong> <code>&lt;</code> and <code>&gt;</code> are relational operators (<code>&lt; a &lt; b &gt;</code>), generic type arguments (<code>chan_new&lt;int&gt;(4)</code>, <code>Option&lt;int&gt;.None</code>), and adjacent <code>&lt;&gt;</code> lexes as <code>NotSimilar</code>.</td>
-              </tr>
-              <tr>
-                <td><strong><code>&lt;&lt; ... &gt;&gt;</code></strong></td>
-                <td><code>&lt;&lt; show(x) &gt;&gt;</code></td>
-                <td><strong>Clean at statement start, fragile inside &amp; in expressions:</strong> Cannot confuse with <code>&lt;&lt;-</code> (a distinct token), <em>but</em> <code>&gt;&gt;</code> is bitwise right-shift (<code>&lt;&lt; y = mask &gt;&gt; 2 &gt;&gt;</code>) and closes nested generic types (<code>Chan&lt;List&lt;int&gt;&gt;</code>). In value position (<code>a &lt;&lt; b &gt;&gt;</code>), <code>&lt;&lt;</code> collides with left-shift, and there is no natural header slot for timeouts.</td>
-              </tr>
-              <tr>
-                <td><strong><code>sync ... fi</code></strong> <span class="badge b-green">Recommended</span></td>
-                <td><code>sync show(x) fi</code></td>
-                <td><strong>Zero token conflicts + supports one-liners:</strong> Matches <code>when ... fi</code>, <code>block ... fi</code>, and <code>select ... fi</code>. Following Vela's one-line lambda rule (<code>(x: int) -&gt; int x * 2 fi</code>), allowing inline <code>sync count++ fi</code> gives compact one-liners while composing cleanly with <code>sync after 25 ... fi { failure err ... }</code>.</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      <div class="card">
-        <h3>
-          <span>Edge Case 2: Where Does the Mutex Live? (Storage, ABI &amp; Hidden Memory Cost)</span>
-          <span class="badge b-red">Fundamental Constraint</span>
-        </h3>
-        <p>
-          <strong>The Problem:</strong> Look at <code>task func(flex&amp; param: int)</code>. In generated C11, an <code>int</code> is an 8-byte <code>int64_t</code> passed around on the stack, inside arrays <code>[int#1000]</code>, and inside packed shapes. Where is the <code>pthread_mutex_t</code> (40 bytes on x86-64 Linux glibc) supposed to live if <em>any</em> arbitrary local variable or pointer can suddenly become a mutex inside <code>{ ... }</code>?
-        </p>
-        <ul>
-          <li><strong>Approach A &mdash; Attach a mutex header to every allocation/variable:</strong> <em>Not viable.</em> Attaching 40&ndash;48 bytes to every <code>int</code> or shape field would quintuple memory use, bloat C arrays, and violate Vela's pay-for-what-you-use performance model.</li>
-          <li><strong>Approach B &mdash; Global Striped Hash Lock Table (<code>locks[hash(addr) % 1024]</code>):</strong> Keeps <code>int</code> at 8 bytes and needs no type annotation, <em>but introduces two serious hazards</em>: (1) false contention when two unrelated variables hash to the same bucket, and (2) <strong>hidden hash-collision deadlocks</strong> when a task locks A then B, or passes a reference to a nested function whose local hashes to A's bucket!</li>
-          <li><strong>Approach C &mdash; Explicit Synchronized Wrapper / Qualifier (<code>Sync[T]</code> or <code>sync flex x</code>):</strong> <span class="badge b-green">Recommended</span> Only variables or fields intentionally shared across concurrent tasks carry an inline lightweight lock (e.g. a compact C11 <code>_Atomic uint32_t</code> futex word or compact mutex header + payload). Normal local <code>int</code>s and sequential code pay <strong>zero bytes and zero cycles</strong>, and separate modules know cleanly from the function signature (<code>flex&amp; param: Sync[int]</code> or <code>sync&amp; param: int</code>) that a mutex exists!</li>
-        </ul>
-      </div>
-
-      <div class="card">
-        <h3>
-          <span>Edge Case 3: Asymmetric / Unguarded Access Outside the SafeBlock</span>
-          <span class="badge b-red">Data-Race Hazard</span>
-        </h3>
-        <p>
-          <strong>The Problem:</strong> A mutex only prevents data races if <strong>every</strong> thread reads and writes the variable under the lock. Suppose Task A updates <code>count++</code> safely inside a SafeBlock, while Task B reads <code>show(count)</code> <em>outside</em> a SafeBlock. In ISO C11, a concurrent unlocked read paired with a locked write is still Undefined Behavior (tearing, stale CPU cache registers, compiler loop hoisting).
-        </p>
-        <p>
-          <strong>Recommended Solution:</strong> Enforce <strong>total lock discipline at compile time</strong>. If a variable or field is marked <code>sync</code> / <code>Sync[T]</code> (or shared across <code>rush</code> / threads), any read or write outside a <code>sync</code> block is a hard compile error: <em>&ldquo;cannot access synchronized value 'count' outside a sync block.&rdquo;</em> Just like Vela refuses dereferencing a <code>maybe ^T</code> without checking <code>none</code>, the compiler refuses reading synchronized state without holding its lock.
-        </p>
-      </div>
-
-      <div class="card">
-        <h3>
-          <span>Edge Case 4: Multi-Lock Acquisition Order &amp; AB&ndash;BA Deadlocks</span>
-          <span class="badge b-amber">Deadlock Prevention</span>
-        </h3>
-        <p>
-          <strong>The Problem:</strong> If locking happens lazily line-by-line as each reference is declared inside the block:
-        </p>
-<pre><code><span class="comment">; Worker 1 transfers from A -&gt; B, Worker 2 transfers from B -&gt; A</span>
-<span class="comment">; Lazy line-by-line locking DEADLOCKS if Worker 1 grabs A while Worker 2 grabs B!</span>
-{
-    <span class="keyword">flex&amp;</span> src = &amp;from_acct      <span class="comment">; locks from_acct first</span>
-    src.balance -= amount
-    <span class="keyword">flex&amp;</span> dst = &amp;to_acct        <span class="comment">; waits on to_acct AFTER already mutating src!</span>
-    dst.balance += amount
-}</code></pre>
-        <p>
-          Lazy locking creates both <strong>AB&ndash;BA circular deadlocks</strong> and <strong>torn half-mutations</strong> (if locking <code>dst</code> fails or times out after <code>src</code> was already decremented).
-        </p>
-        <p>
-          <strong>Recommended Solution:</strong> <strong>Static lock-set extraction + canonical address sorting at block entry.</strong> Before line 1 of the block runs, generated C gathers all distinct lock handles referenced anywhere in the block, deduplicates identical addresses (solving <code>&amp;x</code> + <code>&amp;x</code> aliasing), sorts their runtime addresses in strict ascending pointer order (<code>uintptr_t(a) &lt; uintptr_t(b)</code>), and acquires the entire lock set atomically before executing any body statement. Because every thread globally follows ascending address order, AB&ndash;BA deadlocks are mathematically eliminated! (If conditional branches introduce dynamic pointer targets, require explicit lock-list headers or wait-free try-lock + randomized backoff with rollback of lock acquisition before running body code.)
-        </p>
-      </div>
-
-      <div class="card">
-        <h3>
-          <span>Edge Case 5: Lock Failures, Poisoning, Timeouts &amp; Plan B (What Replaces Rust's <code>Result</code>?)</span>
-          <span class="badge b-blue">Error Model</span>
-        </h3>
-        <p>
-          <strong>Why Rust returns <code>Result</code>:</strong> In Rust, <code>Mutex::lock()</code> only returns <code>Err(PoisonError)</code> when another thread panicked while holding that mutex &mdash; warning subsequent threads that shared invariants may be half-broken.
-        </p>
-        <p>
-          <strong>What happens in Vela:</strong> Today, Vela traps (<code>assert</code>, integer overflow, out-of-bounds) abort the process rather than unwinding per-thread stacks, so classic panic-poisoning doesn't occur unless per-task isolation is enabled. However, locks in Vela <em>can</em> still fail for three real reasons:
-        </p>
-        <ol>
-          <li><strong>Bounded Timeout (<code>ETIMEDOUT</code>):</strong> Contended code asks to wait at most <code>N</code> ms rather than stall forever.</li>
-          <li><strong>Structured Cancellation (<code>Cancelled</code>):</strong> A <code>rush</code> task is cancelled by a winning <code>select</code> arm or parent timeout while queued for a lock.</li>
-          <li><strong>Task Trap Poisoning / Self-Reentrancy (<code>Poisoned</code> / <code>WouldDeadlock</code>):</strong> If a <code>rush</code> task fails/aborts inside a <code>sync</code> block or tries to lock the same non-reentrant object twice in a helper call.</li>
-        </ol>
-        <p>
-          <strong>Evaluating &ldquo;Auto-Jump Out&rdquo; vs. Plan B:</strong>
-        </p>
-        <ul>
-          <li><strong>Why silent &ldquo;auto-jump-out&rdquo; is risky:</strong> If entering the block silently skipped the body whenever lock acquisition failed, a bank transfer or counter increment (<code>t++</code>) would quietly vanish without error &mdash; violating Vela's core rule of never ignoring errors silently.</li>
-          <li><strong>Recommended Solution &mdash; Trap by Default, Plan B on Request:</strong> Just like <code>xs[i]</code> or <code>int(line) { ... }</code> in Vela:
-            <ul>
-              <li><em>Without a Plan B:</em> A poisoned lock or self-deadlock traps cleanly with file:line diagnostics (never silently skipping work).</li>
-              <li><em>With Plan B (<code>{ failure err ... }</code> or <code>{ ... }</code>):</em> Adding an explicit millisecond bound using Vela's existing <code>after</code> word (<code>sync after 50</code>, matching <code>case after 250</code> in <code>select</code>) or attaching a Plan B handles <code>LockError</code> (<code>TimedOut</code>, <code>Cancelled</code>, <code>Poisoned</code>) cleanly using the exact Plan B pattern Vela developers already know &mdash; including early return <code>{ &lt;- fail err }</code>, fallback values, or retry loops!</li>
-            </ul>
-          </li>
-        </ul>
-      </div>
-
-      <div class="card">
-        <h3>
-          <span>Edge Case 6: Re-Entrancy, Read vs. Write Locks, and Pointer/Slice Escapes</span>
-          <span class="badge b-amber">Alias &amp; Lifetime Safety</span>
-        </h3>
-        <ul>
-          <li><strong>Read-Only vs. Mutable Lock Inference (<code>fixed&amp;</code> vs. <code>flex&amp;</code>):</strong> Because Vela already distinguishes read-only <code>fixed&amp;</code> from mutable <code>flex&amp;</code> / <code>bind&amp;</code>, a SafeBlock containing only <code>fixed&amp;</code> references can automatically acquire a shared <strong>read lock</strong> (allowing many parallel readers), while any <code>flex&amp;</code> / <code>bind&amp;</code> binding upgrades the whole block entry to an <strong>exclusive write lock</strong>. Crucially, this upgrade decision must happen <em>statically at block entry</em> &mdash; never mid-block &mdash; so two readers never deadlock trying to upgrade simultaneously.</li>
-          <li><strong>Aliased Calls &amp; Nested SafeBlocks:</strong> If Block A locks <code>&amp;x</code> and calls helper <code>helper(&amp;x)</code> which opens an inner SafeBlock on <code>&amp;x</code>, a non-reentrant mutex freezes immediately. Two clean remedies exist: (a) store the owning thread ID + lock recursion depth inside the <code>Sync</code> header (zero-cost re-entrancy on the same thread), or (b) forbid passing a currently locked reference into another <code>sync</code> helper using Vela's existing alias checker unless marked <code>resync</code>.</li>
-          <li><strong>Escaping References / Sub-Slices:</strong> If code inside <code>sync</code> binds an interior slice <code>sub = shared_list[0..3]</code> to a variable declared <em>outside</em> the block, once the lock releases at exit, <code>sub</code> becomes an unlocked backdoor into concurrently mutated memory. Just like Vela blocks references outliving regions, the checker must forbid non-owning slices, pointers, or references pointing into a <code>Sync</code> cell from escaping the SafeBlock boundary without <code>.copy()</code> into a local region.</li>
-          <li><strong>M:N Worker-Pool Starvation vs. Blocking Calls:</strong> Vela runs <code>rush</code> commitments and <code>actor</code> handlers on a fixed-size M:N pthread worker pool. If a task holding a <code>sync</code> mutex suspends on <code>&lt;&lt;- c</code>, <code>wait_and_receive()</code>, or <code>select</code>, and all <em>N</em> OS workers block waiting for that mutex, the queued task needed to fulfill <code>c</code> can never run &mdash; deadlocking the scheduler! Therefore, channel/commitment waits (<code>&lt;&lt;-</code>, <code>wait_and_receive</code>, <code>select</code>) inside <code>sync</code> must be a <strong>transitive hard compile-time error</strong>, while raw blocking OS I/O (<code>scan()</code>, HTTP socket waits, <code>sleep_ms()</code>) emits a compile-time warning.</li>
-        </ul>
-      </div>
-
-      <div class="card">
-        <h3>
-          <span>Edge Case 7: Region Bump-Allocator Races &amp; Cross-Thread Lifetimes</span>
-          <span class="badge b-red">Region Soundness</span>
-        </h3>
-        <p>
-          <strong>Problem A &mdash; Stack &amp; Scope Lifetimes:</strong> Why doesn't Vela allow <code>actor.dispatch(Msg(&amp;local_var))</code> today? Because an actor can easily outlive the stack frame or <code>region r</code> that owns <code>local_var</code>! Putting a SafeBlock around <code>local_var</code> does <em>not</em> keep stack frames alive after a task returns.
-        </p>
-        <p>
-          <strong>Problem B &mdash; Unlocked Region Bump Pointers (<code>vela__rt__region_alloc</code>):</strong> In Vela's C11 runtime, dynamic slices (<code>[T]@r</code>) and maps (<code>[K: V]@r</code>) retain a pointer to their backing <code>vela__rt__region* r</code>, and growing a slice or inserting a map key bumps <code>r-&gt;newest-&gt;used</code> <em>without atomics or locks</em>. If two separate <code>sync</code> maps share an ordinary <code>region r</code> (or a worker mutates a <code>sync</code> map in <code>@r</code> while the parent allocates in <code>r</code>), concurrent allocations corrupt the region arena even though each map's own lock is held!
-        </p>
-        <p>
-          <strong>Recommended Solution:</strong>
-        </p>
-        <ol>
-          <li><strong>Structured Concurrency (<code>rush</code> scopes) &amp; <code>shared sync</code> fields:</strong> Inside a task or <code>block ... fi</code>, all spawned <code>rush</code> commitments cancel and join before leaving the block. Passing <code>sync&amp;</code> to a stack-local <code>sync</code> variable into sibling <code>rush</code> workers is 100% lifetime-safe &mdash; and for module/type-wide state across tasks or actors, <code>shared sync flex</code> fields on shapes live safely for the entire program.</li>
-          <li><strong>Isolated or Synchronized Backing Regions:</strong> Region-backed <code>sync</code> containers (slices, maps, pointer graphs) cannot share an unlocked <code>region r</code> across concurrent tasks. Either each <code>sync</code> container owns a dedicated private sub-region protected by that same <code>sync</code> lock (mirroring Actor private regions), or shared dynamic structures must reside in an explicitly declared <code>sync region r</code> whose lock is automatically included in the SafeBlock's entry-sorted lock set.</li>
-        </ol>
-      </div>
-
-      <div class="card">
-        <h3>
-          <span>Edge Case 8: Split-Block TOCTOU (Check-Then-Act) Pitfall</span>
-          <span class="badge b-amber">Logic Hazard</span>
-        </h3>
-        <p>
-          <strong>The Problem:</strong> Automatic per-block locking protects individual memory accesses from tearing, <em>not</em> multi-step logical invariants split across two separate blocks. Checking <code>balance &gt;= 50</code> in SafeBlock #1 and subtracting <code>balance -= 50</code> in SafeBlock #2 allows another thread to drain the balance in between! Compilers cannot infer transaction boundaries; documentation and code review must teach developers to keep the whole check-and-update invariant inside <strong>one</strong> block.
-        </p>
-      </div>
-
-      <div class="card">
-        <h3>
-          <span>Edge Case 9: Reactive <code>event</code> Hooks &amp; Existing <code>rush</code> Checker Rules</span>
-          <span class="badge b-blue">Compiler Integration</span>
-        </h3>
-        <ul>
-          <li><strong>Synchronous <code>event</code> Hooks (<code>on</code>, <code>on read</code>, <code>before</code>/<code>after</code>):</strong> <a href="events.html">Vela Events</a> execute synchronously when watched state is read or mutated. If modifying a <code>sync</code> field triggered an <code>event</code> handler while holding its lock, that handler could touch a <em>second</em> <code>sync</code> variable that wasn't pre-sorted at block entry, re-introducing AB&ndash;BA deadlocks. The compiler should either forbid attaching synchronous <code>event</code> hooks directly to <code>sync</code> bindings (preferring channels/actors for concurrent pub-sub) or fold transitive <code>event</code> <code>alters(...)</code> targets into the SafeBlock's static entry lock set.</li>
-          <li><strong>Clean Fit with <code>check_doing_shared</code> &amp; <code>validate_doing_call</code>:</strong> Today, the Vela type-checker rejects <code>rush</code> calls that access mutable <code>shared</code> shape fields or take reference parameters (<code>flex&amp;</code>, <code>fixed&amp;</code>, <code>bind&amp;</code>). SafeBlocks plug directly into those two checks: allowing <code>shared sync flex</code> shape fields and <code>sync&amp;</code> parameters across <code>rush</code> while leaving all un-synchronized references strictly rejected.</li>
-        </ul>
-      </div>
-    </section>
-
-    <!-- ============================================================ -->
-    <!-- SECTION 3: FEASIBILITY, PERFORMANCE & IMPACT                 -->
-    <!-- ============================================================ -->
-    <section id="impact">
-      <h2><span aria-hidden="true">⚖️</span> 3. Feasibility, Performance &amp; Whole-Language Impact</h2>
-
-      <h3>Is This Idea Actually Possible in Vela?</h3>
-      <div class="two-col">
-        <div class="mini-card con-card">
-          <h4>Naive Version: Unsound / Impractical</h4>
-          <p>
-            Allowing bare <code>{ ... }</code> anywhere to silently treat <em>any arbitrary plain pointer or stack <code>int</code></em> as a mutex without declaring the variable as synchronized:
-          </p>
-          <ul>
-            <li>Cannot prevent unlocked access races in other functions or modules.</li>
-            <li>Forces either 40-byte mutex bloat on normal values or a global hash lock table prone to false contention and spurious hash deadlocks.</li>
-            <li>Collides directly with Plan B <code>{ ... }</code> parsing rules.</li>
-          </ul>
-        </div>
-        <div class="mini-card pro-card">
-          <h4>Disciplined Version: 100% Possible &amp; Idiomatic</h4>
-          <p>
-            Pairing <code>sync ... fi</code> (or <code>sync { ... }</code>) blocks with a lightweight <code>Sync[T]</code> / <code>sync</code> type qualifier, compile-time access enforcement, address-sorted entry locking, and structured <code>rush</code> scoping:
-          </p>
-          <ul>
-            <li>Compiles directly to clean ISO C11 (<code>pthread_mutex_t</code> / <code>pthread_rwlock_t</code> or C11 <code>&lt;stdatomic.h&gt;</code> futex/spinlock).</li>
-            <li>Zero memory or runtime cost for ordinary non-shared Vela code.</li>
-            <li>Guarantees no unlocked races, no forgotten unlocks, and zero lock-order deadlocks.</li>
-          </ul>
-        </div>
-      </div>
-
-      <h3>Effects on Performance, Safety, Syntax, and Language Identity</h3>
-      <div class="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>Dimension</th>
-              <th>Concrete Impact Analysis</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <td><strong>Runtime Performance</strong></td>
-              <td>
-                <ul>
-                  <li><strong>Much faster than Actor/Channel hops for shared counters &amp; caches:</strong> Today's channel/actor hop (~480 ns under pthread condvars; see <a href="benchmarks.html">Benchmarks</a>) involves queue serialization and scheduler wakeups. An uncontended <code>sync</code> block using a C11 atomic lock/futex takes ~15&ndash;30 ns in user space.</li>
-                  <li><strong>Parallel reads for free:</strong> Inferring read locks from <code>fixed&amp;</code> lets read-heavy registries scale linearly across CPU cores.</li>
-                  <li><strong>Hidden contention hazard:</strong> Because locking looks syntactically effortless, developers may wrap huge loops or slow string formatting inside one <code>sync</code> block, accidentally serializing parallel threads.</li>
-                </ul>
-              </td>
-            </tr>
-            <tr>
-              <td><strong>Memory &amp; Concurrency Safety</strong></td>
-              <td>
-                <ul>
-                  <li><strong>Huge upgrade over C/Go manual mutexes:</strong> Eliminates forgotten unlocks, early-return leaks, asymmetric unlocked access (if <code>Sync[T]</code>-typed), and lock-inversion AB&ndash;BA deadlocks via canonical address sorting.</li>
-                  <li><strong>Residual risk:</strong> Cannot statically eliminate business-logic <em>TOCTOU</em> races if split across two separate blocks, nor performance hangs if a thread enters an infinite loop inside a lock.</li>
-                </ul>
-              </td>
-            </tr>
-            <tr>
-              <td><strong>Syntax &amp; Readability</strong></td>
-              <td>
-                <ul>
-                  <li>Vela's core visual contract separates normal <code>... fi</code> control blocks from specialized punctuation scopes (<code>{ ... }</code> Plan B, <code>=&gt; (v) { ... }</code> continuations, <code>[flex&amp; x]</code> kept-place headers). Choosing a clean, low-ceremony SafeBlock syntax &mdash; see the <a href="#syntax-plans">five Vela-native syntax plans in Section 4</a> &mdash; keeps critical sections immediately scannable in both multiline and one-line form.</li>
-                </ul>
-              </td>
-            </tr>
-            <tr>
-              <td><strong>Whole-Language Philosophy</strong></td>
-              <td>
-                <ul>
-                  <li>Currently <a href="concurrency.html">Concurrency &amp; Boundaries</a> champions strict share-nothing Actors + Channels. Adding scoped locks turns Vela into a <strong>hybrid concurrency language</strong>: Actors &amp; Channels for isolated workflows/messaging, plus SafeBlocks for shared caches, metrics, and parallel <code>rush</code> reduction without boilerplate.</li>
-                </ul>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-
-      <h3>How Will Developers React? (Love It vs. Hate It)</h3>
       <div class="two-col">
         <div class="mini-card pro-card">
-          <h4>Why Developers Will LOVE It</h4>
-          <ul>
-            <li><strong>Instant ergonomics win:</strong> No <code>Arc&lt;Mutex&lt;T&gt;&gt;</code> noise, no <code>let mut guard = lock.lock().unwrap();</code> ceremony, and no manual <code>defer mu.Unlock()</code> boilerplate.</li>
-            <li><strong>Zero multi-lock deadlock stress:</strong> Swapping or transferring between two shared structures inside one block works safely regardless of argument order.</li>
-            <li><strong>Natural fit with Plan B:</strong> Timeouts and contention failures handle cleanly via the exact <code>{ failure err ... }</code> pattern used everywhere else in Vela.</li>
-          </ul>
-        </div>
-        <div class="mini-card con-card">
-          <h4>Why Developers Might HATE It (If Overly Magical)</h4>
-          <ul>
-            <li><strong>Invisible locking cost if untyped:</strong> Systems programmers hate surprises. If plain <code>{ ... }</code> secretly attaches hidden locks to ordinary variables without a type/keyword marker, readers cannot spot critical sections or lock granularity during code review.</li>
-            <li><strong>False sense of safety on coarse blocks:</strong> Beginners might dump 80 lines (including I/O) into one block because it &ldquo;feels free,&rdquo; killing multi-core throughput and blaming the runtime.</li>
-            <li><strong>Two ways to share state:</strong> Without clear guidance on <em>when to use an <code>actor</code> vs. a <code>sync</code> block</em>, codebases could mix message-passing and locks inconsistently.</li>
-          </ul>
-        </div>
-      </div>
-    </section>
+          <h4>Tier 1: Implicit <code>&amp;{ ... }</code> (Everyday Ergonomics)</h4>
+          <p>
+            Automatically scans direct <code>safe</code> references inside the block, infers shared-read vs. exclusive-write mode per target, deduplicates and sorts addresses at entry, and unlocks on every exit path.
+          </p>
+<pre><code><span class="comment">; One-liner read lock (inferred automatically):</span>
+&amp;{ show(<span class="string">"hits: "</span>, hits) }
 
-    <!-- ============================================================ -->
-    <!-- SECTION 4: VELA-NATIVE SYNTAX PLANS                          -->
-    <!-- ============================================================ -->
-    <section id="syntax-plans">
-      <h2><span aria-hidden="true">✨</span> 4. Vela-Native Syntax Plans &amp; Ergonomic Styles</h2>
-      <p>
-        While a traditional <code>sync ... fi</code> block works mechanically, repeating a brand-new <code>sync</code> word three times (<code>sync flex hits</code>, <code>sync&amp; total</code>, <code>sync ... fi</code>) <em>and</em> requiring a dummy <code>flex&amp; t = &amp;total</code> binding inside the block feels heavy compared to the rest of Vela (<code>rush</code>, <code>&lt;&lt;-</code>, <code>|&gt;</code>, <code>xs[#i]</code>, kept lambdas). Reviewing Vela's actual lexer, parser, and reserved words unlocks a much cleaner foundation and five idiomatic syntax styles.
-      </p>
+<span class="comment">; Multiline write lock (no dummy alias needed):</span>
+&amp;{
+    total += scaled
+    total++
+}
 
-      <div class="card">
-        <h3>
-          <span>Three Shared Foundations Across All Five Plans</span>
-          <span class="badge b-green">Zero Boilerplate</span>
-        </h3>
-        <ul>
-          <li><strong>Reuse Vela's existing <code>shared</code> keyword instead of inventing <code>sync</code> on types:</strong> <code>shared</code> is <em>already</em> a reserved keyword in Vela for shape fields (<code>shared flex made: int = 0</code>). Extending it to task variables (<code>shared flex hits = 0</code>) and task parameters (<code>shared&amp; total: int</code>) adds <strong>zero new type keywords</strong> while keeping ordinary variables 100% lock-free.</li>
-          <li><strong>Direct variable access inside the block (no dummy <code>flex&amp; t = &amp;total</code> required):</strong> Inside a SafeBlock, reading <code>hits</code> (e.g., <code>show(hits)</code>) automatically infers a shared read lock, and mutating <code>total += scaled</code> or <code>total++</code> automatically infers an exclusive write lock directly on <code>total</code>. Local reference aliases (<code>flex&amp; slot = &amp;buckets[i]</code>) remain optional convenience when indexing deep structures.</li>
-          <li><strong>Grounded in Vela's real parser rules:</strong> In Vela's lexer/parser, <code>Newline</code> is an explicit token and a Plan B's <code>{</code> must appear on the <em>same line</em> as its value (<code>expr { ... }</code>). Moreover, adjacent <code>} { failure err ... }</code> already ships in Vela's compiler for <a href="commitment.html">Commitment continuations</a> (<code>call() =&gt; (v) { ... } { failure err ... }</code>).</li>
-        </ul>
-      </div>
-
-      <div class="card">
-        <h3>
-          <span>Plan A &mdash; Pure Braces <code>{ ... }</code> (Original Sketch Refined, Zero New Keywords)</span>
-          <span class="badge b-blue">Minimalist</span>
-        </h3>
-        <p>
-          Because normal Vela control blocks close with <code>fi</code> and Plan B <code>{</code> is strictly postfix on the same line, standalone <code>{ ... }</code> at statement or primary-expression start has zero LL(1) grammar conflict. Timeout bounds sit right inside the opening brace (<code>{ after 25</code>), mirroring <code>{ failure err</code> in Plan B:
-        </p>
-<pre><code><span class="keyword">task</span> record_hit(<span class="keyword">shared&amp;</span> total: int, weight: int)
-    <span class="keyword">fixed</span> scaled = weight * <span class="number">2</span>
-    {
-        total += scaled
-        total++
-    }
-<span class="keyword">fi</span>
-
-<span class="comment">; One-liner (read lock inferred automatically since 'hits' is only read):</span>
-{ show(<span class="string">"final hits: "</span>, hits) }
-
-<span class="comment">; Timeout + Plan B (zero new keywords — 'shared', 'after', and 'failure' already exist):</span>
-<span class="keyword">fixed</span> ok = { <span class="keyword">after</span> <span class="number">25</span>
-    counter++
-    <span class="keyword">true</span>
-} { <span class="keyword">failure</span> err
-    <span class="keyword">false</span>
-}</code></pre>
-        <p>
-          <strong>Compiler Guardrail:</strong> If a <code>{ ... }</code> block touches <em>zero</em> <code>shared</code> variables, the type-checker rejects it with a targeted diagnostic (<em>&ldquo;this '{ ... }' accesses no shared state; use 'block ... fi' for a local scope, or place '{' on the previous line for a Plan B&rdquo;</em>) &mdash; preventing accidental C-style blocks or newline-wrapped Plan Bs from compiling silently.
-        </p>
-      </div>
-
-      <div class="card">
-        <h3>
-          <span>Plan B &mdash; Reference Braces <code>&amp;{ ... }</code> (Distinct Lock Symbol, Zero Visual Overlap)</span>
-          <span class="badge b-green">High Scannability</span>
-        </h3>
-        <p>
-          Prefixes <code>{</code> with Vela's <code>&amp;</code> place/reference symbol. Even when skimming code rapidly, <code>&amp;{ ... }</code> can never be visually confused with a Plan B <code>{ ... }</code>, a shape literal, generics <code>&lt;T&gt;</code>, or bitwise shifts <code>&gt;&gt;</code>:
-        </p>
-<pre><code><span class="keyword">task</span> record_hit(<span class="keyword">shared&amp;</span> total: int, weight: int)
-    <span class="keyword">fixed</span> scaled = weight * <span class="number">2</span>
-    &amp;{
-        total += scaled
-        total++
-    }
-<span class="keyword">fi</span>
-
-<span class="comment">; Ultra-compact one-liners:</span>
-&amp;{ total++ }
-&amp;{ show(<span class="string">"final hits: "</span>, hits) }
-
-<span class="comment">; Timeout + Plan B ('&amp;{' opens the lock scope; trailing '{' is unmistakably Plan B):</span>
+<span class="comment">; Bounded wait + Plan B error handling:</span>
 <span class="keyword">fixed</span> ok = &amp;{ <span class="keyword">after</span> <span class="number">25</span>
     counter++
     <span class="keyword">true</span>
 } { <span class="keyword">failure</span> err
     <span class="keyword">false</span>
 }</code></pre>
-      </div>
+        </div>
 
-      <div class="card">
-        <h3>
-          <span>Plan C &mdash; Kept-Place Header <code>[flex&amp; x, &amp;y] { ... }</code> (Modeled on Kept Lambdas)</span>
-          <span class="badge b-pink">Explicit Lock Header</span>
-        </h3>
-        <p>
-          Vela already has an idiomatic syntax for declaring which outer places a scope borrows to read or mutate: <a href="vela.html#kept-lambdas">kept lambdas</a> write <code>[flex&amp; count, fixed&amp; big]</code>. Placing <code>[...]</code> before <code>{ ... }</code> states every locked target and its read (<code>&amp;x</code> / <code>fixed&amp; x</code>) vs. write (<code>flex&amp; x</code> / <code>bind&amp; x</code>) mode right at the block header &mdash; completely eliminating hidden body-scanning magic and solving dynamic conditional branches cleanly:
-        </p>
-<pre><code><span class="comment">; Single write lock:</span>
-[<span class="keyword">flex&amp;</span> total] {
-    total += scaled
-    total++
-}
+        <div class="mini-card" style="border-top: 3px solid var(--accent);">
+          <h4>Tier 2: Explicit <code>&amp;[ ... ] { ... }</code> (Precision &amp; Peak Speed)</h4>
+          <p>
+            Lists every locked target and its exact read (<code>&amp;x</code> / <code>fixed&amp; x</code>) or write (<code>flex&amp; x</code> / <code>bind&amp; x</code>) mode in the header. Dynamic expressions like <code>&amp;buckets[idx]</code> are evaluated cleanly <em>before</em> locking begins.
+          </p>
+<pre><code><span class="comment">; Explicit read-only lock (guarantees parallel readers):</span>
+&amp;[<span class="keyword">fixed&amp;</span> view = &amp;rates] { view[#key] }
 
-<span class="comment">; One-liner read lock:</span>
-[&amp;hits] { show(<span class="string">"final hits: "</span>, hits) }
+<span class="comment">; Per-stripe dynamic target (locks ONLY bucket idx):</span>
+&amp;[<span class="keyword">flex&amp;</span> slot = &amp;buckets[idx]] { slot += delta }
 
-<span class="comment">; Multi-lock transfer (sorted by address automatically; dynamic index aliases work too):</span>
-[<span class="keyword">flex&amp;</span> from, <span class="keyword">flex&amp;</span> to] {
-    <span class="keyword">when</span> from.balance &lt; amount
-        &lt;- <span class="keyword">false</span>
-    <span class="keyword">fi</span>
-    from.balance -= amount
-    to.balance += amount
-    &lt;- <span class="keyword">true</span>
+<span class="comment">; Multi-stripe transfer (auto address-sorted, deadlock-free):</span>
+&amp;[<span class="keyword">flex&amp;</span> src = &amp;ledger[i], <span class="keyword">flex&amp;</span> dst = &amp;ledger[j]] {
+    src.balance -= amt
+    dst.balance += amt
 }
 
 <span class="comment">; Timeout + Plan B:</span>
-<span class="keyword">fixed</span> ok = [<span class="keyword">flex&amp;</span> counter, <span class="keyword">after</span> <span class="number">25</span>] {
+<span class="keyword">fixed</span> ok = &amp;[<span class="keyword">flex&amp;</span> counter, <span class="keyword">after</span> <span class="number">25</span>] {
     counter++
     <span class="keyword">true</span>
 } { <span class="keyword">failure</span> err
     <span class="keyword">false</span>
 }</code></pre>
+        </div>
       </div>
 
-      <div class="card">
-        <h3>
-          <span>Plan D &mdash; Arrow Lock Scope <code>&amp;x =&gt; { ... }</code> (Unified with Commitments <code>=&gt;</code>)</span>
-          <span class="badge b-blue">Unified Concurrency</span>
-        </h3>
-        <p>
-          Vela already ships <code>expr =&gt; (v) { ... } { failure err ... }</code> for Commitments (&ldquo;when <code>expr</code> settles, run <code>{ ... }</code>, else <code>{ failure err ... }</code>&rdquo;). Extending <code>=&gt;</code> to a shared place <code>&amp;x</code> (or tuple of places <code>(&amp;a, &amp;b)</code>) unifies async continuations and synchronized lock scopes under one exact grammar already present in <code>parser.rs</code>:
-        </p>
-<pre><code><span class="comment">; Single lock (multiline &amp; one-liner):</span>
-&amp;total =&gt; {
-    total += scaled
-    total++
-}
-&amp;hits =&gt; { show(<span class="string">"final hits: "</span>, hits) }
+      <h3>Why Explicit <code>&amp;[...] { ... }</code> Outperforms &amp; Out-Protects Implicit <code>&amp;{ ... }</code></h3>
+      <p>
+        On simple static blocks accessing 1&ndash;2 local variables directly, Tier 1 and Tier 2 compile to the <strong>exact same C11 instructions</strong> (zero overhead difference). On real-world concurrent workloads, explicit headers deliver concrete advantages:
+      </p>
+      <ul>
+        <li><strong>Fine-grained dynamic striping:</strong> Evaluating <code>&amp;buckets[idx]</code> in the header locks only stripe <code>idx</code> instead of risking whole-array locking or evaluation-order paradoxes inside the body.</li>
+        <li><strong>Avoids rare-branch over-locking:</strong> Mentioning a secondary <code>safe</code> variable inside an infrequent <code>when</code> branch forces implicit <code>&amp;{ ... }</code> to lock it on 100% of entries; explicit headers keep the fast path tight.</li>
+        <li><strong>Prevents silent write-lock escalation:</strong> Explicit <code>&amp;[fixed&amp; table]</code> refuses future maintenance edits that accidentally add a conditional write and block all parallel readers.</li>
+        <li><strong>Eliminates hidden helper-call locks:</strong> Callers see every lock held across the scope right at the header rather than relying on interprocedural body scanning.</li>
+      </ul>
 
-<span class="comment">; Multi-lock (address-sorted before entering '{'):</span>
-(&amp;from, &amp;to) =&gt; {
-    <span class="keyword">when</span> from.balance &lt; amount
-        &lt;- <span class="keyword">false</span>
-    <span class="keyword">fi</span>
-    from.balance -= amount
-    to.balance += amount
-    &lt;- <span class="keyword">true</span>
-}
+      <h3>Split Compiler Diagnostic Matrix (High-Safety Errors vs. Performance Warnings)</h3>
+      <p>
+        Vela enforces the two-tier boundary automatically in <code>src/check.rs</code>: <strong>soundness and high-safety risks are hard compile errors</strong> (forcing Tier 2 or rejecting outright), while <strong>throughput and contention pitfalls on Tier 1 emit targeted compile-time warnings</strong> nudging developers toward Tier 2 or tighter scopes.
+      </p>
 
-<span class="comment">; Optional scoped alias + timeout + Plan B:</span>
-<span class="keyword">fixed</span> ok = (&amp;counter <span class="keyword">after</span> <span class="number">25</span>) =&gt; (<span class="keyword">flex</span> c) {
-    c++
-    <span class="keyword">true</span>
-} { <span class="keyword">failure</span> err
-    <span class="keyword">false</span>
-}</code></pre>
-      </div>
-
-      <div class="card">
-        <h3>
-          <span>Plan E &mdash; Dual Prefix / Block Keyword <code>lock</code> (Like <code>rush</code> Inline, <code>... fi</code> Multiline)</span>
-          <span class="badge b-amber">Word-First Style</span>
-        </h3>
-        <p>
-          For Vela's English-word style (<code>when</code>, <code>each</code>, <code>rush</code>, <code>assert</code>), <code>lock</code> can act as a <strong>line prefix on a single statement (no closing <code>fi</code> needed!)</strong> &mdash; reading just like <code>rush fetch(id)</code> or <code>assert x &gt; 0</code> &mdash; while opening a standard <code>... fi</code> block whenever followed by a newline:
-        </p>
-<pre><code><span class="comment">; One-liners need NO 'fi' or braces — stops cleanly at end of line:</span>
-<span class="keyword">lock</span> total++
-<span class="keyword">lock</span> show(<span class="string">"final hits: "</span>, hits)
-
-<span class="comment">; Multiline opens a normal '... fi' block when 'lock' ends the header line:</span>
-<span class="keyword">lock</span>
-    <span class="keyword">when</span> from.balance &lt; amount
-        &lt;- <span class="keyword">false</span>
-    <span class="keyword">fi</span>
-    from.balance -= amount
-    to.balance += amount
-    &lt;- <span class="keyword">true</span>
-<span class="keyword">fi</span>
-
-<span class="comment">; Timeout + Plan B:</span>
-<span class="keyword">fixed</span> ok = <span class="keyword">lock</span> <span class="keyword">after</span> <span class="number">25</span>
-    counter++
-    &lt;- <span class="keyword">true</span>
-<span class="keyword">fi</span> { <span class="keyword">failure</span> err
-    &lt;- <span class="keyword">false</span>
-}</code></pre>
-      </div>
-
-      <h3>Side-by-Side Comparison of Syntax Plans</h3>
+      <h4>A. Hard Compile-Time Errors (Soundness &amp; High-Safety &mdash; Force Explicit Form)</h4>
       <div class="table-wrap">
         <table>
           <thead>
             <tr>
-              <th>Plan</th>
-              <th>One-Liner</th>
-              <th>Multiline</th>
-              <th>Lock Targets</th>
-              <th>New Keywords</th>
-              <th>Standout Strength</th>
+              <th>Condition</th>
+              <th>Scope</th>
+              <th>Why It Is a Hard Error</th>
+              <th>Compiler Diagnostic / Fix</th>
             </tr>
           </thead>
           <tbody>
             <tr>
-              <td><strong>A. Pure Braces</strong></td>
-              <td><code>{ total++ }</code></td>
-              <td><code>{<br>&nbsp;&nbsp;...<br>}</code></td>
-              <td>Auto-inferred from body</td>
-              <td><strong>0</strong></td>
-              <td>Closest to original sketch; zero syntactic noise.</td>
+              <td><strong>Dynamic / computed lock targets</strong> (<code>buckets[i]</code>, <code>m[k]</code>, <code>p^</code>)</td>
+              <td>Tier 1 <code>&amp;{ ... }</code></td>
+              <td>Evaluation-order paradox (cannot safely compute which address to lock after locks are supposed to be held) and risk of silently locking the entire container.</td>
+              <td>Force Tier 2: <em>&ldquo;cannot lock dynamic target <code>buckets[i]</code> in implicit <code>&amp;{ ... }</code>; bind it explicitly with <code>&amp;[flex&amp; slot = &amp;buckets[i]] { ... }</code>&rdquo;</em></td>
             </tr>
             <tr>
-              <td><strong>B. Ref Braces</strong></td>
-              <td><code>&amp;{ total++ }</code></td>
-              <td><code>&amp;{<br>&nbsp;&nbsp;...<br>}</code></td>
-              <td>Auto-inferred from body</td>
-              <td><strong>0</strong></td>
-              <td><code>&amp;</code> signals reference locking and separates visually from Plan B <code>{ ... }</code>.</td>
+              <td><strong>Hidden <code>shared safe</code> globals via helper calls</strong></td>
+              <td>Tier 1 <code>&amp;{ ... }</code></td>
+              <td>Transitively calling a task that touches a <code>shared safe</code> global silently expands the lock set behind the caller's back, risking unexpected contention or re-entrancy surprises.</td>
+              <td>Force explicit visibility: pass via <code>safe&amp;</code> parameter or list the target in Tier 2 <code>&amp;[...]</code>.</td>
             </tr>
             <tr>
-              <td><strong>C. Kept Header</strong></td>
-              <td><code>[&amp;hits] { show(hits) }</code></td>
-              <td><code>[flex&amp; a, flex&amp; b] {<br>&nbsp;&nbsp;...<br>}</code></td>
-              <td>Explicit in <code>[...]</code> header</td>
-              <td><strong>0</strong></td>
-              <td>Mirrors kept lambdas; explicit read/write lock list solves dynamic branches.</td>
+              <td><strong>Unlisted <code>safe</code> access or mutating <code>fixed&amp;</code></strong></td>
+              <td>Tier 2 <code>&amp;[...]</code></td>
+              <td>Breaks the explicit lock contract or silently escalates a parallel read lock into an exclusive write lock.</td>
+              <td><em>&ldquo;<code>x</code> is not locked by this <code>&amp;[...]</code> header&rdquo;</em> / <em>&ldquo;cannot mutate <code>fixed&amp;</code> target <code>x</code>&rdquo;</em>.</td>
             </tr>
             <tr>
-              <td><strong>D. Arrow Scope</strong></td>
-              <td><code>&amp;total =&gt; { total++ }</code></td>
-              <td><code>(&amp;a, &amp;b) =&gt; {<br>&nbsp;&nbsp;...<br>}</code></td>
-              <td>Explicit before <code>=&gt;</code></td>
-              <td><strong>0</strong></td>
-              <td>Reuses Commitments' exact <code>=&gt; { ... } { failure err ... }</code> grammar.</td>
+              <td><strong>Accessing <code>safe</code> state outside a SafeBlock</strong></td>
+              <td>Everywhere</td>
+              <td>In ISO C11, an unlocked read racing with a locked write is Undefined Behavior (tearing, stale cache values).</td>
+              <td><em>&ldquo;cannot access <code>safe</code> value outside a SafeBlock (<code>&amp;{ ... }</code> or <code>&amp;[...] { ... }</code>)&rdquo;</em> (passing <code>&amp;x</code> to a <code>safe&amp;</code> parameter is allowed).</td>
             </tr>
             <tr>
-              <td><strong>E. <code>lock</code> Prefix/Block</strong></td>
-              <td><code>lock total++</code></td>
-              <td><code>lock<br>&nbsp;&nbsp;...<br>fi</code></td>
-              <td>Auto-inferred (or <code>lock &amp;a, &amp;b</code>)</td>
-              <td><strong>1</strong> (<code>lock</code>)</td>
-              <td>Effortless braceless one-liners like <code>rush</code> + classic <code>... fi</code> multiline blocks.</td>
+              <td><strong>Escaping interior slice / pointer / ref</strong></td>
+              <td>Both tiers</td>
+              <td>Storing <code>list[0..3]</code> or <code>&amp;x.field</code> into an outer variable creates an unlocked backdoor after <code>}</code> releases the lock.</td>
+              <td>Require <code>.copy()</code> into a local non-<code>safe</code> region before leaving the SafeBlock.</td>
+            </tr>
+            <tr>
+              <td><strong>Suspending waits (<code>&lt;&lt;-</code>, <code>wait_and_receive</code>, <code>select</code>)</strong></td>
+              <td>Both tiers (transitive)</td>
+              <td>Suspending while holding a lock can stall all <em>N</em> OS workers in Vela's M:N pthread pool, deadlocking the entire scheduler.</td>
+              <td>Hard compile error (checked transitively across callees, mirroring <code>check_doing_shared</code>).</td>
+            </tr>
+            <tr>
+              <td><strong>Zero-target implicit SafeBlock</strong></td>
+              <td>Tier 1 <code>&amp;{ ... }</code></td>
+              <td>Prevents dead/mistaken <code>&amp;{ ... }</code> blocks that acquire no lock at all.</td>
+              <td><em>&ldquo;this <code>&amp;{ ... }</code> accesses no <code>safe</code> state; use <code>block ... fi</code> for a plain local scope&rdquo;</em>.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h4>B. Compile-Time Warnings (Performance &amp; Scalability on Implicit <code>&amp;{ ... }</code>)</h4>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Warning Trigger</th>
+              <th>Performance Risk</th>
+              <th>Compiler Advice</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Conditional write-lock escalation</strong> (<code>when cond ... x = v fi</code>)</td>
+              <td>Upgrades <code>x</code> to an exclusive write lock for the entire block even when <code>cond</code> is rarely true, blocking all parallel readers.</td>
+              <td>Split the rare write path or use explicit <code>&amp;[fixed&amp; x]</code> / <code>&amp;[flex&amp; x]</code> to control reader concurrency.</td>
+            </tr>
+            <tr>
+              <td><strong>Conditional multi-lock over-locking</strong> (<code>when rare ... y++ fi</code>)</td>
+              <td>Acquires <code>y</code> unconditionally at block entry on 100% of executions to preserve deadlock freedom.</td>
+              <td>Move <code>y</code> into a separate SafeBlock or make the lock set explicit in <code>&amp;[...]</code>.</td>
+            </tr>
+            <tr>
+              <td><strong>Loop or blocking OS I/O inside <code>&amp;{ ... }</code></strong></td>
+              <td>Holds locks across <code>each</code> / <code>loop</code> / <code>endless</code> iterations or slow <code>scan()</code>, <code>sleep_ms()</code>, file/socket waits, serializing workers.</td>
+              <td>Narrow the SafeBlock to just the shared state read/update, or use explicit <code>&amp;[...]</code> after review.</td>
+            </tr>
+            <tr>
+              <td><strong>Wide lock fan-out (&ge; 3 distinct targets)</strong></td>
+              <td>Locking 3+ unrelated <code>safe</code> objects together spikes contention and shrinks multi-core scalability.</td>
+              <td>Split into finer SafeBlocks or switch to explicit <code>&amp;[...]</code> to document lock granularity deliberately.</td>
+            </tr>
+            <tr>
+              <td><strong>Mutable <code>safe&amp;</code> parameter never mutated</strong></td>
+              <td>Readers requesting write capability prevent concurrent read scaling across callers.</td>
+              <td>Narrow parameter signature to <code>safe fixed&amp;</code> (or use <code>&amp;[fixed&amp; x]</code>) for parallel read throughput.</td>
             </tr>
           </tbody>
         </table>
@@ -981,102 +579,202 @@
     </section>
 
     <!-- ============================================================ -->
-    <!-- SECTION 5: SAMPLE CODE SCENARIOS                             -->
+    <!-- SECTION 3: COMPILER & C11 RUNTIME MECHANICS                  -->
+    <!-- ============================================================ -->
+    <section id="analysis">
+      <h2><span aria-hidden="true">🧩</span> 3. Compiler &amp; C11 Runtime Mechanics</h2>
+
+      <div class="card">
+        <h3>
+          <span>1. Zero-Overhead C11 Lock Layout (<code>vela__rt__safelock_t</code>)</span>
+          <span class="badge b-green">Pay-for-What-You-Use</span>
+        </h3>
+        <p>
+          Ordinary <code>int</code>s (8 bytes), arrays, and shapes stay <strong>completely unchanged</strong> in generated C11. Only values declared <code>safe</code> (or elements of <code>[safe T#N]</code> / <code>[safe T]@r</code>) wrap their payload alongside a compact runtime lock header:
+        </p>
+        <ul>
+          <li><code>pthread_rwlock_t rw;</code> &mdash; supports shared concurrent readers (<code>fixed&amp;</code>) and exclusive writers (<code>flex&amp;</code> / <code>bind&amp;</code>).</li>
+          <li><code>_Atomic uint64_t owner_tid;</code> + <code>uint32_t depth;</code> &mdash; tracks exclusive write ownership on the current OS thread to detect self-reentrancy cleanly instead of hanging indefinitely.</li>
+          <li><code>_Atomic bool poisoned;</code> &mdash; flags locks whose holder trapped or aborted under isolated task recovery so subsequent waiters receive <code>LockError.Poisoned</code> instead of silently reading half-updated invariants.</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <h3>
+          <span>2. Canonical Address Sorting &amp; Duplicate Merging (AB&ndash;BA Deadlock Immunity)</span>
+          <span class="badge b-blue">Mathematical Guarantee</span>
+        </h3>
+        <p>
+          Before executing line 1 of any SafeBlock body, generated C builds a stack-allocated descriptor array <code>vela__rt__safelock_req_t reqs[N]</code> containing <code>{ lock, write }</code> pairs (for Tier 2 dynamic headers like <code>&amp;ledger[i]</code>, index expressions evaluate right before building <code>reqs</code>):
+        </p>
+        <ol>
+          <li><strong>Insertion sort by ascending <code>(uintptr_t)req.lock</code>:</strong> Every thread globally acquires locks in strictly increasing memory address order, mathematically eliminating AB&ndash;BA circular deadlocks regardless of parameter order (<code>transfer(&amp;a, &amp;b)</code> vs. <code>transfer(&amp;b, &amp;a)</code>).</li>
+          <li><strong>Deduplicate identical addresses (write-wins):</strong> If two references alias the same object (e.g., <code>transfer(&amp;a, &amp;a)</code>), they merge into one lock entry with <code>write |= other.write</code> &mdash; preventing self-double-locking and mid-block read-to-write upgrade deadlocks.</li>
+          <li><strong>Deterministic reverse unlock on every exit:</strong> Falling off <code>}</code>, returning early via <code>&lt;-</code>, jumping with <code>break</code> / <code>continue</code>, or propagating failures via <code>!</code> / <code>fail</code> invokes <code>vela__rt__safeblock_leave</code> in reverse order, reusing the same scope-exit cleanup infrastructure Vela already uses for regions and structured <code>rush</code> commitments.</li>
+        </ol>
+      </div>
+
+      <div class="card">
+        <h3>
+          <span>3. Timeouts (<code>after &lt;ms&gt;</code>), Cancellation &amp; Plan B (<code>LockError</code>)</span>
+          <span class="badge b-blue">Error Model</span>
+        </h3>
+        <p>
+          Reusing Vela's existing contextual <code>after &lt;ms&gt;</code> keyword (from <code>select</code>) and builtin <code>kind LockError</code> (<code>TimedOut</code>, <code>Cancelled</code>, <code>Poisoned</code>):
+        </p>
+        <ul>
+          <li><strong>Without Plan B:</strong> Poisoned locks or unrecoverable self-deadlocks trap cleanly with file:line diagnostics &mdash; never silently skipping a mutation like <code>counter++</code>.</li>
+          <li><strong>With Plan B (<code>{ failure err ... }</code>):</strong> <code>vela__rt__safeblock_enter</code> uses <code>pthread_rwlock_timedrdlock</code> / <code>pthread_rwlock_timedwrlock</code> (with cancellation token checks). If lock #<em>k</em> fails, locks <code>0..k-1</code> roll back immediately and control jumps to the trailing Plan B block with the exact <code>LockError</code> variant.</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <h3>
+          <span>4. Region Bump-Allocator Soundness (<code>safe region r</code>)</span>
+          <span class="badge b-red">Arena Safety</span>
+        </h3>
+        <p>
+          In Vela's C11 runtime, dynamic slices (<code>[T]@r</code>) and maps (<code>[K: V]@r</code>) retain a pointer to their backing <code>vela__rt__region* r</code>, and growing a container bumps <code>r-&gt;newest-&gt;used</code> <em>without atomics or locks</em>. If two separate <code>safe</code> maps share a plain <code>region r</code>, concurrent insertions would corrupt the arena even while holding separate map locks.
+        </p>
+        <p>
+          <strong>Rule:</strong> Dynamic region-backed <code>safe</code> containers must either live in an explicitly declared <strong><code>safe region r</code></strong> (whose allocator lock is automatically folded into the SafeBlock's address-sorted entry lock set whenever allocation may occur) or own a dedicated private sub-region protected by the container's own lock.
+        </p>
+      </div>
+
+      <div class="card">
+        <h3>
+          <span>5. Reactive <code>event</code> Hooks &amp; <code>rush</code> Checker Integration</span>
+          <span class="badge b-amber">Language Fit</span>
+        </h3>
+        <ul>
+          <li><strong><code>event</code> hooks:</strong> <a href="events.html">Vela Events</a> execute synchronously on reads/writes. In v1, attaching synchronous <code>event</code> hooks directly to <code>safe</code> bindings/fields is disallowed at compile time (guiding reactive fan-out to channels/actors) so hidden event callbacks cannot touch extra unlisted locks and violate static address-sorting.</li>
+          <li><strong><code>rush</code> integration:</strong> Vela's existing <code>check_doing_shared</code> and <code>validate_doing_call</code> checks in <code>src/check.rs</code> relax cleanly for <code>safe</code>: <code>shared safe</code> shape fields and <code>safe&amp;</code> / <code>safe fixed&amp;</code> / <code>safe bind&amp;</code> parameters are permitted across structured <code>rush</code> launches (since <code>rush</code> joins/cancels before caller stack frames exit), while all unsynchronized references and plain mutable <code>shared</code> fields remain rejected.</li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- ============================================================ -->
+    <!-- SECTION 4: PERFORMANCE & WHOLE-LANGUAGE IMPACT               -->
+    <!-- ============================================================ -->
+    <section id="impact">
+      <h2><span aria-hidden="true">⚖️</span> 4. Performance &amp; Whole-Language Impact</h2>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Dimension</th>
+              <th>Concrete Impact</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Latency &amp; Throughput</strong></td>
+              <td>
+                <ul>
+                  <li><strong>Uncontended lock ~15&ndash;30 ns</strong> vs. ~480 ns for a pthread condvar channel/actor hop (see <a href="benchmarks.html">Benchmarks</a>) &mdash; over <strong>15&times; lower latency</strong> for shared counters, telemetry, and lookup registries.</li>
+                  <li><strong>Linear multi-core read scaling:</strong> Read-only <code>fixed&amp;</code> locks allow simultaneous readers across all cores.</li>
+                  <li><strong>Sharded parallelism:</strong> <code>[safe Account#256]</code> + Tier 2 <code>&amp;[flex&amp; slot = &amp;ledger[i]]</code> lets independent stripes execute concurrently with near-zero contention.</li>
+                </ul>
+              </td>
+            </tr>
+            <tr>
+              <td><strong>Safety Guarantees</strong></td>
+              <td>
+                <ul>
+                  <li>Eliminates forgotten unlocks, early-return leaks, asymmetric unlocked races, AB&ndash;BA lock-order deadlocks, region bump-pointer races, and M:N worker-pool await deadlocks &mdash; all enforced at compile time under strict ISO C11 (<code>-std=c11 -pedantic-errors -Wall -Wextra -Werror</code>).</li>
+                  <li>Residual logical pitfall: splitting check and act across <em>two</em> SafeBlocks remains a TOCTOU logic bug (see Scenario 6).</li>
+                </ul>
+              </td>
+            </tr>
+            <tr>
+              <td><strong>Whole-Language Identity</strong></td>
+              <td>
+                <ul>
+                  <li>Positions Vela as a clean <strong>hybrid concurrency language</strong>: <a href="actors.html">Actors</a> &amp; <a href="channels.html">Channels</a> for isolated workflows and message pipelines; <strong>SafeBlocks</strong> (<code>safe</code> + <code>&amp;{ }</code> / <code>&amp;[ ] { }</code>) for shared counters, caches, sharded state, and parallel <code>rush</code> reductions.</li>
+                  <li><strong>Single new keyword</strong> (<code>safe</code>); reuses existing <code>flex&amp;</code>, <code>fixed&amp;</code>, <code>bind&amp;</code>, <code>after</code>, <code>failure</code>, and Plan B <code>{ ... }</code>.</li>
+                </ul>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ============================================================ -->
+    <!-- SECTION 5: COMPLETE CODE SCENARIOS                           -->
     <!-- ============================================================ -->
     <section id="examples">
-      <h2><span aria-hidden="true">💻</span> 5. End-to-End Usage Scenarios</h2>
-      <p>
-        The scenarios below demonstrate full SafeBlock semantics across concurrency, multi-lock transfers, read/write lock inference, timeouts, and TOCTOU invariants (written in the keyworded <code>sync ... fi</code> baseline form; each maps 1-to-1 onto <a href="#syntax-plans">Plans A&ndash;E above</a>).
-      </p>
+      <h2><span aria-hidden="true">💻</span> 5. Complete Vela Code Scenarios</h2>
 
-      <h3>Scenario 1: Concurrent Worker Updating a Shared Parameter (Structured <code>rush</code>)</h3>
-      <p>
-        Rewriting the user's shared parameter example in complete, idiomatic Vela with structured <code>rush</code> concurrency: every sibling worker finishes before <code>main</code> exits the block, and <code>sync ... fi</code> guarantees atomic, race-free increments.
-      </p>
-<pre><code><span class="comment">; Proposed syntax: 'sync' variable / parameter + automatic 'sync ... fi' scope</span>
-<span class="keyword">task</span> record_hit(<span class="keyword">sync&amp;</span> total: int, weight: int)
-    <span class="comment">; Do non-critical work outside the lock first...</span>
-    <span class="keyword">fixed</span> scaled = weight * <span class="number">2</span>
-
-    <span class="comment">; Only the critical section acquires the lock; unlocked automatically at 'fi'</span>
-    <span class="keyword">sync</span>
-        <span class="keyword">flex&amp;</span> t = &amp;total
-        t += scaled
-        t++
-    <span class="keyword">fi</span>
+      <h3>Scenario 1: Concurrent <code>rush</code> Workers &amp; Implicit <code>&amp;{ ... }</code></h3>
+<pre><code><span class="keyword">task</span> record_hit(<span class="keyword">safe&amp;</span> total: int, weight: int)
+    <span class="keyword">fixed</span> scaled = weight * <span class="number">2</span>          <span class="comment">; non-critical work stays lock-free</span>
+    &amp;{
+        total += scaled
+        total++
+    }                                   <span class="comment">; exclusive lock released automatically</span>
 <span class="keyword">fi</span>
 
 <span class="keyword">task</span> main()
-    <span class="keyword">sync flex</span> hits: int = <span class="number">0</span>
+    <span class="keyword">safe flex</span> hits: int = <span class="number">0</span>
     <span class="keyword">fixed</span> a = <span class="keyword">rush</span> record_hit(&amp;hits, <span class="number">10</span>)
     <span class="keyword">fixed</span> b = <span class="keyword">rush</span> record_hit(&amp;hits, <span class="number">20</span>)
     &lt;&lt;- a
     &lt;&lt;- b
-
-    <span class="comment">; One-liner 'sync ... fi' form works cleanly too (safely prints 62)</span>
-    <span class="keyword">sync</span> show(<span class="string">"final hits: "</span>, hits) <span class="keyword">fi</span>
+    &amp;{ show(<span class="string">"final hits: "</span>, hits) }     <span class="comment">; one-liner read lock -&gt; prints 62</span>
 <span class="keyword">fi</span></code></pre>
 
-      <h3>Scenario 2: Multi-Target Lock Without Deadlocks (Bank Transfer)</h3>
-      <p>
-        Two workers calling <code>transfer(&amp;acct_a, &amp;acct_b, 50)</code> and <code>transfer(&amp;acct_b, &amp;acct_a, 25)</code> concurrently will <strong>never deadlock</strong>: at <code>sync</code> entry, the runtime deduplicates and sorts <code>&amp;from</code> and <code>&amp;to</code> by memory address before locking either.
-      </p>
+      <h3>Scenario 2: Deadlock-Free Bank Transfer with Early Return</h3>
 <pre><code><span class="keyword">shape</span> Account
     id: int
     balance: int
 <span class="keyword">fi</span>
 
-<span class="keyword">task</span> transfer(<span class="keyword">sync&amp;</span> from: Account, <span class="keyword">sync&amp;</span> to: Account, amount: int) -&gt; bool
-    <span class="keyword">sync</span>
+<span class="keyword">task</span> transfer(<span class="keyword">safe&amp;</span> from: Account, <span class="keyword">safe&amp;</span> to: Account, amount: int) -&gt; bool
+    &amp;{
         <span class="keyword">when</span> from.balance &lt; amount
-            &lt;- <span class="keyword">false</span>                 <span class="comment">; early '&lt;-' releases BOTH locks automatically!</span>
+            &lt;- <span class="keyword">false</span>                    <span class="comment">; early '&lt;-' unlocks BOTH accounts cleanly</span>
         <span class="keyword">fi</span>
         from.balance -= amount
         to.balance += amount
         &lt;- <span class="keyword">true</span>
-    <span class="keyword">fi</span>
+    }                                   <span class="comment">; sorted by address: transfer(&amp;a,&amp;b) &amp; (&amp;b,&amp;a) never deadlock</span>
 <span class="keyword">fi</span></code></pre>
 
-      <h3>Scenario 3: Automatic Read vs. Write Lock Inference via <code>fixed&amp;</code> vs. <code>flex&amp;</code></h3>
-      <p>
-        Vela already tracks mutability on references cleanly: binding only <code>fixed&amp;</code> inside <code>sync</code> permits concurrent readers (using Vela's safe <code>view[#key]</code> lookup returning <code>maybe float</code>), while binding <code>flex&amp;</code> acquires an exclusive writer lock covering both the map and its dedicated/synchronized backing region (so growing the table and copying <code>key</code> via <code>key.copy()</code> never races on the region bump pointer).
-      </p>
-<pre><code><span class="keyword">task</span> lookup_rate(<span class="keyword">sync&amp;</span> table: [text: float]@r, key: text) -&gt; <span class="keyword">maybe</span> float
-    <span class="keyword">sync</span>
-        <span class="keyword">fixed&amp;</span> view = &amp;table         <span class="comment">; read-only ref -&gt; shared RwLock read mode</span>
-        &lt;- view[#key]                <span class="comment">; safe map lookup: returns 'maybe float' ('none' if absent)</span>
-    <span class="keyword">fi</span>
-<span class="keyword">fi</span>
-
-<span class="keyword">task</span> update_rate(<span class="keyword">sync&amp;</span> table: [text: float]@r, key: text, val: float)
-    <span class="keyword">sync</span>
-        <span class="keyword">flex&amp;</span> mut_map = &amp;table       <span class="comment">; mutable ref -&gt; exclusive write lock on map + sync region</span>
-        mut_map[key.copy()] = val    <span class="comment">; copies key safely into table's synchronized region</span>
-    <span class="keyword">fi</span>
+      <h3>Scenario 3: High-Throughput Sharded Array (Explicit Tier 2)</h3>
+<pre><code><span class="keyword">task</span> add_to_stripe(<span class="keyword">safe&amp;</span> buckets: [<span class="keyword">safe</span> int#<span class="number">64</span>], key: int, delta: int)
+    <span class="keyword">fixed</span> idx = key % <span class="number">64</span>
+    <span class="comment">; Explicit header evaluates idx BEFORE locking, locking ONLY stripe idx!</span>
+    &amp;[<span class="keyword">flex&amp;</span> slot = &amp;buckets[idx]] {
+        slot += delta
+    }
 <span class="keyword">fi</span></code></pre>
 
-      <h3>Scenario 4: Handling Lock Failures &amp; Contention Timeouts with Plan B</h3>
-      <p>
-        Because <code>sync ... fi</code> stays consistent with Vela's block keywords and reuses <code>select</code>'s <code>after &lt;ms&gt;</code> timeout phrasing, bounded lock waits and failures flow straight into a standard Plan B block with <code>failure err</code> &mdash; no silent skipped mutations and no Rust-style <code>.lock().unwrap()</code> noise.
-      </p>
-<pre><code><span class="keyword">kind</span> LockError
-    TimedOut
-    Cancelled
-    Poisoned
+      <h3>Scenario 4: Read/Write Scaling with <code>safe region r</code> &amp; Map Lookups</h3>
+<pre><code><span class="keyword">task</span> lookup_rate(<span class="keyword">safe fixed&amp;</span> rates: [text: float]@r, key: text) -&gt; <span class="keyword">maybe</span> float
+    &amp;[<span class="keyword">fixed&amp;</span> view = &amp;rates] {
+        &lt;- view[#key]                   <span class="comment">; concurrent readers run in parallel across cores</span>
+    }
 <span class="keyword">fi</span>
 
-<span class="keyword">task</span> try_bump(<span class="keyword">sync&amp;</span> counter: int) -&gt; bool ~ LockError
-    <span class="keyword">fixed</span> ok: bool = <span class="keyword">sync</span> <span class="keyword">after</span> <span class="number">25</span>
-        <span class="keyword">flex&amp;</span> c = &amp;counter
-        c++
-        &lt;- <span class="keyword">true</span>
-    <span class="keyword">fi</span> { <span class="keyword">failure</span> err
+<span class="keyword">task</span> update_rate(<span class="keyword">safe bind&amp;</span> rates: [text: float]@r, key: text, val: float)
+    &amp;[<span class="keyword">flex&amp;</span> m = &amp;rates] {
+        m[key.copy()] = val             <span class="comment">; write lock also covers 'safe region r' growth</span>
+    }
+<span class="keyword">fi</span></code></pre>
+
+      <h3>Scenario 5: Contention Timeout &amp; Plan B Recovery (<code>LockError</code>)</h3>
+<pre><code><span class="keyword">task</span> try_bump(<span class="keyword">safe&amp;</span> counter: int) -&gt; bool ~ LockError
+    <span class="keyword">fixed</span> ok: bool = &amp;[<span class="keyword">flex&amp;</span> counter, <span class="keyword">after</span> <span class="number">25</span>] {
+        counter++
+        <span class="keyword">true</span>
+    } { <span class="keyword">failure</span> err
         <span class="keyword">match</span> err
         <span class="keyword">case</span> TimedOut
             show(<span class="string">"busy, skipping telemetry update"</span>)
             &lt;- <span class="keyword">false</span>
         <span class="keyword">case</span> Cancelled
-            &lt;- <span class="keyword">fail</span> err              <span class="comment">; propagate cancellation cleanly</span>
+            &lt;- <span class="keyword">fail</span> err
         <span class="keyword">case</span> Poisoned
             &lt;- <span class="keyword">fail</span> err
         <span class="keyword">fi</span>
@@ -1084,85 +782,71 @@
     &lt;- ok
 <span class="keyword">fi</span></code></pre>
 
-      <h3>Scenario 5: Check-Then-Act (TOCTOU) Anti-Pattern vs. Single Atomic Block</h3>
-<pre><code><span class="comment">; BAD: Split blocks allow another thread to withdraw between check and update!</span>
-<span class="keyword">flex</span> enough = <span class="keyword">false</span>
-<span class="keyword">sync</span>
-    <span class="keyword">fixed&amp;</span> a = &amp;acct
-    enough = a.balance &gt;= <span class="number">100</span>
-<span class="keyword">fi</span>
-<span class="keyword">when</span> enough
-    <span class="keyword">sync</span>
-        <span class="keyword">flex&amp;</span> a = &amp;acct
-        a.balance -= <span class="number">100</span>             <span class="comment">; BUG: balance could now be negative!</span>
-    <span class="keyword">fi</span>
-<span class="keyword">fi</span>
+      <h3>Scenario 6: Compiler Diagnostics &amp; TOCTOU Invariant</h3>
+<pre><code><span class="comment">; 1. HARD ERROR (high-safety): dynamic index inside implicit '&amp;{ ... }'</span>
+&amp;{ buckets[idx]++ }                     <span class="comment">; error: use '&amp;[flex&amp; slot = &amp;buckets[idx]] { ... }'</span>
 
-<span class="comment">; GOOD: Keep check and mutation inside ONE logical sync scope</span>
-<span class="keyword">sync</span>
-    <span class="keyword">flex&amp;</span> a = &amp;acct
-    <span class="keyword">when</span> a.balance &gt;= <span class="number">100</span>
-        a.balance -= <span class="number">100</span>
+<span class="comment">; 2. WARNING (performance): conditional write escalates read lock to write lock</span>
+&amp;{
+    <span class="keyword">when</span> rare_reset
+        hits = <span class="number">0</span>                        <span class="comment">; warning: whole block takes exclusive write lock</span>
     <span class="keyword">fi</span>
-<span class="keyword">fi</span></code></pre>
+    show(hits)
+}
+
+<span class="comment">; 3. TOCTOU: keep check and update inside ONE SafeBlock</span>
+&amp;{
+    <span class="keyword">when</span> acct.balance &gt;= <span class="number">100</span>
+        acct.balance -= <span class="number">100</span>
+    <span class="keyword">fi</span>
+}</code></pre>
     </section>
 
     <!-- ============================================================ -->
     <!-- SECTION 6: WRAP-UP & PROS / CONS                             -->
     <!-- ============================================================ -->
     <section id="wrapup">
-      <h2><span aria-hidden="true">📊</span> 6. Final Verdict: Pros &amp; Cons Comparison</h2>
-      <p>
-        Automatically managed lexical locking blocks are a genuinely compelling fit for Vela when grounded in explicit shared-state markers (<code>shared flex</code> / <code>shared&amp;</code> or <code>sync</code>) and one of the <a href="#syntax-plans">Vela-native SafeBlock syntaxes</a> rather than invisible magic over raw pointers. Below is the exact engineering trade-off balance:
-      </p>
-
+      <h2><span aria-hidden="true">📊</span> 6. Final Verdict: Pros &amp; Cons</h2>
       <div class="table-wrap">
         <table>
           <thead>
             <tr>
               <th>Pros (Strengths)</th>
-              <th>Cons &amp; Risks (Trade-Offs)</th>
+              <th>Cons &amp; Trade-Offs</th>
             </tr>
           </thead>
           <tbody>
             <tr>
-              <td><strong>Zero manual lock/unlock lifecycle:</strong> Impossible to forget an unlock on early return (<code>&lt;-</code>), <code>break</code>, or failure propagation (<code>!</code> / <code>fail</code>).</td>
-              <td><strong>Visual overlap if bare <code>{ ... }</code> is unguarded:</strong> Shares brace glyphs with Plan B fallbacks unless paired with a 0-shared-var compiler check (Plan A) or distinct opener (<code>&amp;{ ... }</code>, <code>[flex&amp; x] { ... }</code>, <code>&amp;x =&gt; { ... }</code>, <code>lock</code>).</td>
+              <td><strong>Single intuitive keyword (<code>safe</code>):</strong> Zero collisions with <code>std/</code>, <code>examples/</code>, or shape <code>shared</code> fields; composes cleanly as <code>shared safe flex</code>.</td>
+              <td><strong>Extra runtime lock header on <code>safe</code> values:</strong> Adds <code>pthread_rwlock_t</code> + metadata strictly where opted in (0 overhead elsewhere).</td>
             </tr>
             <tr>
-              <td><strong>Dramatically cleaner syntax than Rust/Go/C:</strong> Direct <code>t++</code> and field assignment on <code>flex&amp;</code> without <code>Arc&lt;Mutex&lt;T&gt;&gt;</code> wrappers or guard variables.</td>
-              <td><strong>Memory/ABI cost if untyped:</strong> Plain 8-byte <code>int</code>s cannot silently carry 40-byte OS mutexes; needs an explicit <code>sync</code> / <code>Sync[T]</code> opt-in so sequential code stays zero-cost.</td>
+              <td><strong>Best-of-both-worlds two-tier ergonomics:</strong> Ultra-short <code>&amp;{ total++ }</code> for everyday code plus explicit <code>&amp;[flex&amp; slot = &amp;buckets[idx]] { ... }</code> for peak sharded performance.</td>
+              <td><strong>Two syntactic forms to learn:</strong> Mitigated by compiler diagnostics that automatically tell developers exactly when to step up from <code>&amp;{ ... }</code> to <code>&amp;[...] { ... }</code>.</td>
             </tr>
             <tr>
-              <td><strong>Multi-lock AB&ndash;BA deadlock immunity:</strong> Compile-time lock collection sorted by memory address at block entry locks multiple targets safely without programmer discipline.</td>
-              <td><strong>Nested dynamic lock targets are tricky:</strong> Pointers chosen inside deep runtime <code>when</code> branches cannot always be pre-sorted statically without try-lock/backoff retries or stricter lock headers.</td>
+              <td><strong>Zero manual unlock &amp; AB&ndash;BA deadlock immunity:</strong> Canonical ascending address sorting, duplicate write-wins merging, and guaranteed reverse release on every exit path.</td>
+              <td><strong>TOCTOU logic bugs remain possible:</strong> Splitting a check and mutation across two separate SafeBlocks is still a logical race compilers cannot auto-merge.</td>
             </tr>
             <tr>
-              <td><strong>Natural Read/Write lock inference:</strong> Vela's existing split between <code>fixed&amp;</code> (read-only) and <code>flex&amp;</code> (mutable) maps directly onto shared RwLock readers vs. exclusive writers.</td>
-              <td><strong>Coarse lock contention temptation:</strong> Effortless syntax makes it easy for developers to wrap whole loops or blocking I/O in one block, harming multicore scalability.</td>
+              <td><strong>Soundness enforced at compile time:</strong> Bans unlocked access, escaping slices, dynamic implicit targets, hidden global locks, and M:N pool waits inside SafeBlocks.</td>
+              <td><strong>Synchronous <code>event</code> hooks disallowed on <code>safe</code> in v1:</strong> Reactive fan-out across concurrent state should use channels or actors instead.</td>
             </tr>
             <tr>
-              <td><strong>Fits structured <code>rush</code> &amp; Plan B seamlessly:</strong> Enables sibling <code>rush</code> tasks to share local <code>sync</code> accumulators cleanly while catching timeouts/cancellation in <code>{ failure err ... }</code>.</td>
-              <td><strong>TOCTOU logic bugs still possible:</strong> Splitting a check and its follow-up write across two separate SafeBlocks remains a logical race that compilers cannot auto-merge.</td>
+              <td><strong>Seamless Plan B &amp; <code>rush</code> integration:</strong> Reuses <code>after &lt;ms&gt;</code>, <code>{ failure err ... }</code>, <code>fixed&amp;</code>/<code>flex&amp;</code> RwLock inference, and structured <code>rush</code> scoping.</td>
+              <td><strong>Static performance warnings require tuning:</strong> Wide fan-out (&ge; 3 targets) and loop heuristics aim to help rather than nag during rapid prototyping.</td>
             </tr>
           </tbody>
         </table>
       </div>
-
-      <div class="card">
-        <h3>Recommended Concrete Path Forward for Vela</h3>
-        <ol>
-          <li><strong>Pick One Vela-Native Block Syntax (<a href="#syntax-plans">Section 4</a>):</strong> Choose between minimalist braces (<code>{ ... }</code> with 0-shared-var guardrail, or distinct <code>&amp;{ ... }</code>), explicit target headers (<code>[flex&amp; x] { ... }</code> or <code>&amp;x =&gt; { ... }</code>), or prefix/block <code>lock</code> (<code>lock x++</code> / <code>lock ... fi</code>), paired with <code>after &lt;ms&gt;</code> and trailing Plan B <code>{ failure err ... }</code>.</li>
-          <li><strong>Reuse <code>shared</code> for Opt-In State &amp; Synchronized Regions:</strong> Extend Vela's existing <code>shared</code> keyword to task locals and parameters (<code>shared flex counter = 0</code>, <code>shared&amp; param: int</code> permitted across <code>rush</code>, alongside <code>shared flex</code> on shapes) backed by a compact C11 atomic futex/rwlock header. Require region-backed shared containers (maps, slices, pointer graphs) to use an isolated private sub-region or an explicit synchronized region, and reject any read/write outside a SafeBlock at compile time.</li>
-          <li><strong>Entry-Sorted Locking, Scheduler Safety &amp; Event Discipline:</strong> Collect, deduplicate, and address-sort all lock targets on entry (inferring read vs. write mode from <code>fixed&amp;</code> vs. <code>flex&amp;</code>), forbid interior slice/pointer escapes without <code>.copy()</code>, reject channel/commitment awaits (<code>&lt;&lt;-</code>, <code>wait_and_receive</code>, <code>select</code>) inside <code>sync</code> as a hard error to prevent M:N worker-pool starvation, and either forbid synchronous <code>event</code> hooks on <code>sync</code> state or fold transitive <code>alters(...)</code> targets into the entry lock set.</li>
-          <li><strong>Keep Actors &amp; Channels as Primary Architecture:</strong> Recommend <a href="actors.html">Actors</a> and <a href="channels.html">Channels</a> for decoupled pipelines and long-lived services, and position <strong>SafeBlocks (<code>sync</code>)</strong> as the fast, zero-ceremony tool for shared counters, caches, metrics, and parallel <code>rush</code> reductions.</li>
-        </ol>
+      <div class="note">
+        <strong>Next Step:</strong> Review the complete 9-phase engineering plan (including lexer, parser, module, type-checker, diagnostic engine, C11 runtime, IDE/LSP, dynamic tests, example, and Benchmark #10 <code>10_safeblock</code>) in <code>.stuff/safeblock-tasks.md</code> before starting implementation.
       </div>
     </section>
   </main>
 
   <footer>
-    <p>Vela Language Documentation &copy; 2026 &mdash; Design proposal &amp; architectural evaluation for SafeBlocks (<code>sync</code> scoped locking).</p>
+    <p>Vela Language Documentation &copy; 2026 &mdash; Finalized SafeBlocks specification (<code>safe</code> + two-tier <code>&amp;{ ... }</code> / <code>&amp;[...] { ... }</code>). Historical alternatives in <a href="safeblocks-archive.html">SafeBlock Design Archive</a>.</p>
   </footer>
 
   <div id="vela-scroll-bar" aria-hidden="true"></div>
