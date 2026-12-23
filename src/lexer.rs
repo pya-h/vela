@@ -225,7 +225,6 @@ impl Token {
                 | Token::Arrow
                 | Token::Own
                 | Token::Safe
-                | Token::Amp
         )
     }
 

@@ -765,6 +765,7 @@ impl Parser {
                         | Token::Flex
                         | Token::Bind
                         | Token::Hold
+                        | Token::Safe
                         | Token::When
                         | Token::Loop
                         | Token::Each
@@ -1878,7 +1879,7 @@ impl Parser {
             (Some(Token::Ident(word)), Some(Token::Ident(_))) if word == ALTERS => true,
             (Some(Token::Ident(_)), Some(Token::Colon | Token::Lt)) => true,
             (Some(Token::Ident(_)), Some(Token::LParen)) => {
-                if matches!(token(pos + 2), Some(Token::Flex | Token::Bind | Token::Fixed)) || matches!((token(pos + 2), token(pos + 3)), (Some(Token::Ident(_)), Some(Token::Colon))) {
+                if matches!(token(pos + 2), Some(Token::Flex | Token::Bind | Token::Fixed | Token::Safe)) || matches!((token(pos + 2), token(pos + 3)), (Some(Token::Ident(_)), Some(Token::Colon))) {
                     return true;
                 }
                 let mut depth = 0usize;
@@ -2065,6 +2066,7 @@ impl Parser {
                     ));
                 }
                 self.advance();
+                self.reject_extra_passing(Passing::SafeFlexRef)?;
                 return Ok(Passing::SafeFlexRef);
             }
             if self.check(Token::Flex) {
@@ -2090,6 +2092,7 @@ impl Parser {
                 ));
             }
             self.advance();
+            self.reject_extra_passing(kind)?;
             return Ok(kind);
         }
         let (base, word) = match self.peek() {
@@ -2134,16 +2137,32 @@ impl Parser {
             Passing::Bind => Passing::Bind,
             _ => unreachable!(),
         };
-        if matches!(self.peek(), Token::Flex | Token::Fixed | Token::Bind) {
+        self.reject_extra_passing(passing)?;
+        Ok(passing)
+    }
+
+    fn reject_extra_passing(&self, passing: Passing) -> Result<()> {
+        if matches!(self.peek(), Token::Flex | Token::Fixed | Token::Bind | Token::Safe) {
             return Err(Error::at(
                 self.peek_span(),
-                format!("'{}' is already written here: a parameter is written with one of 'flex', 'flex&', 'fixed', 'fixed&', 'bind' and 'bind&', or none", passing.word()),
+                format!(
+                    "'{}' is already written here: a parameter is written with one of 'flex', 'flex&', 'fixed', 'fixed&', 'bind', 'bind&', 'safe&', 'safe fixed&', and 'safe bind&', or none",
+                    passing.word()
+                ),
             ));
         }
         if self.check(Token::Amp) {
-            return Err(Error::at(self.peek_span(), format!("'&' marks a place given at a call, as in 'f(&a)'; a parameter's name is written without it, as in '{}& a: int'", word)));
+            let example = if passing.is_ref() {
+                passing.word().to_string()
+            } else {
+                format!("{}&", passing.word())
+            };
+            return Err(Error::at(
+                self.peek_span(),
+                format!("'&' marks a place given at a call, as in 'f(&a)'; a parameter's name is written without it, as in '{} a: int'", example),
+            ));
         }
-        Ok(passing)
+        Ok(())
     }
 
     /// The word `read` before a shape's field, which any file may read and only
@@ -4958,7 +4977,7 @@ impl Parser {
         let next = self.tokens.get(self.pos + 1);
         let is_empty = matches!(next, Some(Token::RParen));
         let takes = is_empty
-            || matches!(next, Some(Token::Flex | Token::Fixed))
+            || matches!(next, Some(Token::Flex | Token::Fixed | Token::Safe))
             || (matches!(next, Some(Token::Ident(_))) && self.tokens.get(self.pos + 2) == Some(&Token::Colon));
         if !takes {
             return false;
@@ -5478,6 +5497,7 @@ impl Parser {
                 Some(Token::LParen) => grouped += 1,
                 Some(Token::RParen) if grouped == 0 => return None,
                 Some(Token::RParen) => grouped -= 1,
+                Some(Token::Amp) if grouped > 0 => {}
                 Some(token) if token.writes_type() => {}
                 _ => return None,
             }
@@ -5590,29 +5610,29 @@ impl Parser {
     }
 
     fn at_safe_after(&self) -> bool {
-        matches!(self.peek(), Token::Ident(word) if word == "after")
-            && !matches!(
-                self.tokens.get(self.pos + 1),
-                Some(
-                    Token::Newline
-                        | Token::Eof
-                        | Token::RBrace
-                        | Token::RBracket
-                        | Token::Comma
-                        | Token::Assign
-                        | Token::Increment
-                        | Token::Decrement
-                        | Token::PlusAssign
-                        | Token::MinusAssign
-                        | Token::StarAssign
-                        | Token::SlashAssign
-                        | Token::PercentAssign
-                        | Token::PowerAssign
-                        | Token::Dot
-                        | Token::LParen
-                        | Token::LBracket
-                )
-            )
+        if !matches!(self.peek(), Token::Ident(word) if word == "after") {
+            return false;
+        }
+        let next = self.tokens.get(self.pos + 1);
+        let space_after = self.ends.get(self.pos) != self.spans.get(self.pos + 1);
+        match next {
+            Some(
+                Token::Int(_)
+                | Token::Float(_)
+                | Token::Char(_)
+                | Token::Text(_)
+                | Token::Interpolated(_)
+                | Token::True
+                | Token::False
+                | Token::None
+                | Token::Ident(_),
+            ) => true,
+            Some(Token::LParen) => space_after,
+            Some(Token::Minus) => {
+                space_after && self.ends.get(self.pos + 1) == self.spans.get(self.pos + 2)
+            }
+            _ => false,
+        }
     }
 
     fn parse_safe_block_body(&mut self, opened: Span) -> Result<Block> {
@@ -6481,7 +6501,7 @@ fn lambda_at(tokens: &impl LineTokens, p: usize) -> bool {
         return false;
     }
     let next = tokens.token_at(p + 1);
-    let takes = matches!(next, Some(Token::RParen | Token::Flex | Token::Fixed)) || (matches!(next, Some(Token::Ident(_))) && tokens.token_at(p + 2) == Some(&Token::Colon));
+    let takes = matches!(next, Some(Token::RParen | Token::Flex | Token::Fixed | Token::Safe)) || (matches!(next, Some(Token::Ident(_))) && tokens.token_at(p + 2) == Some(&Token::Colon));
     if !takes {
         return false;
     }
@@ -6541,6 +6561,7 @@ pub fn types_close(tokens: &impl LineTokens, p: usize) -> Option<usize> {
                 return opens.then_some(q);
             }
             Some(Token::Shr) => depth -= 2,
+            Some(Token::Amp) if grouped > 0 => {}
             Some(token) if token.writes_type() => {}
             _ => return None,
         }
@@ -6753,6 +6774,18 @@ task sigs(f: (safe& int) -> nothing, g: (safe fixed& [text: float]@r) -> maybe f
     fixed _ = &{ after 5 hits++ }
     fixed after = 1
     &{ after++ }
+    &{ after + 1 }
+    &{ after - 1 }
+    &{ after < 10 }
+    &{ after == 1 }
+    &{ after and true }
+    &{ after(5) }
+    &{ after (10 + 5)
+        hits++
+    }
+    &{ after -1
+        hits++
+    }
 fi
 "#;
         let items = parse_src(src).unwrap_or_else(|err| panic!("unexpected parse error: {:?}", err));
@@ -6798,6 +6831,37 @@ fi
             StmtKind::Expr(Expr { kind: ExprKind::SafeBlock(sb), .. })
                 if matches!(sb.tier, SafeTier::Implicit) && sb.timeout_ms.is_none()
         ));
+        for idx in 12..=17 {
+            assert!(
+                matches!(
+                    &sigs.body[idx].kind,
+                    StmtKind::Expr(Expr { kind: ExprKind::SafeBlock(sb), .. })
+                        if matches!(sb.tier, SafeTier::Implicit) && sb.timeout_ms.is_none()
+                ),
+                "expected body[{idx}] to parse variable/call 'after' without timeout"
+            );
+        }
+        for idx in 18..=19 {
+            assert!(
+                matches!(
+                    &sigs.body[idx].kind,
+                    StmtKind::Expr(Expr { kind: ExprKind::SafeBlock(sb), .. })
+                        if matches!(sb.tier, SafeTier::Implicit) && sb.timeout_ms.is_some()
+                ),
+                "expected body[{idx}] to parse 'after' timeout expression"
+            );
+        }
+    }
+
+    #[test]
+    fn bitwise_and_between_angles_is_not_type_args() {
+        let src = r#"
+task main()
+    fixed g, a, b = 1, 2, 3
+    fixed _ = g < a & b > (1)
+fi
+"#;
+        assert!(parse_src(src).is_ok());
     }
 
     #[test]
@@ -6816,6 +6880,9 @@ fi
             "task main()\n    &[flex& s = b[i]] { s++ }\nfi\n",
             "task main()\n    &[safe& x] { x++ }\nfi\n",
             "task f(safe x: int)\nfi\n",
+            "task f(safe& flex x: int)\nfi\n",
+            "task f(safe& &x: int)\nfi\n",
+            "task f(safe fixed& bind x: int)\nfi\n",
             "task f(safe flex& x: int)\nfi\n",
             "task main()\n    &[flex& x] x++\nfi\n",
         ];
