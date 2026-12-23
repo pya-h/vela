@@ -386,18 +386,23 @@ pub const BUILTIN_KIND_NAMES: &[&str] = &[
     INPUT_ERROR,
     ENDED,
     NO_NUMBER,
+    LOCK_ERROR,
+    TIMED_OUT,
+    CANCELLED,
+    POISONED,
 ];
 
 pub fn builtin_kind_of(variant: &str) -> Option<&'static str> {
     match variant {
         NOT_A_NUMBER | TOO_LARGE => Some(PARSE_ERROR),
         ENDED | NO_NUMBER => Some(INPUT_ERROR),
+        TIMED_OUT | CANCELLED | POISONED => Some(LOCK_ERROR),
         _ => None,
     }
 }
 
 pub fn builtin_kinds() -> Vec<KindDef> {
-    vec![parse_error_kind(), input_error_kind()]
+    vec![parse_error_kind(), input_error_kind(), lock_error_kind()]
 }
 
 pub fn input_error_kind() -> KindDef {
@@ -457,6 +462,26 @@ pub fn parse_error_kind() -> KindDef {
         given: Vec::new(),
         name: PARSE_ERROR.to_string(),
         variants: vec![variant(NOT_A_NUMBER), variant(TOO_LARGE)],
+        span,
+        private: false,
+        imitates: Vec::new(),
+        follows: Vec::new(),
+        imitated: 0,
+    }
+}
+
+pub fn lock_error_kind() -> KindDef {
+    let span = builtin_span();
+    let variant = |tag: &str| Variant {
+        tag: tag.to_string(),
+        payload: Vec::new(),
+        span,
+    };
+    KindDef {
+        types: Vec::new(),
+        given: Vec::new(),
+        name: LOCK_ERROR.to_string(),
+        variants: vec![variant(TIMED_OUT), variant(CANCELLED), variant(POISONED)],
         span,
         private: false,
         imitates: Vec::new(),

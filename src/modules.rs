@@ -1645,6 +1645,7 @@ fn expand_aliases(
         Type::Array(inner, count) => Type::Array(Box::new(each(inner, stack, unplaced)?), *count),
         Type::Range(inner) => Type::Range(Box::new(each(inner, stack, unplaced)?)),
         Type::Maybe(inner) => Type::Maybe(Box::new(each(inner, stack, unplaced)?)),
+        Type::Safe(inner) => Type::Safe(Box::new(each(inner, stack, unplaced)?)),
         Type::Fail(inner) => Type::Fail(Box::new(each(inner, stack, unplaced)?)),
         Type::Or(value, error) => Type::Or(
             Box::new(each(value, stack, unplaced)?),
@@ -2801,6 +2802,7 @@ impl Resolver<'_> {
                 Type::Ptr(Box::new(self.names_in(inner, span)?), region.clone())
             }
             Type::Maybe(inner) => Type::Maybe(Box::new(self.names_in(inner, span)?)),
+            Type::Safe(inner) => Type::Safe(Box::new(self.names_in(inner, span)?)),
             Type::Array(inner, count) => Type::Array(Box::new(self.names_in(inner, span)?), *count),
             Type::Slice(inner, region) => {
                 Type::Slice(Box::new(self.names_in(inner, span)?), region.clone())
@@ -3297,4 +3299,103 @@ impl Resolver<'_> {
 
 fn err<T>(span: Span, message: impl Into<String>) -> Result<T> {
     Err(Error::at(span, message))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preserves_safe_metadata_and_rewrites_safeblock_across_modules() {
+        let dir = std::env::temp_dir().join(format!(
+            "vela-mod-safe-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        if std::fs::create_dir_all(&dir).is_err() {
+            panic!("failed to create temp test dir");
+        }
+        let lib_src = r#"
+shape Account
+    balance: int
+    shared safe flex total: int = 0
+fi
+
+task bump(safe& a: Account, slots: [safe Account#4]) -> nothing ~ LockError
+    &[flex& x = &a] {
+        x.balance++
+    }
+    <- fail TimedOut
+fi
+"#;
+        let main_src = r#"
+include state
+
+task main()
+    safe flex acc = state.Account { balance: 1 }
+    fixed ms = 25
+    &[flex& target = &acc, after ms] {
+        state.Account.total++
+        target.balance += 1
+    }
+fi
+"#;
+        let lib_path = dir.join("state.vela");
+        let main_path = dir.join("main.vela");
+        if std::fs::write(&lib_path, lib_src).is_err() {
+            panic!("failed to write state.vela");
+        }
+        let mut loader = |path: &Path| std::fs::read_to_string(path);
+        let (_files, loaded) = load(&main_path, main_src, &mut loader);
+        let _ = std::fs::remove_dir_all(&dir);
+        let program = match loaded {
+            Ok(p) => p,
+            Err(e) => panic!("expected module load ok, got {:?}", e),
+        };
+        let account = program.items.iter().find_map(|item| match item {
+            Item::Shape(s) if s.name == "state.Account" => Some(s),
+            _ => None,
+        });
+        let Some(account) = account else {
+            panic!("missing state.Account");
+        };
+        assert_eq!(account.shared.len(), 1);
+        assert!(account.shared[0].safe);
+        let bump = program.items.iter().find_map(|item| match item {
+            Item::Task(t) if t.name == "state.bump" => Some(t),
+            _ => None,
+        });
+        let Some(bump) = bump else {
+            panic!("missing state.bump");
+        };
+        assert_eq!(bump.params[0].passing, Passing::SafeFlexRef);
+        assert!(matches!(
+            &bump.params[1].ty,
+            Type::Array(inner, 4)
+                if matches!(inner.as_ref(), Type::Safe(t)
+                    if matches!(t.as_ref(), Type::Named(name, _) if name == "state.Account"))
+        ));
+        let main = program.items.iter().find_map(|item| match item {
+            Item::Task(t) if t.name == "main" => Some(t),
+            _ => None,
+        });
+        let Some(main) = main else {
+            panic!("missing main");
+        };
+        let has_rewritten_shared = match &main.body[2].kind {
+            StmtKind::Expr(Expr {
+                kind: ExprKind::SafeBlock(sb),
+                ..
+            }) => sb.body.iter().any(|s| match &s.kind {
+                StmtKind::Step { target, .. } => matches!(
+                    &target.kind,
+                    ExprKind::Shared { shape, field }
+                        if shape == "state.Account" && field == "total"
+                ),
+                _ => false,
+            }),
+            _ => false,
+        };
+        assert!(has_rewritten_shared, "expected SafeBlock body to rewrite state.Account.total");
+    }
 }
