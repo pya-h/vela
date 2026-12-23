@@ -49,6 +49,7 @@ pub enum Token {
     Include,
     Priv,
     Shared,
+    Safe,
     Type,
     Own,
     Actor,
@@ -161,6 +162,7 @@ pub const KEYWORDS: &[(&str, Token)] = &[
     ("include", Token::Include),
     ("priv", Token::Priv),
     ("shared", Token::Shared),
+    ("safe", Token::Safe),
     ("type", Token::Type),
     ("own", Token::Own),
     ("actor", Token::Actor),
@@ -222,6 +224,8 @@ impl Token {
                 | Token::Dot
                 | Token::Arrow
                 | Token::Own
+                | Token::Safe
+                | Token::Amp
         )
     }
 

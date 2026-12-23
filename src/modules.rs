@@ -3183,6 +3183,17 @@ impl Resolver<'_> {
                 self.rename(actor, *span, &[What::Actor])?;
                 args.iter_mut().try_for_each(|e| self.expr(e))
             }
+            ExprKind::SafeBlock(sb) => {
+                if let SafeTier::Explicit(targets) = &mut sb.tier {
+                    for target in targets {
+                        self.expr(&mut target.place)?;
+                    }
+                }
+                if let Some(ms) = &mut sb.timeout_ms {
+                    self.expr(ms)?;
+                }
+                self.block(&mut sb.body)
+            }
         }
     }
 

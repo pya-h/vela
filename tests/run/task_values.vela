@@ -92,7 +92,7 @@ task repeat<T>(f: (T) -> T, x: T) -> T
     <- f(f(x))
 fi
 
-task safe(n: int) -> int ~ text
+task safe_val(n: int) -> int ~ text
     when n < 0
         <- fail "negative"
     fi
@@ -127,7 +127,7 @@ task main()
     fixed word = "hello" + "!" at r
     show(on(head, word))
     show(repeat(square, 3))
-    fixed checked: (int) -> int ~ text = safe
+    fixed checked: (int) -> int ~ text = safe_val
     show(checked(3) { 0 }, " ", checked(-1) { 0 })
 
     fixed v = ops.sq

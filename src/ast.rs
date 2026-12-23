@@ -52,6 +52,7 @@ pub enum Type {
     Commitment(Box<Type>),
     Actor(Box<Type>),
     Own(Box<Type>),
+    Safe(Box<Type>),
     Or(Box<Type>, Box<Type>),
     Fail(Box<Type>),
     Region,
@@ -372,6 +373,11 @@ pub const ENDED: &str = "Ended";
 pub const NO_NUMBER: &str = "NoNumber";
 
 pub const WHY: &str = "why";
+
+pub const LOCK_ERROR: &str = "LockError";
+pub const TIMED_OUT: &str = "TimedOut";
+pub const CANCELLED: &str = "Cancelled";
+pub const POISONED: &str = "Poisoned";
 
 pub const BUILTIN_KIND_NAMES: &[&str] = &[
     PARSE_ERROR,
@@ -769,6 +775,10 @@ impl Type {
                 write!(f, "own ")?;
                 inner.write(f, outer)
             }
+            Type::Safe(inner) => {
+                write!(f, "safe ")?;
+                grouped(f, inner, outer)
+            }
             Type::Or(value, error) => {
                 match &**value {
                     Type::Or(..) => grouped(f, value, outer)?,
@@ -892,6 +902,7 @@ impl Type {
             | Type::Commitment(inner)
             | Type::Actor(inner)
             | Type::Own(inner)
+            | Type::Safe(inner)
             | Type::Fail(inner) => inner.unknown(),
             Type::Or(value, error) | Type::Map(value, error, _) => {
                 value.unknown() || error.unknown()
@@ -972,6 +983,7 @@ impl Type {
             Type::Commitment(inner) => Type::Commitment(boxed(inner, f)),
             Type::Actor(inner) => Type::Actor(boxed(inner, f)),
             Type::Own(inner) => Type::Own(boxed(inner, f)),
+            Type::Safe(inner) => Type::Safe(boxed(inner, f)),
             Type::Or(value, error) => Type::Or(boxed(value, f), boxed(error, f)),
             Type::Fail(error) => Type::Fail(boxed(error, f)),
             Type::Results(types) => {
@@ -1040,6 +1052,7 @@ impl Type {
             Type::Commitment(inner) => Type::Commitment(boxed(inner)),
             Type::Actor(inner) => Type::Actor(boxed(inner)),
             Type::Own(inner) => Type::Own(boxed(inner)),
+            Type::Safe(inner) => Type::Safe(boxed(inner)),
             Type::Or(value, error) => Type::Or(boxed(value), boxed(error)),
             Type::Fail(error) => Type::Fail(boxed(error)),
             Type::Results(types) => Type::Results(types.iter().map(|ty| ty.map_names(f)).collect()),
@@ -1079,6 +1092,7 @@ impl Type {
             Type::Commitment(inner) => Type::Commitment(boxed(inner)),
             Type::Actor(inner) => Type::Actor(boxed(inner)),
             Type::Own(inner) => Type::Own(boxed(inner)),
+            Type::Safe(inner) => Type::Safe(boxed(inner)),
             Type::Or(value, error) => Type::Or(boxed(value), boxed(error)),
             Type::Fail(error) => Type::Fail(boxed(error)),
             Type::Results(types) => {
@@ -1160,6 +1174,7 @@ impl Type {
             Type::Commitment(inner) => Type::Commitment(Box::new(inner.map_regions_of_names(f))),
             Type::Actor(inner) => Type::Actor(Box::new(inner.map_regions_of_names(f))),
             Type::Own(inner) => Type::Own(Box::new(inner.map_regions_of_names(f))),
+            Type::Safe(inner) => Type::Safe(Box::new(inner.map_regions_of_names(f))),
             Type::Or(value, error) => Type::Or(
                 Box::new(value.map_regions_of_names(f)),
                 Box::new(error.map_regions_of_names(f)),
@@ -1219,6 +1234,7 @@ impl Type {
             Type::Commitment(inner) => Type::Commitment(boxed(inner, f)),
             Type::Actor(inner) => Type::Actor(boxed(inner, f)),
             Type::Own(inner) => Type::Own(boxed(inner, f)),
+            Type::Safe(inner) => Type::Safe(boxed(inner, f)),
             Type::Or(value, error) => Type::Or(boxed(value, f), boxed(error, f)),
             Type::Fail(error) => Type::Fail(boxed(error, f)),
             Type::Results(types) => {
@@ -1298,6 +1314,7 @@ impl Type {
             Type::Commitment(inner) => Type::Commitment(boxed(inner, f)),
             Type::Actor(inner) => Type::Actor(boxed(inner, f)),
             Type::Own(inner) => Type::Own(boxed(inner, f)),
+            Type::Safe(inner) => Type::Safe(boxed(inner, f)),
             Type::Or(value, error) => Type::Or(boxed(value, f), boxed(error, f)),
             Type::Fail(error) => Type::Fail(boxed(error, f)),
             Type::Results(types) => {
@@ -1366,6 +1383,7 @@ impl Type {
             Type::Commitment(inner) => Type::Commitment(boxed(inner)),
             Type::Actor(inner) => Type::Actor(boxed(inner)),
             Type::Own(inner) => Type::Own(boxed(inner)),
+            Type::Safe(inner) => Type::Safe(boxed(inner)),
             Type::Or(value, error) => Type::Or(boxed(value), boxed(error)),
             Type::Fail(error) => Type::Fail(boxed(error)),
             Type::Results(types) => {
@@ -1406,6 +1424,7 @@ impl Type {
             | Type::Commitment(inner)
             | Type::Actor(inner)
             | Type::Own(inner)
+            | Type::Safe(inner)
             | Type::Fail(inner)
             | Type::Array(inner, _) => inner.collect_params(names),
             Type::Map(key, value, _) => {
@@ -1454,6 +1473,7 @@ impl Type {
             | Type::Commitment(inner)
             | Type::Actor(inner)
             | Type::Own(inner)
+            | Type::Safe(inner)
             | Type::Fail(inner)
             | Type::Array(inner, _) => {
                 inner.collect_regions(regions)
@@ -1635,6 +1655,8 @@ pub enum ExprKind {
     ChanSend(Box<Expr>, Box<Expr>),
     /// Concurrent call/pipe launch returning a `Commitment[T]`: `doing call(...)`.
     Doing(Box<Expr>),
+    /// Scoped synchronized access block: `&{ ... }` (Tier 1) or `&[...]{ ... }` (Tier 2).
+    SafeBlock(Box<SafeBlockExpr>),
     Shared {
         shape: String,
         field: String,
@@ -1722,6 +1744,61 @@ pub enum ExprKind {
         op: EditOp,
         args: Vec<Expr>,
     },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum LockMode {
+    Read,
+    Write,
+}
+
+#[derive(Debug, Clone)]
+pub enum SafeTier {
+    Implicit,
+    Explicit(Vec<SafeTarget>),
+}
+
+#[derive(Debug, Clone)]
+pub struct SafeTarget {
+    pub name: Option<(String, Span)>,
+    pub mode: Passing,
+    pub place: Expr,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub enum ResolvedLockTarget {
+    Var {
+        name: String,
+        ty: Type,
+    },
+    Shared {
+        shape: String,
+        field: String,
+        ty: Type,
+    },
+    Region {
+        name: String,
+    },
+    ExplicitTarget {
+        index: usize,
+        ty: Type,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub struct ResolvedLock {
+    pub target: ResolvedLockTarget,
+    pub mode: LockMode,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub struct SafeBlockExpr {
+    pub tier: SafeTier,
+    pub timeout_ms: Option<Expr>,
+    pub body: Block,
+    pub resolved: Vec<ResolvedLock>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1828,6 +1905,7 @@ pub enum StmtKind {
         names: Vec<Bound>,
         mode: Mode,
         reference: bool,
+        safe: bool,
         init: Vec<Expr>,
         colon: bool,
     },
@@ -1874,6 +1952,7 @@ pub enum StmtKind {
 pub struct RegionDecl {
     pub name: String,
     pub default: bool,
+    pub safe: bool,
     pub span: Span,
 }
 
@@ -2203,20 +2282,40 @@ pub enum Passing {
     FixedRef,
     Bind,
     BindRef,
+    SafeFlexRef,
+    SafeFixedRef,
+    SafeBindRef,
 }
 
 impl Passing {
     pub fn is_ref(self) -> bool {
         matches!(
             self,
-            Passing::FlexRef | Passing::FixedRef | Passing::BindRef
+            Passing::FlexRef
+                | Passing::FixedRef
+                | Passing::BindRef
+                | Passing::SafeFlexRef
+                | Passing::SafeFixedRef
+                | Passing::SafeBindRef
+        )
+    }
+
+    pub fn is_safe(self) -> bool {
+        matches!(
+            self,
+            Passing::SafeFlexRef | Passing::SafeFixedRef | Passing::SafeBindRef
         )
     }
 
     pub fn changes(self) -> bool {
         matches!(
             self,
-            Passing::Flex | Passing::FlexRef | Passing::Bind | Passing::BindRef
+            Passing::Flex
+                | Passing::FlexRef
+                | Passing::Bind
+                | Passing::BindRef
+                | Passing::SafeFlexRef
+                | Passing::SafeBindRef
         )
     }
 
@@ -2229,6 +2328,9 @@ impl Passing {
             Passing::FixedRef => "fixed&",
             Passing::Bind => "bind",
             Passing::BindRef => "bind&",
+            Passing::SafeFlexRef => "safe&",
+            Passing::SafeFixedRef => "safe fixed&",
+            Passing::SafeBindRef => "safe bind&",
         }
     }
 }
@@ -2487,6 +2589,7 @@ pub fn type_word(ty: &Type) -> String {
         Type::Commitment(inner) => format!("commitment__{}", type_word(inner)),
         Type::Actor(inner) => format!("actor__{}", type_word(inner)),
         Type::Own(inner) => format!("own__{}", type_word(inner)),
+        Type::Safe(inner) => format!("safe__{}", type_word(inner)),
         Type::Or(value, error) => format!("or__{}__{}", type_word(value), type_word(error)),
         Type::Unknown => "unknown".to_string(),
         Type::Fail(error) => format!("fail__{}", type_word(error)),
@@ -2511,6 +2614,9 @@ pub fn type_word(ty: &Type) -> String {
                 .map(|(ty, how)| match how {
                     Taken::Place(Passing::FlexRef) => format!("flexref__{}", type_word(ty)),
                     Taken::Place(Passing::BindRef) => format!("bindref__{}", type_word(ty)),
+                    Taken::Place(Passing::SafeFlexRef) => format!("safeflexref__{}", type_word(ty)),
+                    Taken::Place(Passing::SafeBindRef) => format!("safebindref__{}", type_word(ty)),
+                    Taken::Place(Passing::SafeFixedRef) => format!("safefixedref__{}", type_word(ty)),
                     Taken::Place(_) => format!("fixedref__{}", type_word(ty)),
                     _ => type_word(ty),
                 })
@@ -2688,6 +2794,7 @@ pub struct SharedField {
     pub field: Field,
     pub flex: bool,
     pub bind: bool,
+    pub safe: bool,
     pub start: Option<String>,
 }
 

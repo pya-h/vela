@@ -2239,9 +2239,9 @@ impl Checker {
                     && info.ty != Type::Region
                     && codegen::hidden_by_size(self.size_of(&info.ty));
                 let ref_const = match info.passing {
-                    Passing::FixedRef => true,
-                    Passing::BindRef => !has_inner,
-                    Passing::FlexRef => false,
+                    Passing::FixedRef | Passing::SafeFixedRef => true,
+                    Passing::BindRef | Passing::SafeBindRef => !has_inner,
+                    Passing::FlexRef | Passing::SafeFlexRef => false,
                     Passing::Copy | Passing::Flex | Passing::Fixed | Passing::Bind => {
                         info.refers.is_some() && !info.mode.can_change_contents(has_inner)
                     }
@@ -7508,6 +7508,7 @@ impl Checker {
                                     }],
                                     mode: Mode::Flex,
                                     reference: false,
+                                    safe: false,
                                     init: vec![range],
                                     colon: false,
                                 },
@@ -7544,6 +7545,7 @@ impl Checker {
                             }],
                             mode: Mode::Fixed,
                             reference: false,
+                            safe: false,
                             init: vec![until_none],
                             colon: false,
                         },
@@ -12209,6 +12211,7 @@ impl Checker {
                         field,
                         flex: false,
                         bind: false,
+                        safe: false,
                         start: Some(place),
                     });
                     self.start_values.push(StartValue {
@@ -13659,6 +13662,10 @@ impl Checker {
             ExprKind::ChanRecv(chan) => self.check_chan_recv_shortcut(chan),
             ExprKind::ChanSend(value, target) => self.check_chan_send_shortcut(value, target),
             ExprKind::Doing(inner) => self.check_doing(inner, span),
+            ExprKind::SafeBlock(_) => Err(Error::internal_at(
+                span,
+                "safeblocks are not yet implemented in type checker",
+            )),
             ExprKind::Fail(error) => self.check_fail(error),
             ExprKind::PlanB { value, error, body } => {
                 self.check_plan_b(span, value, error.as_ref(), body)
@@ -24557,6 +24564,7 @@ impl Checker {
                     names: vec![bound],
                     mode: Mode::Fixed,
                     reference: false,
+                    safe: false,
                     init: vec![value],
                     colon: false,
                 },
@@ -24983,6 +24991,17 @@ impl Checker {
             }
             ExprKind::Choice(stmt) => self.substitute_stmt(stmt, given, made),
             ExprKind::LoopValue(value) => self.substitute_stmt(&mut value.stmt, given, made),
+            ExprKind::SafeBlock(sb) => {
+                if let SafeTier::Explicit(targets) = &mut sb.tier {
+                    for target in targets {
+                        self.substitute_expr(&mut target.place, given, made)?;
+                    }
+                }
+                if let Some(ms) = &mut sb.timeout_ms {
+                    self.substitute_expr(ms, given, made)?;
+                }
+                self.substitute_block(&mut sb.body, given, made)
+            }
             ExprKind::Edit { items, args, .. } => {
                 self.substitute_expr(items, given, made)?;
                 args.iter_mut()
@@ -28013,6 +28032,15 @@ fn visit_expr(e: &Expr, f: &mut dyn FnMut(&Expr) -> bool) {
         }
         ExprKind::Choice(stmt) => visit_stmt(stmt, f),
         ExprKind::LoopValue(value) => visit_stmt(&value.stmt, f),
+        ExprKind::SafeBlock(sb) => {
+            if let SafeTier::Explicit(targets) = &sb.tier {
+                targets.iter().for_each(|target| visit_expr(&target.place, f));
+            }
+            if let Some(ms) = &sb.timeout_ms {
+                visit_expr(ms, f);
+            }
+            visit_block(&sb.body, f);
+        }
     }
 }
 

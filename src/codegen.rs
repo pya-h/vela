@@ -6699,6 +6699,10 @@ impl Generator {
                 self.gen_chan_wait_and_receive(chan.ty()?, &c, e.span)
             }
             ExprKind::Doing(inner) => self.gen_doing(e, inner),
+            ExprKind::SafeBlock(_) => Err(Error::internal_at(
+                e.span,
+                "safeblocks are not yet implemented in codegen",
+            )),
             ExprKind::ChanSend(value, chan) => {
                 let item = self.gen_expr(value)?;
                 let target = self.gen_expr(chan)?;
@@ -10080,6 +10084,7 @@ fn has_prelude(e: &Expr) -> bool {
                         .collect::<Vec<_>>(),
                 )
         }
+        ExprKind::SafeBlock(_) => true,
     }
 }
 
@@ -11249,6 +11254,17 @@ impl UsedTypes {
                     self.expr(arg);
                 }
             }
+            ExprKind::SafeBlock(sb) => {
+                if let SafeTier::Explicit(targets) = &sb.tier {
+                    for target in targets {
+                        self.expr(&target.place);
+                    }
+                }
+                if let Some(ms) = &sb.timeout_ms {
+                    self.expr(ms);
+                }
+                self.block(&sb.body);
+            }
         }
     }
 }
@@ -11453,6 +11469,14 @@ fn expr_reads(e: &Expr, name: &str) -> bool {
             region || expr_reads(items, name) || args.iter().any(|arg| expr_reads(arg, name))
         }
         ExprKind::Spawn { args, .. } => args.iter().any(|arg| expr_reads(arg, name)),
+        ExprKind::SafeBlock(sb) => {
+            let in_targets = match &sb.tier {
+                SafeTier::Implicit => false,
+                SafeTier::Explicit(targets) => targets.iter().any(|t| expr_reads(&t.place, name)),
+            };
+            let in_timeout = sb.timeout_ms.as_ref().is_some_and(|ms| expr_reads(ms, name));
+            in_targets || in_timeout || block_reads(&sb.body, name)
+        }
     }
 }
 
@@ -11619,6 +11643,14 @@ fn expr_has_doing(e: &Expr) -> bool {
         ExprKind::LoopValue(lv) => stmt_has_doing(&lv.stmt),
         ExprKind::Edit { items, args, .. } => {
             expr_has_doing(items) || args.iter().any(expr_has_doing)
+        }
+        ExprKind::SafeBlock(sb) => {
+            let in_targets = match &sb.tier {
+                SafeTier::Implicit => false,
+                SafeTier::Explicit(targets) => targets.iter().any(|t| expr_has_doing(&t.place)),
+            };
+            let in_timeout = sb.timeout_ms.as_ref().is_some_and(expr_has_doing);
+            in_targets || in_timeout || block_has_doing(&sb.body)
         }
     }
 }
@@ -12036,6 +12068,7 @@ fn c_type(ty: &Type) -> String {
         Type::Fail(error) => c_type(error),
         Type::Chan(_) | Type::Commitment(_) | Type::Actor(_) => "vela__chan_t".to_string(),
         Type::Own(inner) => c_type(inner),
+        Type::Safe(inner) => format!("vela__safe__{}", type_word(inner)),
         Type::Results(_) | Type::Tuple(_) | Type::Array(..) | Type::Slice(..) => {
             format!("vela__{}", type_word(ty))
         }

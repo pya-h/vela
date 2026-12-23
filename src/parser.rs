@@ -1238,7 +1238,7 @@ impl Parser {
         }
         field.private = private;
         field.read = read;
-        Ok(SharedField { field, flex, bind, start: None })
+        Ok(SharedField { field, flex, bind, safe: false, start: None })
     }
 
     fn reject_field_below_method(&self, methods: &[TaskDef], what: &str) -> Result<()> {
@@ -2970,7 +2970,7 @@ impl Parser {
         if reference && init.len() > 1 {
             return Err(Error::at(init.get(1).map_or(span, |value| value.span), "a reference names one place, so it takes one value, as in '&x'"));
         }
-        let kind = StmtKind::Binding { names, mode, reference, init, colon };
+        let kind = StmtKind::Binding { names, mode, reference, safe: false, init, colon };
         Ok(Stmt::new(kind, span))
     }
 
@@ -3724,7 +3724,7 @@ impl Parser {
                 }
                 seen_default = true;
             }
-            names.push(RegionDecl { name, default, span: name_span });
+            names.push(RegionDecl { name, default, safe: false, span: name_span });
             if !self.match_token(Token::Comma) {
                 break;
             }

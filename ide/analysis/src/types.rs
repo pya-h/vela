@@ -4,7 +4,7 @@ use std::path::Path;
 
 use vela::ast::{
     Applied, Block, Expr, ExprKind, Item, KindDef, Pattern, PatternKind, SHOWN, START_VALUES,
-    SelectArmKind, Span, Stmt, StmtKind, THIS, Target, Type, TypedForm, method_parts,
+    SafeTier, SelectArmKind, Span, Stmt, StmtKind, THIS, Target, Type, TypedForm, method_parts,
 };
 use vela::check::{in_region, regional_types, textual_types};
 use vela::driver;
@@ -57,6 +57,7 @@ fn as_written(ty: &Type, made: &HashMap<&str, &[Type]>) -> Type {
         Type::Commitment(inner) => Type::Commitment(Box::new(as_written(inner, made))),
         Type::Actor(inner) => Type::Actor(Box::new(as_written(inner, made))),
         Type::Own(inner) => Type::Own(Box::new(as_written(inner, made))),
+        Type::Safe(inner) => Type::Safe(Box::new(as_written(inner, made))),
         other => other.clone(),
     }
 }
@@ -610,6 +611,17 @@ impl Checked {
                 for arg in args {
                     self.expr(arg, kinds);
                 }
+            }
+            ExprKind::SafeBlock(sb) => {
+                if let SafeTier::Explicit(targets) = &sb.tier {
+                    for target in targets {
+                        self.expr(&target.place, kinds);
+                    }
+                }
+                if let Some(ms) = &sb.timeout_ms {
+                    self.expr(ms, kinds);
+                }
+                self.block(&sb.body, kinds);
             }
         }
     }
