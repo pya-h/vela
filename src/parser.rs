@@ -1170,6 +1170,9 @@ impl Parser {
             if matches!(self.peek(), Token::Ident(word) if word == READ) && self.tokens.get(self.pos + 1) == Some(&Token::Shared) {
                 return Err(Error::at(self.peek_span(), format!("'shared' goes first, as in 'shared {} f: int = 0'", READ)));
             }
+            if self.check(Token::Safe) && self.tokens.get(self.pos + 1) == Some(&Token::Shared) {
+                return Err(Error::at(self.peek_span(), "'shared' goes first, as in 'shared safe flex f: int = 0'"));
+            }
             let read = self.match_read(private)?;
             self.reject_field_below_method(&methods, "shape")?;
             let mut field = self.parse_field(Slot::Field)?;
@@ -1195,9 +1198,23 @@ impl Parser {
         if self.check(Token::Shared) {
             return Err(Error::at(self.peek_span(), "'shared' is already written here"));
         }
+        let safe = self.match_token(Token::Safe);
+        if safe && self.check(Token::Priv) {
+            return Err(Error::at(self.peek_span(), "'priv' goes first, as in 'priv shared safe flex f: int = 0'"));
+        }
+        if safe && self.check(Token::Safe) {
+            return Err(Error::at(self.peek_span(), "'safe' is already written here"));
+        }
         let word_at = self.peek_span();
         let flex = self.match_token(Token::Flex);
         let bind = !flex && self.match_token(Token::Bind);
+        if (flex || bind) && self.check(Token::Safe) {
+            let word = if flex { "flex" } else { "bind" };
+            return Err(Error::at(
+                self.peek_span(),
+                format!("'safe' goes before '{0}', as in 'shared safe {0} f: int = 0'", word),
+            ));
+        }
         if (flex || bind) && self.check(Token::Amp) {
             return Err(Error::at(self.peek_span(), "a shared field is a value of its own, not a place elsewhere, so it is 'shared flex' or 'shared bind', without '&'"));
         }
@@ -1208,6 +1225,18 @@ impl Parser {
             return Err(Error::at(self.peek_span(), "'bind' is already written here"));
         }
         let read = self.match_read(private)?;
+        if read && self.check(Token::Safe) {
+            return Err(Error::at(
+                self.peek_span(),
+                format!("'safe' goes before '{0}', as in 'shared safe {0} f: int = 0'", READ),
+            ));
+        }
+        if safe && !flex && !bind && !read {
+            return Err(Error::at(
+                at,
+                format!("'shared safe' needs 'flex', 'bind', or '{}', since a plain 'shared' value never changes and needs no lock", READ),
+            ));
+        }
         if (flex || bind) && read {
             let word = if flex { "flex" } else { "bind" };
             return Err(Error::at(
@@ -1238,7 +1267,7 @@ impl Parser {
         }
         field.private = private;
         field.read = read;
-        Ok(SharedField { field, flex, bind, safe: false, start: None })
+        Ok(SharedField { field, flex, bind, safe, start: None })
     }
 
     fn reject_field_below_method(&self, methods: &[TaskDef], what: &str) -> Result<()> {
@@ -2013,6 +2042,56 @@ impl Parser {
     }
 
     fn match_passing(&mut self, slot: Slot) -> Result<Passing> {
+        if self.check(Token::Safe) {
+            let at = self.peek_span();
+            match slot {
+                Slot::Param => {}
+                Slot::Field => {
+                    return Err(Error::at(
+                        at,
+                        "a shape's field can't be 'safe' on its own; use 'shared safe flex' for a synchronized shape-wide field, or '[safe T]' for elements",
+                    ));
+                }
+                Slot::Value => {
+                    return Err(Error::at(at, "only a parameter can be 'safe&', not a variant's value"));
+                }
+            }
+            self.advance();
+            if self.check(Token::Amp) {
+                if !self.amp_against_word() {
+                    return Err(Error::at(
+                        self.peek_span(),
+                        "a synchronized parameter is written 'safe& x: T', with '&' against 'safe'",
+                    ));
+                }
+                self.advance();
+                return Ok(Passing::SafeFlexRef);
+            }
+            if self.check(Token::Flex) {
+                return Err(Error::at(
+                    self.peek_span(),
+                    "write 'safe& x: T' instead of 'safe flex& x: T'",
+                ));
+            }
+            let (kind, word) = if self.match_token(Token::Fixed) {
+                (Passing::SafeFixedRef, "fixed")
+            } else if self.match_token(Token::Bind) {
+                (Passing::SafeBindRef, "bind")
+            } else {
+                return Err(Error::at(
+                    self.peek_span(),
+                    "a synchronized parameter is passed by reference, as in 'safe& x: T', 'safe fixed& x: T', or 'safe bind& x: T'",
+                ));
+            };
+            if !self.amp_against_word() {
+                return Err(Error::at(
+                    self.peek_span(),
+                    format!("a synchronized parameter is written 'safe {0}& x: T', with '&' against '{0}'", word),
+                ));
+            }
+            self.advance();
+            return Ok(kind);
+        }
         let (base, word) = match self.peek() {
             Token::Flex => (Passing::Flex, "flex"),
             Token::Fixed => (Passing::Fixed, "fixed"),
@@ -2280,6 +2359,13 @@ impl Parser {
             let inner = Box::new(self.parse_prefixed_type()?);
             self.leave(1);
             return Ok(Type::Own(inner));
+        }
+        if self.match_token(Token::Safe) {
+            self.type_parts.push(("safe".to_string(), span));
+            self.enter()?;
+            let inner = Box::new(self.parse_prefixed_type()?);
+            self.leave(1);
+            return Ok(Type::Safe(inner));
         }
         if self.match_token(Token::BitXor) {
             self.enter()?;
@@ -2594,6 +2680,44 @@ impl Parser {
             }
             return Ok(Taken::Region(self.expect_ident()?));
         }
+        if self.check(Token::Safe) {
+            let at = self.peek_span();
+            self.advance();
+            if self.check(Token::Amp) {
+                if !self.amp_against_word() {
+                    return Err(Error::at(at, "'safe&' is written with '&' against 'safe', as in '(safe& int) -> nothing'"));
+                }
+                self.advance();
+                if self.check(Token::AtSign) {
+                    return Err(Error::at(at, "a region is given as it is, so a task's type writes it '@r' alone, never as a place"));
+                }
+                return Ok(Taken::Place(Passing::SafeFlexRef));
+            }
+            if self.check(Token::Flex) {
+                return Err(Error::at(self.peek_span(), "write 'safe&' instead of 'safe flex&' in a task type"));
+            }
+            let (kind, word) = if self.match_token(Token::Fixed) {
+                (Passing::SafeFixedRef, "fixed")
+            } else if self.match_token(Token::Bind) {
+                (Passing::SafeBindRef, "bind")
+            } else {
+                return Err(Error::at(
+                    self.peek_span(),
+                    "in a task type, write 'safe&', 'safe fixed&', or 'safe bind&'",
+                ));
+            };
+            if !self.amp_against_word() {
+                return Err(Error::at(
+                    at,
+                    format!("'safe {0}&' is written with '&' against '{0}', as in '(safe {0}& int) -> nothing'", word),
+                ));
+            }
+            self.advance();
+            if self.check(Token::AtSign) {
+                return Err(Error::at(at, "a region is given as it is, so a task's type writes it '@r' alone, never as a place"));
+            }
+            return Ok(Taken::Place(kind));
+        }
         let base = match self.peek() {
             Token::Flex => Passing::Flex,
             Token::Fixed => Passing::Fixed,
@@ -2689,10 +2813,11 @@ impl Parser {
         self.skip_newlines();
         let span = self.peek_span();
         match self.peek() {
-            Token::Fixed => self.parse_binding(Mode::Fixed),
-            Token::Flex => self.parse_binding(Mode::Flex),
-            Token::Bind => self.parse_binding(Mode::Bind),
-            Token::Hold => self.parse_binding(Mode::Hold),
+            Token::Fixed => self.parse_binding(Mode::Fixed, false),
+            Token::Flex => self.parse_binding(Mode::Flex, false),
+            Token::Bind => self.parse_binding(Mode::Bind, false),
+            Token::Hold => self.parse_binding(Mode::Hold, false),
+            Token::Safe => self.parse_safe_stmt(span),
             Token::When => self.parse_when(),
             Token::Loop | Token::Endless | Token::Each => self.parse_loop_stmt(span),
             Token::Block => self.parse_plain_block(),
@@ -2719,7 +2844,7 @@ impl Parser {
                 self.reject_old_send()?;
                 self.parse_simple_stmt(span)
             }
-            Token::Region => self.parse_region(),
+            Token::Region => self.parse_region(false),
             Token::Priv => Err(Error::at(span, "'priv' goes before a task, shape, kind, pattern, type alias, or macro, or a shape's field, not a statement")),
             _ if self.at_macro_after(0) => Err(Error::at(span, MISPLACED_MACRO)),
             Token::Ident(name) if name == "free" && matches!(self.tokens.get(self.pos + 1), Some(Token::Ident(_) | Token::New)) => Err(
@@ -2940,15 +3065,43 @@ impl Parser {
         Ok(())
     }
 
-    fn parse_binding(&mut self, mode: Mode) -> Result<Stmt> {
+    fn parse_safe_stmt(&mut self, span: Span) -> Result<Stmt> {
+        self.advance();
+        match self.peek() {
+            Token::Flex => self.parse_binding(Mode::Flex, true),
+            Token::Bind => self.parse_binding(Mode::Bind, true),
+            Token::Hold => self.parse_binding(Mode::Hold, true),
+            Token::Fixed => Err(Error::at(
+                span,
+                "'fixed' values are already immutable and thread-safe; use 'fixed' without 'safe', or 'safe flex' / 'safe bind' for mutable shared state",
+            )),
+            Token::Region => self.parse_region(true),
+            Token::Shared => Err(Error::at(
+                span,
+                "'shared' goes first, as in 'shared safe flex f: int = 0'",
+            )),
+            _ => Err(Error::at(
+                self.peek_span(),
+                "'safe' modifies 'flex', 'bind', 'hold', or 'region'",
+            )),
+        }
+    }
+
+    fn parse_binding(&mut self, mode: Mode, safe: bool) -> Result<Stmt> {
         let word = mode.word();
         self.advance();
         let reference = self.match_reference(word)?;
+        if safe && reference {
+            return Err(Error::at(
+                self.peek_span(),
+                "local 'safe' references are not declared directly; use 'safe&' on a parameter or '&[flex& alias = &place] { ... }'",
+            ));
+        }
         let span = self.peek_span();
-        self.parse_binding_names(mode, reference, span)
+        self.parse_binding_names(mode, reference, safe, span)
     }
 
-    fn parse_binding_names(&mut self, mode: Mode, reference: bool, span: Span) -> Result<Stmt> {
+    fn parse_binding_names(&mut self, mode: Mode, reference: bool, safe: bool, span: Span) -> Result<Stmt> {
         let word = mode.word();
         let mut names = vec![self.parse_bound()?];
         while self.match_token(Token::Comma) {
@@ -2970,7 +3123,7 @@ impl Parser {
         if reference && init.len() > 1 {
             return Err(Error::at(init.get(1).map_or(span, |value| value.span), "a reference names one place, so it takes one value, as in '&x'"));
         }
-        let kind = StmtKind::Binding { names, mode, reference, safe: false, init, colon };
+        let kind = StmtKind::Binding { names, mode, reference, safe, init, colon };
         Ok(Stmt::new(kind, span))
     }
 
@@ -3185,11 +3338,11 @@ impl Parser {
                         Mode::Flex
                     };
                     declaring = Some(mode);
-                    self.parse_binding(mode)?
+                    self.parse_binding(mode, false)?
                 }
                 Token::Newline => return Err(Error::at(self.peek_span(), "an item of a loop's start is missing between two ','s")),
                 _ => match declaring {
-                    Some(mode) => self.parse_binding_names(mode, false, self.peek_span())?,
+                    Some(mode) => self.parse_binding_names(mode, false, false, self.peek_span())?,
                     None => self.parse_stmt()?,
                 },
             };
@@ -3706,7 +3859,7 @@ impl Parser {
         ))
     }
 
-    fn parse_region(&mut self) -> Result<Stmt> {
+    fn parse_region(&mut self, safe: bool) -> Result<Stmt> {
         self.advance();
         let span = self.peek_span();
         let mut names = Vec::new();
@@ -3724,7 +3877,7 @@ impl Parser {
                 }
                 seen_default = true;
             }
-            names.push(RegionDecl { name, default, safe: false, span: name_span });
+            names.push(RegionDecl { name, default, safe, span: name_span });
             if !self.match_token(Token::Comma) {
                 break;
             }
@@ -4410,6 +4563,20 @@ impl Parser {
             return Ok(Expr::new(ExprKind::Fail(Box::new(error)), span));
         }
         if self.match_token(Token::Amp) {
+            if self.check(Token::LBrace) {
+                self.enter()?;
+                let block = self.parse_safe_block_implicit(span)?;
+                let out = self.parse_suffixes_with(block, false, true)?;
+                self.leave(1);
+                return Ok(out);
+            }
+            if self.check(Token::LBracket) {
+                self.enter()?;
+                let block = self.parse_safe_block_explicit(span)?;
+                let out = self.parse_suffixes_with(block, false, true)?;
+                self.leave(1);
+                return Ok(out);
+            }
             self.enter()?;
             let place = self.parse_operand()?;
             self.leave(1);
@@ -5422,6 +5589,226 @@ impl Parser {
         Ok(Expr::new(ExprKind::PlanB { value: Box::new(value), error, body }, opened))
     }
 
+    fn at_safe_after(&self) -> bool {
+        matches!(self.peek(), Token::Ident(word) if word == "after")
+            && !matches!(
+                self.tokens.get(self.pos + 1),
+                Some(
+                    Token::Newline
+                        | Token::Eof
+                        | Token::RBrace
+                        | Token::RBracket
+                        | Token::Comma
+                        | Token::Assign
+                        | Token::Increment
+                        | Token::Decrement
+                        | Token::PlusAssign
+                        | Token::MinusAssign
+                        | Token::StarAssign
+                        | Token::SlashAssign
+                        | Token::PercentAssign
+                        | Token::PowerAssign
+                        | Token::Dot
+                        | Token::LParen
+                        | Token::LBracket
+                )
+            )
+    }
+
+    fn parse_safe_block_body(&mut self, opened: Span) -> Result<Block> {
+        let body = self.parse_block_until(&[
+            Token::RBrace,
+            Token::Fi,
+            Token::Else,
+            Token::Case,
+            Token::Otherwise,
+        ])?;
+        if !self.match_token(Token::RBrace) {
+            return Err(Error::at(
+                self.peek_span(),
+                format!(
+                    "expected '}}' to close the safeblock at {}:{}, got {}",
+                    opened.line,
+                    opened.col,
+                    self.peek().describe()
+                ),
+            ));
+        }
+        if body.is_empty() {
+            return Err(Error::at(opened, "a safeblock can't be empty"));
+        }
+        Ok(body)
+    }
+
+    fn parse_safe_block_implicit(&mut self, span: Span) -> Result<Expr> {
+        let opened = self.peek_span();
+        self.advance();
+        self.skip_newlines();
+        let timeout_ms = if self.at_safe_after() {
+            self.advance();
+            Some(self.parse_expr()?)
+        } else {
+            None
+        };
+        let body = self.parse_safe_block_body(opened)?;
+        Ok(Expr::new(
+            ExprKind::SafeBlock(Box::new(SafeBlockExpr {
+                tier: SafeTier::Implicit,
+                timeout_ms,
+                body,
+                resolved: Vec::new(),
+            })),
+            span,
+        ))
+    }
+
+    fn parse_safe_block_explicit(&mut self, span: Span) -> Result<Expr> {
+        let opened = self.peek_span();
+        self.advance();
+        self.skip_newlines();
+        if self.check(Token::RBracket) {
+            return Err(Error::at(
+                opened,
+                "an explicit safeblock '&[...]' lists at least one target, as in '&[flex& s = &b[i]] { ... }'; use '&{ ... }' for implicit locking",
+            ));
+        }
+        let mut targets = Vec::new();
+        let mut timeout_ms = None;
+        while !self.check(Token::RBracket) && !self.is_at_end() {
+            self.skip_newlines();
+            if self.check(Token::RBracket) {
+                break;
+            }
+            if self.at_safe_after() {
+                let after_span = self.peek_span();
+                if timeout_ms.is_some() {
+                    return Err(Error::at(
+                        after_span,
+                        "only one 'after' timeout is allowed in a safeblock",
+                    ));
+                }
+                self.advance();
+                timeout_ms = Some(self.parse_expr()?);
+            } else {
+                targets.push(self.parse_safe_target()?);
+            }
+            self.skip_newlines();
+            if !self.match_token(Token::Comma) {
+                break;
+            }
+        }
+        if !self.match_token(Token::RBracket) {
+            return Err(Error::at(
+                self.peek_span(),
+                format!(
+                    "expected ']' to close the safeblock header at {}:{}, got {}",
+                    opened.line,
+                    opened.col,
+                    self.peek().describe()
+                ),
+            ));
+        }
+        if targets.is_empty() {
+            return Err(Error::at(
+                opened,
+                "an explicit safeblock '&[...]' lists at least one target, as in '&[flex& s = &b[i]] { ... }'",
+            ));
+        }
+        self.skip_newlines();
+        if !self.check(Token::LBrace) {
+            return Err(Error::at(
+                self.peek_span(),
+                format!(
+                    "expected '{{' to start the safeblock body after '&[...]', got {}",
+                    self.peek().describe()
+                ),
+            ));
+        }
+        let body_open = self.peek_span();
+        self.advance();
+        let body = self.parse_safe_block_body(body_open)?;
+        Ok(Expr::new(
+            ExprKind::SafeBlock(Box::new(SafeBlockExpr {
+                tier: SafeTier::Explicit(targets),
+                timeout_ms,
+                body,
+                resolved: Vec::new(),
+            })),
+            span,
+        ))
+    }
+
+    fn parse_safe_target(&mut self) -> Result<SafeTarget> {
+        let span = self.peek_span();
+        if self.match_token(Token::Amp) {
+            let place = self.parse_expr()?;
+            return Ok(SafeTarget {
+                name: None,
+                mode: Passing::FixedRef,
+                place,
+                span,
+            });
+        }
+        if self.check(Token::Safe) {
+            return Err(Error::at(
+                span,
+                "inside '&[...]', write 'flex&', 'bind&', or 'fixed&' without 'safe'",
+            ));
+        }
+        let (mode, word) = match self.peek() {
+            Token::Flex => (Passing::FlexRef, "flex"),
+            Token::Bind => (Passing::BindRef, "bind"),
+            Token::Fixed => (Passing::FixedRef, "fixed"),
+            _ => {
+                return Err(Error::at(
+                    span,
+                    "in '&[...]', targets are written 'flex&', 'bind&', 'fixed&', or '&place'",
+                ));
+            }
+        };
+        self.advance();
+        if !self.amp_against_word() {
+            return Err(Error::at(
+                self.peek_span(),
+                format!("write '{0}&' in '&[...]', with '&' against '{0}'", word),
+            ));
+        }
+        self.advance();
+        let is_alias = matches!(self.peek(), Token::Ident(_))
+            && self.tokens.get(self.pos + 1) == Some(&Token::Assign);
+        if is_alias {
+            let name_span = self.peek_span();
+            let name = self.expect_ident()?;
+            self.expect(Token::Assign)?;
+            if !self.match_token(Token::Amp) {
+                return Err(Error::at(
+                    self.peek_span(),
+                    format!("write '&' before the locked target, as in '{}& {} = &target'", word, name),
+                ));
+            }
+            let place = self.parse_expr()?;
+            return Ok(SafeTarget {
+                name: Some((name, name_span)),
+                mode,
+                place,
+                span,
+            });
+        }
+        if self.check(Token::Amp) {
+            return Err(Error::at(
+                self.peek_span(),
+                format!("write '{0}& target' or '{0}& alias = &target' in '&[...]'", word),
+            ));
+        }
+        let place = self.parse_expr()?;
+        Ok(SafeTarget {
+            name: None,
+            mode,
+            place,
+            span,
+        })
+    }
+
     fn parse_then_suffix(&mut self, value: Expr, allow_plan_b: bool) -> Result<Expr> {
         let span = self.peek_span();
         self.advance(); // consumes '=>'
@@ -6268,4 +6655,172 @@ fn starts_loop_item(tokens: &impl LineTokens, p: usize, last: usize) -> bool {
         q += 1;
     }
     false
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lexer::Lexer;
+
+    fn parse_src(src: &str) -> Result<Vec<Item>> {
+        let (tokens, spans, ends) = Lexer::new(src).tokenize()?;
+        Parser::new(tokens, spans, ends).parse_file()
+    }
+
+    #[test]
+    fn parses_safeblock_declarations_and_two_tier_forms() {
+        let src = r#"
+shape Account
+    id: int
+    balance: int
+    shared safe flex total: int = 0
+    priv shared safe bind seen: [text: int]@r = new [text: int]()
+    shared safe read version: int = 1
+fi
+
+task record_hit(safe& total: int, weight: int)
+    fixed scaled = weight * 2
+    &{
+        total += scaled
+        total++
+    }
+fi
+
+task transfer(safe& from: Account, safe& to: Account, amount: int) -> bool
+    &{
+        when from.balance < amount
+            <- false
+        fi
+        from.balance -= amount
+        to.balance += amount
+        <- true
+    }
+fi
+
+task add_to_stripe(safe& buckets: [safe int#64], key: int, delta: int)
+    fixed idx = key % 64
+    &[flex& slot = &buckets[idx]] {
+        slot += delta
+    }
+fi
+
+task lookup_rate(safe fixed& rates: [text: float]@r, key: text) -> maybe float
+    &[fixed& view = &rates] {
+        <- view[#key]
+    }
+fi
+
+task update_rate(safe bind& rates: [text: float]@r, key: text, val: float)
+    &[flex& m = &rates] {
+        m[key.copy()] = val
+    }
+fi
+
+task try_bump(safe& counter: int) -> bool ~ LockError
+    fixed ok: bool = &[flex& counter, after 25] {
+        counter++
+        true
+    } { failure err
+        match err
+        case TimedOut
+            <- false
+        case Cancelled
+            <- fail err
+        case Poisoned
+            <- fail err
+        fi
+    }
+    <- ok
+fi
+
+task sigs(f: (safe& int) -> nothing, g: (safe fixed& [text: float]@r) -> maybe float, h: (safe bind& [int]@r) -> nothing, ch: Chan<[safe int]>)
+    safe region r default
+    safe flex hits: int = 0
+    safe bind items = new [safe Account]() at r
+    safe hold snap = 1
+    fixed _ = &hits
+    &{ show("hits: ", hits) }
+    fixed ok = &{ after 25
+        hits++
+        true
+    } { failure err
+        false
+    }
+    &[flex& a = &hits, &items, after 10] {
+        a++
+    }
+    fixed _ = &[fixed& view = &items] { view }
+    fixed _ = &{ after 5 hits++ }
+    fixed after = 1
+    &{ after++ }
+fi
+"#;
+        let items = parse_src(src).unwrap_or_else(|err| panic!("unexpected parse error: {:?}", err));
+        let sigs = items.iter().find_map(|item| match item {
+            Item::Task(task) if task.name == "sigs" => Some(task),
+            _ => None,
+        });
+        let Some(sigs) = sigs else {
+            panic!("missing sigs task");
+        };
+        assert!(matches!(
+            &sigs.body[0].kind,
+            StmtKind::Region { names } if names.len() == 1 && names[0].safe && names[0].default
+        ));
+        assert!(matches!(
+            &sigs.body[1].kind,
+            StmtKind::Binding { safe: true, mode: Mode::Flex, .. }
+        ));
+        assert!(matches!(
+            &sigs.body[4].kind,
+            StmtKind::Binding { init, .. } if matches!(init[0].kind, ExprKind::Ref(_))
+        ));
+        assert!(matches!(
+            &sigs.body[6].kind,
+            StmtKind::Binding { init, .. }
+                if matches!(&init[0].kind, ExprKind::PlanB { value, .. }
+                    if matches!(&value.kind, ExprKind::SafeBlock(sb)
+                        if matches!(sb.tier, SafeTier::Implicit) && sb.timeout_ms.is_some()))
+        ));
+        assert!(matches!(
+            &sigs.body[7].kind,
+            StmtKind::Expr(Expr { kind: ExprKind::SafeBlock(sb), .. })
+                if matches!(&sb.tier, SafeTier::Explicit(targets)
+                    if targets.len() == 2
+                        && targets[0].mode == Passing::FlexRef
+                        && targets[0].name.as_ref().is_some_and(|(n, _)| n == "a")
+                        && targets[1].mode == Passing::FixedRef
+                        && targets[1].name.is_none())
+                    && sb.timeout_ms.is_some()
+        ));
+        assert!(matches!(
+            &sigs.body[11].kind,
+            StmtKind::Expr(Expr { kind: ExprKind::SafeBlock(sb), .. })
+                if matches!(sb.tier, SafeTier::Implicit) && sb.timeout_ms.is_none()
+        ));
+    }
+
+    #[test]
+    fn rejects_invalid_safeblock_syntax() {
+        let cases = [
+            "task main()\n    safe fixed x = 1\nfi\n",
+            "task main()\n    safe shared flex x = 1\nfi\n",
+            "task main()\n    safe flex& x = &y\nfi\n",
+            "shape S\n    safe shared flex x: int = 0\nfi\n",
+            "shape S\n    shared safe x: int = 0\nfi\n",
+            "shape S\n    shared flex safe x: int = 0\nfi\n",
+            "task main()\n    &{ }\nfi\n",
+            "task main()\n    &[] { x++ }\nfi\n",
+            "task main()\n    &[after 25] { x++ }\nfi\n",
+            "task main()\n    &[flex& x, after 10, after 20] { x++ }\nfi\n",
+            "task main()\n    &[flex& s = b[i]] { s++ }\nfi\n",
+            "task main()\n    &[safe& x] { x++ }\nfi\n",
+            "task f(safe x: int)\nfi\n",
+            "task f(safe flex& x: int)\nfi\n",
+            "task main()\n    &[flex& x] x++\nfi\n",
+        ];
+        for src in cases {
+            assert!(parse_src(src).is_err(), "expected parse error for:\n{}", src);
+        }
+    }
 }
