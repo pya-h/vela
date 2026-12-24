@@ -124,6 +124,35 @@ struct Handed {
 }
 
 #[derive(Clone)]
+struct SafeAliasInfo {
+    frame_id: usize,
+    mode: LockMode,
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum LockKey {
+    Var(String),
+    Shared(String, String),
+    Explicit(usize),
+}
+
+struct ExplicitTargetEntry {
+    key: LockKey,
+    mode: LockMode,
+    alias: Option<String>,
+}
+
+struct SafeBlockFrame {
+    id: usize,
+    implicit: bool,
+    locks: Vec<(LockKey, ResolvedLock)>,
+    explicit_targets: Vec<ExplicitTargetEntry>,
+    alloc_regions: HashSet<String>,
+    outer_scope_depth: usize,
+    span: Span,
+}
+
+#[derive(Clone)]
 struct VarInfo {
     ty: Type,
     mode: Mode,
@@ -140,6 +169,10 @@ struct VarInfo {
     family: Option<usize>,
     /// A copy a `[bind @r]` lambda keeps of what isn't a slice, map, or pointer, which it only reads.
     bind_reads: bool,
+    /// Declared `safe` (or `safe&` / `safe fixed&` / `safe bind&` param / `safe region`).
+    safe: bool,
+    /// Set for Tier 2 SafeBlock header aliases (`flex& slot = &buckets[idx]`).
+    safe_target: Option<SafeAliasInfo>,
 }
 
 #[derive(Default)]
@@ -185,6 +218,12 @@ pub struct Checker {
     in_actor: Option<String>,
     allowing_commitment_var: bool,
     pending_doing_calls: Vec<(String, Span)>,
+    pending_safeblock_calls: Vec<(String, Span)>,
+    safe_blocks: Vec<SafeBlockFrame>,
+    safe_block_next_id: usize,
+    in_safe_header: bool,
+    taking_safe_ref: bool,
+    safe_write: bool,
     patterns: HashMap<String, PatternDef>,
     task_spans: HashMap<String, Span>,
     /// Shapes/kinds that failed a pattern conformance check; skip verifying copied defaults to avoid duplicate errors.
@@ -763,6 +802,7 @@ impl Checker {
         self.current_module.clear();
         self.finish_kept();
         self.check_doing_shared(items);
+        self.check_safeblock_awaits(items);
         self.order_start_values(items);
         self.check_events_and_alters();
     }
@@ -2170,6 +2210,7 @@ impl Checker {
             }
         }
 
+        let _ = self.check_event_safe_target(event);
         let _ = self.check_block(&mut event.body);
 
         self.scopes = old_scopes;
@@ -2208,6 +2249,7 @@ impl Checker {
                 curr = c.and.as_deref_mut();
             }
         }
+        self.check_event_safe_target(event)?;
         self.check_block(&mut event.body)?;
         // The enclosing task's locals the body uses are passed by pointer when
         // the event runs: a C function can't see another function's locals.
@@ -4569,6 +4611,9 @@ impl Checker {
             Type::Own(inner) => Ok(Type::Own(Box::new(
                 self.resolve_regions(inner, span, place, inside)?,
             ))),
+            Type::Safe(inner) => Ok(Type::Safe(Box::new(
+                self.resolve_regions(inner, span, place, inside)?,
+            ))),
             Type::Or(value, error) => Ok(Type::Or(
                 Box::new(self.resolve_regions(value, span, place, inside)?),
                 Box::new(self.resolve_regions(error, span, place, inside)?),
@@ -4674,7 +4719,7 @@ impl Checker {
                 }
                 self.check_type(inner, span)
             }
-            Type::Chan(inner) | Type::Own(inner) | Type::Fail(inner) => {
+            Type::Chan(inner) | Type::Own(inner) | Type::Safe(inner) | Type::Fail(inner) => {
                 if contains_commitment(inner) {
                     return err(span, "Commitment[T] cannot be placed inside another type");
                 }
@@ -5252,9 +5297,17 @@ impl Checker {
             } else {
                 let alters =
                     param.name == THIS && task.owner.as_ref().is_some_and(|owner| owner.alters);
-                let mode = if alters || matches!(param.passing, Passing::Flex | Passing::FlexRef) {
+                let mode = if alters
+                    || matches!(
+                        param.passing,
+                        Passing::Flex | Passing::FlexRef | Passing::SafeFlexRef
+                    )
+                {
                     Mode::Flex
-                } else if matches!(param.passing, Passing::Bind | Passing::BindRef) {
+                } else if matches!(
+                    param.passing,
+                    Passing::Bind | Passing::BindRef | Passing::SafeBindRef
+                ) {
                     Mode::Bind
                 } else {
                     Mode::Fixed
@@ -5511,7 +5564,7 @@ impl Checker {
                             .shapes
                             .get(shape)
                             .and_then(|def| def.shared.iter().find(|m| m.field.name == *field))
-                            .is_some_and(SharedField::changes);
+                            .is_some_and(|m| !m.safe && m.changes());
                         if mutable {
                             touches_mutable_shared = true;
                         }
@@ -5551,6 +5604,757 @@ impl Checker {
                 ));
             }
         }
+    }
+
+    fn check_safe_block(&mut self, sb: &mut SafeBlockExpr, span: Span) -> Result<Type> {
+        let has_timeout = sb.timeout_ms.is_some();
+        if let Some(ms) = &mut sb.timeout_ms {
+            let ms_ty = self.check_expr(ms)?;
+            self.expect_type(&ms_ty, &Type::Int, ms.span)?;
+        }
+
+        let frame_id = self.safe_block_next_id;
+        self.safe_block_next_id = self.safe_block_next_id.saturating_add(1);
+        let outer_scope_depth = self.scopes.len();
+
+        let (implicit, explicit_targets, initial_locks, aliases) = match &mut sb.tier {
+            SafeTier::Implicit => (true, Vec::new(), Vec::new(), Vec::new()),
+            SafeTier::Explicit(targets) => {
+                let mut entries = Vec::with_capacity(targets.len());
+                let mut locks = Vec::with_capacity(targets.len());
+                let mut aliases: Vec<(String, Span, Type, Mode, SafeAliasInfo)> = Vec::new();
+                let mut seen_aliases = HashSet::new();
+                for (index, target) in targets.iter_mut().enumerate() {
+                    let mode = match target.mode {
+                        Passing::FlexRef | Passing::BindRef => LockMode::Write,
+                        _ => LockMode::Read,
+                    };
+                    let want_write = mode == LockMode::Write;
+                    let prev_header = std::mem::replace(&mut self.in_safe_header, true);
+                    let prev_calling = self.calling;
+                    self.calling = matches!(target.place.kind, ExprKind::Var(_));
+                    let place_ty = self.check_expr(&mut target.place);
+                    self.calling = prev_calling;
+                    self.in_safe_header = prev_header;
+                    let _ = place_ty?;
+
+                    let (key, inner_ty, _dynamic) = self.check_safe_place_expr(
+                        &target.place,
+                        want_write,
+                        true,
+                        "safeblock target",
+                    )?;
+                    let alias_name = if let Some((alias, alias_span)) = &target.name {
+                        if !seen_aliases.insert(alias.clone()) {
+                            return err(
+                                *alias_span,
+                                format!("'{}' is already bound in this '&[...]' header", alias),
+                            );
+                        }
+                        let bind_mode = match target.mode {
+                            Passing::FlexRef => Mode::Flex,
+                            Passing::BindRef => Mode::Bind,
+                            _ => Mode::Fixed,
+                        };
+                        aliases.push((
+                            alias.clone(),
+                            *alias_span,
+                            inner_ty.clone(),
+                            bind_mode,
+                            SafeAliasInfo {
+                                frame_id,
+                                mode,
+                            },
+                        ));
+                        Some(alias.clone())
+                    } else {
+                        None
+                    };
+                    let resolved_target = match &key {
+                        LockKey::Var(name) => ResolvedLockTarget::Var {
+                            name: name.clone(),
+                            ty: inner_ty.clone(),
+                        },
+                        LockKey::Shared(shape, field) => ResolvedLockTarget::Shared {
+                            shape: shape.clone(),
+                            field: field.clone(),
+                            ty: inner_ty.clone(),
+                        },
+                        LockKey::Explicit(_) => ResolvedLockTarget::ExplicitTarget {
+                            index,
+                            ty: inner_ty.clone(),
+                        },
+                    };
+                    locks.push((
+                        key.clone(),
+                        ResolvedLock {
+                            target: resolved_target,
+                            mode,
+                            span: target.span,
+                        },
+                    ));
+                    entries.push(ExplicitTargetEntry {
+                        key,
+                        mode,
+                        alias: alias_name,
+                    });
+                }
+                (false, entries, locks, aliases)
+            }
+        };
+
+        self.safe_blocks.push(SafeBlockFrame {
+            id: frame_id,
+            implicit,
+            locks: initial_locks,
+            explicit_targets,
+            alloc_regions: HashSet::new(),
+            outer_scope_depth,
+            span,
+        });
+        self.push_scope();
+        let bind_res = (|| -> Result<Type> {
+            for (alias, alias_span, ty, mode, safe_target) in aliases {
+                self.define(&alias, ty, mode, alias_span)?;
+                if let Some(info) = self
+                    .scopes
+                    .last_mut()
+                    .and_then(|scope| scope.names.get_mut(&alias))
+                {
+                    info.safe = true;
+                    info.safe_target = Some(safe_target);
+                }
+            }
+            if let Some((last, rest)) = sb.body.split_last_mut() {
+                self.check_block(rest)?;
+                if let StmtKind::Expr(expr) = &mut last.kind {
+                    let ty = self.check_expr(expr)?;
+                    if ty != Type::Nothing && !ty.unknown() {
+                        self.check_safe_escape(expr, expr.span, "returning from a SafeBlock")?;
+                    }
+                    Ok(ty)
+                } else {
+                    self.check_stmt(last)?;
+                    Ok(Type::Nothing)
+                }
+            } else {
+                Ok(Type::Nothing)
+            }
+        })();
+        self.pop_scope();
+        let frame = self.safe_blocks.pop();
+        let body_ty = bind_res?;
+
+        if let Some(mut frame) = frame {
+            if frame.implicit && frame.locks.is_empty() {
+                return err(
+                    frame.span,
+                    "this '&{ ... }' accesses no 'safe' state; use 'block ... fi' for a plain local scope",
+                );
+            }
+            let mut resolved: Vec<ResolvedLock> = frame
+                .locks
+                .into_iter()
+                .map(|(_, lock)| lock)
+                .collect();
+            let mut regions: Vec<String> = frame.alloc_regions.drain().collect();
+            regions.sort();
+            for name in regions {
+                let key_exists = resolved.iter().any(|l| {
+                    matches!(&l.target, ResolvedLockTarget::Region { name: n } if n == &name)
+                });
+                if !key_exists {
+                    resolved.push(ResolvedLock {
+                        target: ResolvedLockTarget::Region { name },
+                        mode: LockMode::Write,
+                        span: frame.span,
+                    });
+                }
+            }
+            sb.resolved = resolved;
+        }
+
+        if has_timeout {
+            Ok(Type::Or(
+                Box::new(body_ty),
+                Box::new(Type::Named(LOCK_ERROR.to_string(), None)),
+            ))
+        } else {
+            Ok(body_ty)
+        }
+    }
+
+    fn record_safe_var_access(
+        &mut self,
+        name: &str,
+        info: &VarInfo,
+        write: bool,
+        span: Span,
+    ) -> Result<()> {
+        let Some(frame_idx) = self.safe_blocks.len().checked_sub(1) else {
+            return err(
+                span,
+                format!(
+                    "cannot access 'safe' variable '{}' outside a SafeBlock ('&{{ ... }}' or '&[...] {{ ... }}')",
+                    name
+                ),
+            );
+        };
+        let want = if write { LockMode::Write } else { LockMode::Read };
+        if let Some(alias) = &info.safe_target {
+            if write && alias.mode == LockMode::Read {
+                return err(
+                    span,
+                    format!(
+                        "cannot mutate read-only 'fixed&' target '{}' in '&[...]'",
+                        name
+                    ),
+                );
+            }
+            let same_frame = self
+                .safe_blocks
+                .get(frame_idx)
+                .is_some_and(|f| f.id == alias.frame_id);
+            if same_frame {
+                return Ok(());
+            }
+        }
+        let Some(frame) = self.safe_blocks.get_mut(frame_idx) else {
+            return Ok(());
+        };
+        if frame.implicit {
+            let key = LockKey::Var(name.to_string());
+            if let Some((_, existing)) = frame.locks.iter_mut().find(|(k, _)| *k == key) {
+                if want == LockMode::Write {
+                    existing.mode = LockMode::Write;
+                }
+            } else {
+                frame.locks.push((
+                    key,
+                    ResolvedLock {
+                        target: ResolvedLockTarget::Var {
+                            name: name.to_string(),
+                            ty: info.ty.clone(),
+                        },
+                        mode: want,
+                        span,
+                    },
+                ));
+            }
+            Ok(())
+        } else {
+            let key = LockKey::Var(name.to_string());
+            let entry = frame
+                .explicit_targets
+                .iter()
+                .find(|t| t.key == key || t.alias.as_deref() == Some(name));
+            let Some(entry) = entry else {
+                return err(
+                    span,
+                    format!(
+                        "'{}' is not locked by this '&[...]' header; add it to '&[...]'",
+                        name
+                    ),
+                );
+            };
+            if write && entry.mode == LockMode::Read {
+                return err(
+                    span,
+                    format!(
+                        "cannot mutate read-only 'fixed&' target '{}' in '&[...]'",
+                        name
+                    ),
+                );
+            }
+            Ok(())
+        }
+    }
+
+    fn record_safe_shared_access(
+        &mut self,
+        shape: &str,
+        field: &str,
+        ty: &Type,
+        can_mut: bool,
+        write: bool,
+        span: Span,
+    ) -> Result<()> {
+        let display = format!("{}.{}", unqualified(shape), field);
+        let Some(frame) = self.safe_blocks.last_mut() else {
+            return err(
+                span,
+                format!(
+                    "cannot access 'shared safe' field '{}' outside a SafeBlock ('&{{ ... }}' or '&[...] {{ ... }}')",
+                    display
+                ),
+            );
+        };
+        if write && !can_mut {
+            return err(
+                span,
+                format!("cannot mutate read-only 'shared safe' field '{}'", display),
+            );
+        }
+        let want = if write { LockMode::Write } else { LockMode::Read };
+        let key = LockKey::Shared(shape.to_string(), field.to_string());
+        if frame.implicit {
+            if let Some((_, existing)) = frame.locks.iter_mut().find(|(k, _)| *k == key) {
+                if want == LockMode::Write {
+                    existing.mode = LockMode::Write;
+                }
+            } else {
+                frame.locks.push((
+                    key,
+                    ResolvedLock {
+                        target: ResolvedLockTarget::Shared {
+                            shape: shape.to_string(),
+                            field: field.to_string(),
+                            ty: ty.clone(),
+                        },
+                        mode: want,
+                        span,
+                    },
+                ));
+            }
+            Ok(())
+        } else {
+            let Some(entry) = frame.explicit_targets.iter().find(|t| t.key == key) else {
+                return err(
+                    span,
+                    format!(
+                        "'{}' is not locked by this '&[...]' header; add it to '&[...]'",
+                        display
+                    ),
+                );
+            };
+            if write && entry.mode == LockMode::Read {
+                return err(
+                    span,
+                    format!(
+                        "cannot mutate read-only 'fixed&' target '{}' in '&[...]'",
+                        display
+                    ),
+                );
+            }
+            Ok(())
+        }
+    }
+
+    fn record_safe_place_access(&mut self, place: &Expr, write: bool) -> Result<()> {
+        match &place.kind {
+            ExprKind::Var(name) => {
+                if let Some(info) = self.lookup(name).cloned()
+                    && info.safe
+                    && info.ty != Type::Region
+                {
+                    self.record_safe_var_access(name, &info, write, place.span)?;
+                }
+                Ok(())
+            }
+            ExprKind::Shared { shape, field } => {
+                if let Some(member) = self
+                    .shapes
+                    .get(shape)
+                    .and_then(|s| s.shared.iter().find(|m| m.field.name == *field))
+                    .cloned()
+                    && member.safe
+                {
+                    let can_mut = member.changes()
+                        && (!member.field.read || self.current_shape.as_deref() == Some(shape));
+                    self.record_safe_shared_access(
+                        shape,
+                        field,
+                        &member.field.ty,
+                        can_mut,
+                        write,
+                        place.span,
+                    )?;
+                }
+                Ok(())
+            }
+            ExprKind::Field(base, _) | ExprKind::Deref(base) => {
+                self.record_safe_place_access(base, write)
+            }
+            ExprKind::Index(base, _) => {
+                if matches!(base.ty.as_ref(), Some(Type::Array(inner, _) | Type::Slice(inner, _)) if matches!(inner.as_ref(), Type::Safe(_)))
+                {
+                    let expr_text = self.written_text(place);
+                    if self.safe_blocks.last().is_some_and(|f| f.implicit) {
+                        return err(
+                            place.span,
+                            format!(
+                                "cannot lock dynamic target '{0}' in implicit '&{{ ... }}'; evaluate and bind it explicitly with '&[flex& slot = &{0}] {{ ... }}'",
+                                expr_text
+                            ),
+                        );
+                    }
+                }
+                self.record_safe_place_access(base, write)
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn record_safe_region_alloc(&mut self, region: &str) {
+        let is_safe_region = self
+            .lookup(region)
+            .is_some_and(|info| info.ty == Type::Region && info.safe);
+        if is_safe_region
+            && let Some(frame) = self.safe_blocks.last_mut()
+        {
+            frame.alloc_regions.insert(region.to_string());
+        }
+    }
+
+    fn check_safe_place_expr(
+        &self,
+        place: &Expr,
+        want_write: bool,
+        for_header: bool,
+        label: &str,
+    ) -> Result<(LockKey, Type, bool)> {
+        let place_ty = place.ty.clone().unwrap_or(Type::Unknown);
+        match &place.kind {
+            ExprKind::Var(name) => {
+                let info = self.lookup(name).ok_or_else(|| {
+                    Error::at(place.span, format!("unknown variable '{}'", name))
+                })?;
+                if !info.safe && !matches!(&info.ty, Type::Safe(_)) {
+                    return err(
+                        place.span,
+                        format!(
+                            "{} expects a 'safe' place, but '{}' is not declared 'safe'",
+                            label, name
+                        ),
+                    );
+                }
+                if want_write
+                    && (info.passing == Passing::SafeFixedRef
+                        || (!info.mode.can_change_contents(self.bind_has_contents(&info.ty))
+                            && info.mode != Mode::Flex
+                            && info.mode != Mode::Bind))
+                {
+                    return err(
+                        place.span,
+                        format!(
+                            "cannot take a mutable lock on read-only 'safe' binding '{}'; use 'fixed&' instead",
+                            name
+                        ),
+                    );
+                }
+                let inner = match &info.ty {
+                    Type::Safe(t) => (**t).clone(),
+                    other => other.clone(),
+                };
+                Ok((LockKey::Var(name.clone()), inner, false))
+            }
+            ExprKind::Shared { shape, field } => {
+                let member = self
+                    .shapes
+                    .get(shape)
+                    .and_then(|s| s.shared.iter().find(|m| m.field.name == *field));
+                let Some(member) = member else {
+                    return err(
+                        place.span,
+                        format!(
+                            "unknown shared field '{}.{}'",
+                            unqualified(shape),
+                            field
+                        ),
+                    );
+                };
+                if !member.safe {
+                    return err(
+                        place.span,
+                        format!(
+                            "{} expects a 'safe' place, but '{}.{}' is not declared 'shared safe'",
+                            label,
+                            unqualified(shape),
+                            field
+                        ),
+                    );
+                }
+                let can_mut = member.changes()
+                    && (!member.field.read || self.current_shape.as_deref() == Some(shape));
+                if want_write && !can_mut {
+                    return err(
+                        place.span,
+                        format!(
+                            "cannot take a mutable lock on read-only 'shared safe' field '{}.{}'; use 'fixed&' instead",
+                            unqualified(shape),
+                            field
+                        ),
+                    );
+                }
+                let inner = match &member.field.ty {
+                    Type::Safe(t) => (**t).clone(),
+                    other => other.clone(),
+                };
+                Ok((LockKey::Shared(shape.clone(), field.clone()), inner, false))
+            }
+            ExprKind::Index(base, _) => {
+                let elem_is_safe = matches!(&place_ty, Type::Safe(_));
+                let base_is_safe = self.expr_root_is_safe(base);
+                if !elem_is_safe && !base_is_safe {
+                    return err(
+                        place.span,
+                        format!(
+                            "{} expects a 'safe' element or container, but '{}' is not declared 'safe'",
+                            label,
+                            self.written_text(place)
+                        ),
+                    );
+                }
+                if !for_header && !elem_is_safe {
+                    return err(
+                        place.span,
+                        format!(
+                            "cannot pass non-'[safe T]' element '{}' to a 'safe&' parameter",
+                            self.written_text(place)
+                        ),
+                    );
+                }
+                let inner = match place_ty {
+                    Type::Safe(t) => *t,
+                    other => other,
+                };
+                Ok((LockKey::Explicit(0), inner, true))
+            }
+            ExprKind::Field(base, _) | ExprKind::Deref(base) => {
+                if !self.expr_root_is_safe(base) && !matches!(&place_ty, Type::Safe(_)) {
+                    return err(
+                        place.span,
+                        format!(
+                            "{} expects a 'safe' place, but '{}' is not declared 'safe'",
+                            label,
+                            self.written_text(place)
+                        ),
+                    );
+                }
+                let inner = match place_ty {
+                    Type::Safe(t) => *t,
+                    other => other,
+                };
+                Ok((LockKey::Explicit(0), inner, true))
+            }
+            _ => err(
+                place.span,
+                format!(
+                    "{} expects a 'safe' place (variable, 'shared safe' field, or '[safe T]' element)",
+                    label
+                ),
+            ),
+        }
+    }
+
+    fn expr_root_is_safe(&self, expr: &Expr) -> bool {
+        match &expr.kind {
+            ExprKind::Var(name) => self
+                .lookup(name)
+                .is_some_and(|info| info.safe && info.ty != Type::Region),
+            ExprKind::Shared { shape, field } => self
+                .shapes
+                .get(shape)
+                .and_then(|s| s.shared.iter().find(|m| m.field.name == *field))
+                .is_some_and(|m| m.safe),
+            ExprKind::Field(base, _) | ExprKind::Deref(base) | ExprKind::Index(base, _) => {
+                self.expr_root_is_safe(base)
+            }
+            _ => false,
+        }
+    }
+
+    fn check_safe_container_regions(&self, ty: &Type, span: Span) -> Result<()> {
+        let is_dynamic_container = matches!(
+            ty,
+            Type::Slice(..) | Type::Map(..) | Type::Ptr(..)
+        ) || holds_pointers(ty, &self.regional);
+        if !is_dynamic_container {
+            return Ok(());
+        }
+        for region in ty.regions() {
+            if region == ANY_REGION {
+                continue;
+            }
+            if let Some(info) = self.lookup(region)
+                && info.ty == Type::Region
+                && info.allocates
+                && !info.safe
+            {
+                return err(
+                    span,
+                    format!(
+                        "cannot place mutable 'safe' container in non-safe region '{0}'; declare 'safe region {0}' so concurrent allocations are synchronized",
+                        region
+                    ),
+                );
+            }
+        }
+        Ok(())
+    }
+
+    fn is_outer_non_safe_target(&self, expr: &Expr) -> bool {
+        let Some(frame) = self.safe_blocks.last() else {
+            return false;
+        };
+        match &expr.kind {
+            ExprKind::Var(name) => {
+                for (i, scope) in self.scopes.iter().enumerate() {
+                    if let Some(info) = scope.names.get(name) {
+                        return i < frame.outer_scope_depth && !info.safe;
+                    }
+                }
+                false
+            }
+            ExprKind::Field(base, _) | ExprKind::Deref(base) | ExprKind::Index(base, _) => {
+                self.is_outer_non_safe_target(base)
+            }
+            _ => false,
+        }
+    }
+
+    fn check_safe_escape(&self, expr: &Expr, span: Span, context: &str) -> Result<()> {
+        if matches!(expr.kind, ExprKind::Copy { .. }) {
+            return Ok(());
+        }
+        let escapes = match &expr.kind {
+            ExprKind::Ref(inner) => self.expr_root_is_safe(inner),
+            ExprKind::Index(base, idx)
+                if matches!(idx.kind, ExprKind::Range(..)) && self.expr_root_is_safe(base) =>
+            {
+                true
+            }
+            ExprKind::Field(base, _) if self.expr_root_is_safe(base) => matches!(
+                expr.ty.as_ref(),
+                Some(Type::Slice(..) | Type::Map(..) | Type::Ptr(..))
+            ),
+            ExprKind::Var(name) => {
+                self.lookup(name)
+                    .is_some_and(|info| info.safe && info.ty != Type::Region)
+                    && matches!(
+                        expr.ty.as_ref(),
+                        Some(Type::Slice(..) | Type::Map(..) | Type::Ptr(..))
+                    )
+            }
+            _ => false,
+        };
+        if escapes {
+            return err(
+                span,
+                format!(
+                    "cannot let a slice, pointer, or reference derived from 'safe' state escape by {}; use '.copy()' into a local non-'safe' region first",
+                    context
+                ),
+            );
+        }
+        Ok(())
+    }
+
+    fn check_safeblock_awaits(&mut self, items: &[Item]) {
+        if self.pending_safeblock_calls.is_empty() {
+            return;
+        }
+        let mut direct_suspend: HashMap<String, &'static str> = HashMap::new();
+        let mut callees: HashMap<String, Vec<String>> = HashMap::new();
+        for item in items {
+            let Item::Task(t) = item else { continue };
+            let mut suspend: Option<&'static str> = None;
+            let mut calls = Vec::new();
+            for stmt in &t.body {
+                if suspend.is_none() {
+                    suspend = stmt_direct_suspend(stmt);
+                }
+            }
+            visit_block(&t.body, &mut |e| {
+                match &e.kind {
+                    ExprKind::ChanRecv(_) if suspend.is_none() => suspend = Some("<<-"),
+                    ExprKind::Call { name, .. } => {
+                        calls.push(name.clone());
+                        if suspend.is_none()
+                            && matches!(
+                                name.as_str(),
+                                "wait_and_receive" | "recv" | "wait_and_recieve" | "receive" | "wait"
+                            )
+                        {
+                            suspend = Some("wait_and_receive");
+                        }
+                    }
+                    _ => {}
+                }
+                true
+            });
+            if let Some(kind) = suspend {
+                direct_suspend.insert(t.name.clone(), kind);
+            }
+            callees.insert(t.name.clone(), calls);
+        }
+        let pending = std::mem::take(&mut self.pending_safeblock_calls);
+        for (task_name, span) in pending {
+            let mut visited = HashSet::new();
+            let mut stack = vec![task_name.clone()];
+            let mut found: Option<(String, &'static str)> = None;
+            while let Some(cur) = stack.pop() {
+                if !visited.insert(cur.clone()) {
+                    continue;
+                }
+                if let Some(&what) = direct_suspend.get(&cur) {
+                    found = Some((cur, what));
+                    break;
+                }
+                if let Some(nexts) = callees.get(&cur) {
+                    stack.extend(nexts.iter().cloned());
+                }
+            }
+            if let Some((culprit, what)) = found {
+                self.record(Error::at(
+                    span,
+                    format!(
+                        "cannot call '{}' inside a SafeBlock because '{}' executes blocking '{}' while locks are held",
+                        unqualified(&task_name),
+                        unqualified(&culprit),
+                        what
+                    ),
+                ));
+            }
+        }
+    }
+
+    fn check_event_safe_target(&mut self, event: &EventDef) -> Result<()> {
+        let targets: Vec<&str> = match &event.trigger {
+            EventTrigger::Change(list) => list.iter().map(String::as_str).collect(),
+            EventTrigger::Read(target) => vec![target.as_str()],
+            _ => return Ok(()),
+        };
+        for raw in targets {
+            let root = raw.split('.').next().unwrap_or(raw);
+            if let Some(owner) = &event.owner {
+                let field_name = raw.strip_prefix('.').unwrap_or(raw);
+                let is_shared_safe = self
+                    .shapes
+                    .get(owner)
+                    .and_then(|s| s.shared.iter().find(|m| m.field.name == field_name))
+                    .is_some_and(|m| m.safe);
+                if is_shared_safe {
+                    let message = format!(
+                        "cannot attach synchronous 'event' hook to 'shared safe' field '{}.{}' in v1; use channels or actors for concurrent pub-sub",
+                        unqualified(owner),
+                        field_name
+                    );
+                    self.record(Error::at(event.span, message.clone()));
+                    return err(event.span, message);
+                }
+            } else if let Some(info) = self.lookup(root)
+                && info.safe
+                && info.ty != Type::Region
+            {
+                let message = format!(
+                    "cannot attach synchronous 'event' hook to 'safe' binding '{}' in v1; use channels or actors for concurrent pub-sub",
+                    root
+                );
+                return err(event.span, message);
+            }
+        }
+        Ok(())
     }
 
     /// Hide outer value-loop around loop headers (`each` source / `start`) so headers cannot `break` into it.
@@ -6499,6 +7303,8 @@ impl Checker {
                 owners,
                 family: None,
                 bind_reads: false,
+                safe: false,
+                safe_target: None,
             },
         );
         if let Some(com_ty) = com_ty {
@@ -6528,6 +7334,7 @@ impl Checker {
         {
             info.param = true;
             info.passing = passing;
+            info.safe = passing.is_safe();
         }
         Ok(())
     }
@@ -6552,6 +7359,16 @@ impl Checker {
     }
 
     fn define_region(&mut self, name: &str, span: Span, allocates: bool) -> Result<()> {
+        self.define_region_safe(name, span, allocates, false)
+    }
+
+    fn define_region_safe(
+        &mut self,
+        name: &str,
+        span: Span,
+        allocates: bool,
+        safe: bool,
+    ) -> Result<()> {
         self.define(name, Type::Region, Mode::Fixed, span)?;
         if let Some(info) = self
             .scopes
@@ -6559,6 +7376,7 @@ impl Checker {
             .and_then(|scope| scope.names.get_mut(name))
         {
             info.allocates = allocates;
+            info.safe = safe;
         }
         Ok(())
     }
@@ -6968,7 +7786,7 @@ impl Checker {
                 ..
             } => self.check_reference(names, *mode, init),
             StmtKind::Binding {
-                names, mode, init, colon, ..
+                names, mode, init, colon, safe, ..
             } => {
                 let mut from_loop = HashSet::new();
                 let each_given = init.len() == names.len();
@@ -7241,9 +8059,20 @@ impl Checker {
                             ),
                         );
                     }
+                    if *safe && matches!(*mode, Mode::Flex | Mode::Bind) {
+                        self.check_safe_container_regions(&ty, at)?;
+                    }
                     if name != DISCARD {
                         self.moved.remove(&name);
                         self.define(&name, ty, *mode, at)?;
+                        if *safe
+                            && let Some(info) = self
+                                .scopes
+                                .last_mut()
+                                .and_then(|scope| scope.names.get_mut(&name))
+                        {
+                            info.safe = true;
+                        }
                     }
                 }
                 if !forwarded {
@@ -7361,6 +8190,12 @@ impl Checker {
                     } else {
                         values.get(i)
                     } {
+                        if !self.safe_blocks.is_empty()
+                            && let Some(Target::Place(target_expr)) = targets.get(i)
+                            && self.is_outer_non_safe_target(target_expr)
+                        {
+                            self.check_safe_escape(value, value.span, "assigning to an outer binding")?;
+                        }
                         self.hand_as(value, &expected, to);
                     }
                 }
@@ -7723,11 +8558,16 @@ impl Checker {
                     }
                 }
                 self.note_sent(values);
+                if !self.safe_blocks.is_empty() {
+                    for value in values.iter() {
+                        self.check_safe_escape(value, value.span, "returning from a task")?;
+                    }
+                }
                 Ok(())
             }
             StmtKind::Region { names } => {
                 for decl in names {
-                    self.define_region(&decl.name, decl.span, true)?;
+                    self.define_region_safe(&decl.name, decl.span, true, decl.safe)?;
                     if decl.default {
                         self.set_default_region(&decl.name, decl.span)?;
                     }
@@ -8078,6 +8918,11 @@ impl Checker {
                 e.span,
                 "'rush' starts a task and returns its Commitment handle; keep it in a variable (e.g. 'fixed c = rush ...')",
             ),
+            ExprKind::SafeBlock(_) if matches!(e.ty, Some(Type::Or(..))) => err(
+                e.span,
+                "the LockError this SafeBlock may fail with is ignored; handle it with a plan B '{ failure err ... }'",
+            ),
+            ExprKind::SafeBlock(_) => Ok(()),
             ExprKind::Call { name, .. }
                 if matches!(name.as_str(), "then" | "recover")
                     && matches!(&e.ty, Some(Type::Commitment(inner)) if matches!(inner.as_ref(), Type::Or(..))) =>
@@ -8680,7 +9525,10 @@ impl Checker {
 
     fn check_place_target(&mut self, expr: &mut Expr, sets_key: bool) -> Result<Type> {
         let written = self.written_text(expr);
-        let ty = self.check_written(expr, &written, sets_key)?;
+        let prev_write = std::mem::replace(&mut self.safe_write, true);
+        let checked = self.check_written(expr, &written, sets_key);
+        self.safe_write = prev_write;
+        let ty = checked?;
         self.hand_written(expr, None);
         Ok(ty)
     }
@@ -8689,7 +9537,10 @@ impl Checker {
         let span = expr.span;
         match &mut expr.kind {
             ExprKind::Var(name) => {
-                let info = self.lookup_or_err(name, span)?;
+                let info = self.lookup_or_err(name, span)?.clone();
+                if info.safe && info.ty != Type::Region {
+                    self.record_safe_var_access(name, &info, true, span)?;
+                }
                 if info.result {
                     return err(
                         span,
@@ -8709,7 +9560,7 @@ impl Checker {
                         format!(
                             "cannot assign to immutable variable '{}'{}",
                             name,
-                            self.param_hint(name, info)
+                            self.param_hint(name, &info)
                         )
                     };
                     return err(span, message);
@@ -8808,7 +9659,16 @@ impl Checker {
                         "a byte of text can't be assigned, since text never changes; build other text instead, as in 't = t[0..2] + \"x\" at r'",
                     );
                 }
-                let ty = self.check_index(base, &base_ty, index, span)?;
+                let prev_write = std::mem::replace(&mut self.safe_write, false);
+                let checked = self.check_index(base, &base_ty, index, span);
+                self.safe_write = prev_write;
+                let ty = checked?;
+                if sets_key
+                    && !self.safe_blocks.is_empty()
+                    && let Type::Map(_, _, Some(region)) = &base_ty
+                {
+                    self.record_safe_region_alloc(region);
+                }
                 if let Type::Map(key, _, _) = &base_ty {
                     self.coerce(index, key)?;
                 }
@@ -9861,6 +10721,12 @@ impl Checker {
     }
 
     fn check_chan_recv_shortcut(&mut self, chan: &mut Expr) -> Result<Type> {
+        if !self.safe_blocks.is_empty() {
+            return err(
+                chan.span,
+                "cannot await with '<<-' inside a SafeBlock; suspending while holding locks can stall the worker pool",
+            );
+        }
         let prev = std::mem::replace(&mut self.allowing_commitment_var, true);
         let checked = self.check_expr(chan);
         self.allowing_commitment_var = prev;
@@ -9889,6 +10755,9 @@ impl Checker {
             format!("'->>' requires a channel or actor on the right, got {}", got)
         })?;
         let item_ty = self.check_expr(value)?;
+        if !self.safe_blocks.is_empty() {
+            self.check_safe_escape(value, value.span, "sending on a channel")?;
+        }
         self.check_chan_send_value(value, &elem_ty, &item_ty)?;
         Ok(Type::Bool)
     }
@@ -9961,6 +10830,12 @@ impl Checker {
             return err(
                 span,
                 "blocking 'select' without 'otherwise' cannot be used inside an actor handler; add an 'otherwise' arm or run 'select' in a task",
+            );
+        }
+        if !self.safe_blocks.is_empty() {
+            return err(
+                span,
+                "cannot use 'select' inside a SafeBlock; suspending while holding locks can stall the worker pool",
             );
         }
 
@@ -13662,10 +14537,7 @@ impl Checker {
             ExprKind::ChanRecv(chan) => self.check_chan_recv_shortcut(chan),
             ExprKind::ChanSend(value, target) => self.check_chan_send_shortcut(value, target),
             ExprKind::Doing(inner) => self.check_doing(inner, span),
-            ExprKind::SafeBlock(_) => Err(Error::internal_at(
-                span,
-                "safeblocks are not yet implemented in type checker",
-            )),
+            ExprKind::SafeBlock(sb) => self.check_safe_block(sb, span),
             ExprKind::Fail(error) => self.check_fail(error),
             ExprKind::PlanB { value, error, body } => {
                 self.check_plan_b(span, value, error.as_ref(), body)
@@ -13808,6 +14680,9 @@ impl Checker {
     ) -> Result<Type> {
         if is_sys_parse_task(name) {
             return self.check_sys_parse_call(span, on_a_value, name, types, args);
+        }
+        if !self.safe_blocks.is_empty() {
+            self.pending_safeblock_calls.push((name.to_string(), span));
         }
         let (info, group) = match self.task_call_setup(span, on_a_value, name, types, args)? {
             CallSetup::Checked(ty) => return Ok(ty),
@@ -14479,7 +15354,11 @@ impl Checker {
         let reaching = std::mem::take(&mut self.reaching);
         let allowing_commitment = std::mem::take(&mut self.allowing_commitment_var);
         let length_only = std::mem::take(&mut self.reading_length);
-        let info = self.lookup_or_err(name, span)?;
+        let info = self.lookup_or_err(name, span)?.clone();
+        if info.safe && info.ty != Type::Region && !self.in_safe_header && !self.taking_safe_ref {
+            let write = self.safe_write;
+            self.record_safe_var_access(name, &info, write, span)?;
+        }
         let (ty, kept, mode) = (info.ty.clone(), info.kept, info.mode);
         if kept {
             self.check_kept_use(name, &ty, span)?;
@@ -15357,6 +16236,9 @@ impl Checker {
         })?;
         *region = Some(allocates.clone());
         self.visible_region(&allocates, region_span, true)?;
+        if !self.safe_blocks.is_empty() {
+            self.record_safe_region_alloc(&allocates);
+        }
         // `new` values in `r` must not retain outer regions, except pattern-default `text@this` validated at calls.
         if let Some(other) = ty
             .regions()
@@ -17187,6 +18069,34 @@ impl Checker {
             if let Some(value) = constant_int(index) {
                 out_of_range(value, index.span, "index")?;
             }
+            if matches!(&items, Type::Safe(_)) && !self.in_safe_header && !self.taking_safe_ref {
+                let expr_text = self.written_text(base);
+                if self.safe_blocks.is_empty() {
+                    return err(
+                        span,
+                        format!(
+                            "cannot access 'safe' element '{}[…]' outside a SafeBlock ('&{{ ... }}' or '&[...] {{ ... }}')",
+                            expr_text
+                        ),
+                    );
+                }
+                if self.safe_blocks.last().is_some_and(|f| f.implicit) {
+                    return err(
+                        span,
+                        format!(
+                            "cannot lock dynamic target '{0}[…]' in implicit '&{{ ... }}'; evaluate and bind it explicitly with '&[flex& slot = &{0}[i]] {{ ... }}'",
+                            expr_text
+                        ),
+                    );
+                }
+                return err(
+                    span,
+                    format!(
+                        "'{0}[…]' is not locked by this '&[...]' header; bind it with '&[flex& slot = &{0}[i]] {{ ... }}'",
+                        expr_text
+                    ),
+                );
+            }
             return Ok(items);
         };
         if let Some(s) = step {
@@ -17293,7 +18203,7 @@ impl Checker {
                         && !info.mode.can_change_contents(has_contents)
                         && matches!(info.ty, Type::Map(..)))
                 {
-                    if info.param && info.passing == Passing::FixedRef {
+                    if info.param && matches!(info.passing, Passing::FixedRef | Passing::SafeFixedRef) {
                         return err(
                             items.span,
                             format!(
@@ -17347,7 +18257,20 @@ impl Checker {
                         ),
                     );
                 }
-                let checked = self.check_expr(items)?;
+                let prev_write = std::mem::replace(&mut self.safe_write, true);
+                let checked = self.check_expr(items);
+                self.safe_write = prev_write;
+                let checked = checked?;
+                if !self.safe_blocks.is_empty() {
+                    match &checked {
+                        Type::Slice(_, Some(r)) | Type::Map(_, _, Some(r))
+                            if matches!(op, EditOp::Add | EditOp::Added) =>
+                        {
+                            self.record_safe_region_alloc(r);
+                        }
+                        _ => {}
+                    }
+                }
                 self.note_slice_edit(&name, op, !args.is_empty(), span);
                 checked
             }
@@ -18100,6 +19023,9 @@ impl Checker {
         match region {
             Some(region) => {
                 self.visible_region(region, region_span, true)?;
+                if !self.safe_blocks.is_empty() {
+                    self.record_safe_region_alloc(region);
+                }
                 Ok(self.in_region(&bare, region))
             }
             None => {
@@ -20165,6 +21091,20 @@ impl Checker {
                     | "close"
             )
         {
+            if !self.safe_blocks.is_empty()
+                && matches!(
+                    name.as_str(),
+                    "wait_and_receive" | "recv" | "wait_and_recieve" | "receive"
+                )
+            {
+                return err(
+                    span,
+                    format!(
+                        "cannot call blocking '{}' inside a SafeBlock; suspending while holding locks can stall the worker pool",
+                        name
+                    ),
+                );
+            }
             let taken = std::mem::replace(&mut expr.kind, ExprKind::NoneLit);
             let ExprKind::MethodCall { value, mut args, .. } = taken else {
                 return Err(Error::internal_at(span, "a method call that is no longer one"));
@@ -20182,6 +21122,17 @@ impl Checker {
                 name.as_str(),
                 "poll" | "cancel" | "wait" | "wait_and_receive" | "receive" | "then" | "recover"
             ) {
+                if !self.safe_blocks.is_empty()
+                    && matches!(name.as_str(), "wait" | "wait_and_receive" | "receive")
+                {
+                    return err(
+                        span,
+                        format!(
+                            "cannot call blocking '{}' inside a SafeBlock; suspending while holding locks can stall the worker pool",
+                            name
+                        ),
+                    );
+                }
                 let taken = std::mem::replace(&mut expr.kind, ExprKind::NoneLit);
                 let ExprKind::MethodCall { value, mut args, .. } = taken else {
                     return Err(Error::internal_at(span, "a method call that is no longer one"));
@@ -21022,6 +21973,19 @@ impl Checker {
                 );
             }
         } else {
+            if member.safe && !self.in_safe_header && !self.taking_safe_ref {
+                let write = self.safe_write;
+                let can_mut = member.changes()
+                    && (!member.field.read || self.current_shape.as_deref() == Some(&shape));
+                self.record_safe_shared_access(
+                    &shape,
+                    &field,
+                    &member.field.ty,
+                    can_mut,
+                    write,
+                    span,
+                )?;
+            }
             expr.ty = Some(member.field.ty.clone());
             return Ok(member.field.ty);
         }
@@ -21213,6 +22177,8 @@ impl Checker {
                 owners: Vec::new(),
                 family: None,
                 bind_reads: false,
+                safe: false,
+                safe_target: None,
             },
         );
         let mut total_bytes: usize = 0;
@@ -21296,6 +22262,8 @@ impl Checker {
                 owners: Vec::new(),
                 family: None,
                 bind_reads: false,
+                safe: false,
+                safe_target: None,
             };
             self.globals.insert(name.clone(), info.clone());
             if let Some(scope) = self.scopes.last_mut() {
@@ -22478,6 +23446,25 @@ impl Checker {
         param: &str,
     ) -> Result<Type> {
         match (&mut arg.kind, passing) {
+            (
+                ExprKind::Ref(place),
+                Passing::SafeFlexRef | Passing::SafeFixedRef | Passing::SafeBindRef,
+            ) => {
+                let want_write = matches!(passing, Passing::SafeFlexRef | Passing::SafeBindRef);
+                let prev = std::mem::replace(&mut self.taking_safe_ref, true);
+                self.calling = matches!(place.kind, ExprKind::Var(_));
+                let ty = self.check_expr(place);
+                self.calling = false;
+                self.taking_safe_ref = prev;
+                let _ = ty?;
+                let (_key, inner_ty, _dynamic) =
+                    self.check_safe_place_expr(place, want_write, false, param)?;
+                if !self.safe_blocks.is_empty() {
+                    self.record_safe_place_access(place, want_write)?;
+                }
+                arg.ty = Some(inner_ty.clone());
+                Ok(inner_ty)
+            }
             (ExprKind::Ref(place), Passing::FlexRef | Passing::FixedRef | Passing::BindRef) => {
                 self.calling = matches!(place.kind, ExprKind::Var(_));
                 let ty = self.check_expr(place);
@@ -22490,11 +23477,19 @@ impl Checker {
             (ExprKind::Ref(_), _) => err(
                 arg.span,
                 format!(
-                    "{} takes a copy as '{1}', so leave out '&'; a parameter written 'flex& {1}: …', 'fixed& {1}: …' or 'bind& {1}: …' is given the place itself",
+                    "{} takes a copy as '{1}', so leave out '&'; a parameter written 'flex& {1}: …', 'fixed& {1}: …', 'bind& {1}: …', or 'safe& {1}: …' is given the place itself",
                     callee, param
                 ),
             ),
-            (_, Passing::FixedRef | Passing::FlexRef | Passing::BindRef) => {
+            (
+                _,
+                Passing::FixedRef
+                | Passing::FlexRef
+                | Passing::BindRef
+                | Passing::SafeFlexRef
+                | Passing::SafeFixedRef
+                | Passing::SafeBindRef,
+            ) => {
                 self.check_expr(arg)?;
                 Err(unmarked_place(arg, passing, callee, param))
             }
@@ -23942,6 +24937,7 @@ fn fits_regions(actual: &Type, expected: &Type) -> bool {
         (Type::Own(a), Type::Own(e)) => fits_regions(a, e),
         (Type::Own(a), e) => fits_regions(a, e),
         (a, Type::Own(e)) => fits_regions(a, e),
+        (Type::Safe(a), Type::Safe(e)) => fits_regions(a, e),
         _ => actual == expected,
     }
 }
@@ -25878,6 +26874,10 @@ fn always_sends(block: &Block) -> bool {
                 && sel.otherwise.as_ref().is_none_or(always_sends)
         }
         StmtKind::Block(body) => always_sends(body),
+        StmtKind::Expr(Expr {
+            kind: ExprKind::SafeBlock(sb),
+            ..
+        }) if sb.timeout_ms.is_none() => always_sends(&sb.body),
         StmtKind::Named(name, inner) => never_finishes(inner, Some(name)),
         StmtKind::Loop(..) | StmtKind::Parted(_) => never_finishes(stmt, None),
         _ => false,
@@ -29285,5 +30285,50 @@ fn trigger_matches(mutated: &str, e2: &EventDef) -> bool {
             None => false,
         },
         _ => false,
+    }
+}
+
+fn stmt_direct_suspend(stmt: &Stmt) -> Option<&'static str> {
+    match &stmt.kind {
+        StmtKind::Select(_) => Some("select"),
+        StmtKind::When(arms, else_block) => arms
+            .iter()
+            .find_map(|arm| arm.body.iter().find_map(stmt_direct_suspend))
+            .or_else(|| {
+                else_block
+                    .as_ref()
+                    .and_then(|b| b.iter().find_map(stmt_direct_suspend))
+            }),
+        StmtKind::Block(body) => body.iter().find_map(stmt_direct_suspend),
+        StmtKind::Turns(turns) => turns
+            .iter()
+            .find_map(|t| t.iter().find_map(stmt_direct_suspend)),
+        StmtKind::Named(_, inner) => stmt_direct_suspend(inner),
+        StmtKind::Loop(_, body, finally) | StmtKind::Each(_, _, _, body, finally) => body
+            .iter()
+            .find_map(stmt_direct_suspend)
+            .or_else(|| {
+                finally
+                    .as_ref()
+                    .and_then(|b| b.iter().find_map(stmt_direct_suspend))
+            }),
+        StmtKind::Parted(parted) => parted
+            .body
+            .iter()
+            .find_map(stmt_direct_suspend)
+            .or_else(|| {
+                parted
+                    .finally
+                    .as_ref()
+                    .and_then(|b| b.iter().find_map(stmt_direct_suspend))
+            }),
+        StmtKind::Match(_, cases) => cases
+            .iter()
+            .find_map(|c| c.body.iter().find_map(stmt_direct_suspend)),
+        StmtKind::Expr(Expr {
+            kind: ExprKind::SafeBlock(sb),
+            ..
+        }) => sb.body.iter().find_map(stmt_direct_suspend),
+        _ => None,
     }
 }
