@@ -2143,11 +2143,17 @@ impl Parser {
 
     fn reject_extra_passing(&self, passing: Passing) -> Result<()> {
         if matches!(self.peek(), Token::Flex | Token::Fixed | Token::Bind | Token::Safe) {
+            let options = if passing.is_safe() || self.check(Token::Safe) {
+                "'flex', 'flex&', 'fixed', 'fixed&', 'bind', 'bind&', 'safe&', 'safe fixed&', and 'safe bind&'"
+            } else {
+                "'flex', 'flex&', 'fixed', 'fixed&', 'bind' and 'bind&'"
+            };
             return Err(Error::at(
                 self.peek_span(),
                 format!(
-                    "'{}' is already written here: a parameter is written with one of 'flex', 'flex&', 'fixed', 'fixed&', 'bind', 'bind&', 'safe&', 'safe fixed&', and 'safe bind&', or none",
-                    passing.word()
+                    "'{}' is already written here: a parameter is written with one of {}, or none",
+                    passing.word(),
+                    options
                 ),
             ));
         }
@@ -5675,6 +5681,7 @@ impl Parser {
             ExprKind::SafeBlock(Box::new(SafeBlockExpr {
                 tier: SafeTier::Implicit,
                 timeout_ms,
+                fallible: false,
                 body,
                 resolved: Vec::new(),
             })),
@@ -5751,6 +5758,7 @@ impl Parser {
             ExprKind::SafeBlock(Box::new(SafeBlockExpr {
                 tier: SafeTier::Explicit(targets),
                 timeout_ms,
+                fallible: false,
                 body,
                 resolved: Vec::new(),
             })),
@@ -6680,6 +6688,13 @@ fn starts_loop_item(tokens: &impl LineTokens, p: usize, last: usize) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #![allow(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::indexing_slicing,
+        clippy::panic
+    )]
+
     use super::*;
     use crate::lexer::Lexer;
 

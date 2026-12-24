@@ -1822,6 +1822,7 @@ pub struct ResolvedLock {
 pub struct SafeBlockExpr {
     pub tier: SafeTier,
     pub timeout_ms: Option<Expr>,
+    pub fallible: bool,
     pub body: Block,
     pub resolved: Vec<ResolvedLock>,
 }

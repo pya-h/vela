@@ -3303,6 +3303,13 @@ fn err<T>(span: Span, message: impl Into<String>) -> Result<T> {
 
 #[cfg(test)]
 mod tests {
+    #![allow(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::indexing_slicing,
+        clippy::panic
+    )]
+
     use super::*;
 
     #[test]
@@ -3321,7 +3328,7 @@ shape Account
     shared safe flex total: int = 0
 fi
 
-task bump(safe& a: Account, slots: [safe Account#4]) -> nothing ~ LockError
+task bump(safe& a: Account, fixed& slots: [safe Account#4]) -> nothing ~ LockError
     &[flex& x = &a] {
         x.balance++
     }

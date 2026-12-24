@@ -148,8 +148,8 @@
     | keyword:<-  parameter:f  punctuation:(  parameter:f  punctuation:(  parameter:x  punctuation:)  punctuation:)
  93 | fi
     | keyword:fi
- 95 | task safe(n: int) -> int ~ text
-    | keyword:task  task:safe  punctuation:(  parameter:n  punctuation::  type-builtin:int  punctuation:)  operator:->  type-builtin:int  operator:~  type-builtin:text
+ 95 | task safe_val(n: int) -> int ~ text
+    | keyword:task  task:safe_val  punctuation:(  parameter:n  punctuation::  type-builtin:int  punctuation:)  operator:->  type-builtin:int  operator:~  type-builtin:text
  96 |     when n < 0
     | keyword:when  parameter:n  operator:<  number:0
  97 |         <- fail "negative"
@@ -210,8 +210,8 @@
     | builtin-fn:show  punctuation:(  task:on  punctuation:(  task:head  punctuation:,  variable:word  punctuation:)  punctuation:)
 129 |     show(repeat(square, 3))
     | builtin-fn:show  punctuation:(  task:repeat  punctuation:(  task:square  punctuation:,  number:3  punctuation:)  punctuation:)
-130 |     fixed checked: (int) -> int ~ text = safe
-    | keyword:fixed  variable:checked  punctuation::  punctuation:(  type-builtin:int  punctuation:)  operator:->  type-builtin:int  operator:~  type-builtin:text  operator:=  task:safe
+130 |     fixed checked: (int) -> int ~ text = safe_val
+    | keyword:fixed  variable:checked  punctuation::  punctuation:(  type-builtin:int  punctuation:)  operator:->  type-builtin:int  operator:~  type-builtin:text  operator:=  task:safe_val
 131 |     show(checked(3) { 0 }, " ", checked(-1) { 0 })
     | builtin-fn:show  punctuation:(  variable:checked  punctuation:(  number:3  punctuation:)  punctuation:{  number:0  punctuation:}  punctuation:,  string:" "  punctuation:,  variable:checked  punctuation:(  operator:-  number:1  punctuation:)  punctuation:{  number:0  punctuation:}  punctuation:)
 133 |     fixed v = ops.sq

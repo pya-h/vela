@@ -198,6 +198,8 @@ fn deep_nesting_is_an_error_not_a_crash() {
         ("unpacked places", format!("task main()\n    {}a{} = t\nfi\n", "(".repeat(deep), ", b)".repeat(deep))),
         ("nested lambdas", program(format!("{}1{}", "(x: int) -> int <- ".repeat(deep), " fi".repeat(deep)))),
         ("nested events", format!("task main()\n{}fi\n", "event e on x\n".repeat(deep) + &"fi\n".repeat(deep))),
+        ("nested safeblocks", format!("task main()\n    safe flex x = 0\n{}    x++\n{}fi\n", "&{\n".repeat(deep), "}\n".repeat(deep))),
+        ("safe array types", format!("task f(p: {}int{})\nfi\n", "[safe ".repeat(deep), "#1]".repeat(deep))),
     ];
     for (what, source) in cases {
         let error = driver::generate_c(&source).expect_err(what);
