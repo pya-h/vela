@@ -737,13 +737,184 @@ typedef struct vela__rt__closer {
     void (*close_fn)(int64_t handle);
 } vela__rt__closer;
 
+typedef enum vela__rt__lock_err {
+    VELA__RT__LOCK_OK = 0,
+    VELA__RT__LOCK_TIMED_OUT = 1,
+    VELA__RT__LOCK_CANCELLED = 2,
+    VELA__RT__LOCK_POISONED = 3
+} vela__rt__lock_err_t;
+
+typedef struct vela__rt__safelock {
+    pthread_rwlock_t rw;
+    _Atomic uint64_t owner_tid;
+    _Atomic bool poisoned;
+} vela__rt__safelock_t;
+
+#define VELA__RT__SAFELOCK_INIT { PTHREAD_RWLOCK_INITIALIZER, 0, false }
+
+typedef struct vela__rt__safelock_req {
+    vela__rt__safelock_t* lock;
+    bool write;
+    bool acquired;
+} vela__rt__safelock_req_t;
+
+static inline uint64_t vela__rt__thread_id(void) {
+    static _Atomic uint64_t next = 1;
+    static _Thread_local uint64_t tid = 0;
+    if (tid == 0) {
+        tid = atomic_fetch_add_explicit(&next, 1, memory_order_relaxed);
+    }
+    return tid;
+}
+
+static inline void vela__rt__safelock_init(vela__rt__safelock_t* lock) {
+    if (pthread_rwlock_init(&lock->rw, NULL) != 0) {
+        fflush(stdout);
+        fputs("vela: failed to initialize safelock\n", stderr);
+        abort();
+    }
+    atomic_init(&lock->owner_tid, 0);
+    atomic_init(&lock->poisoned, false);
+}
+
+static inline void vela__rt__safelock_destroy(vela__rt__safelock_t* lock) {
+    if (lock != NULL) {
+        (void)pthread_rwlock_destroy(&lock->rw);
+    }
+}
+
+static inline void vela__rt__safeblock_leave(const vela__rt__safelock_req_t* reqs, size_t count) {
+    for (size_t i = count; i > 0; i--) {
+        if (!reqs[i - 1].acquired || reqs[i - 1].lock == NULL) {
+            continue;
+        }
+        vela__rt__safelock_t* lk = reqs[i - 1].lock;
+        if (reqs[i - 1].write) {
+            atomic_store_explicit(&lk->owner_tid, 0, memory_order_release);
+        }
+        (void)pthread_rwlock_unlock(&lk->rw);
+    }
+}
+
+static inline vela__rt__lock_err_t vela__rt__safeblock_enter(
+    vela__rt__safelock_req_t* reqs,
+    size_t count,
+    bool has_timeout,
+    int64_t timeout_ms,
+    _Atomic bool* cancel_flag
+) {
+    if (count == 0) {
+        return VELA__RT__LOCK_OK;
+    }
+    for (size_t i = 0; i < count; i++) {
+        reqs[i].acquired = false;
+    }
+    /* In-place insertion sort by ascending lock address prevents AB-BA deadlock. */
+    for (size_t i = 1; i < count; i++) {
+        vela__rt__safelock_req_t key = reqs[i];
+        uintptr_t key_addr = (uintptr_t)key.lock;
+        size_t j = i;
+        while (j > 0 && (uintptr_t)reqs[j - 1].lock > key_addr) {
+            reqs[j] = reqs[j - 1];
+            j--;
+        }
+        reqs[j] = key;
+    }
+    /* Deduplicate identical lock pointers, promoting read to write when either requests write. */
+    size_t unique = 0;
+    for (size_t i = 0; i < count; i++) {
+        if (reqs[i].lock == NULL) {
+            continue;
+        }
+        if (unique > 0 && reqs[unique - 1].lock == reqs[i].lock) {
+            if (reqs[i].write) {
+                reqs[unique - 1].write = true;
+            }
+        } else {
+            reqs[unique++] = reqs[i];
+        }
+    }
+    for (size_t i = unique; i < count; i++) {
+        reqs[i].lock = NULL;
+        reqs[i].write = false;
+        reqs[i].acquired = false;
+    }
+
+    struct timespec deadline;
+    if (has_timeout && timeout_ms > 0) {
+        clock_gettime(CLOCK_REALTIME, &deadline);
+        int64_t add_sec = timeout_ms / 1000;
+        int64_t add_nsec = (timeout_ms % 1000) * INT64_C(1000000);
+        deadline.tv_sec += (time_t)add_sec;
+        deadline.tv_nsec += (long)add_nsec;
+        if (deadline.tv_nsec >= 1000000000L) {
+            deadline.tv_sec += 1;
+            deadline.tv_nsec -= 1000000000L;
+        }
+    }
+
+    uint64_t my_tid = vela__rt__thread_id();
+    for (size_t i = 0; i < unique; i++) {
+        vela__rt__safelock_t* lk = reqs[i].lock;
+        if (cancel_flag != NULL && atomic_load_explicit(cancel_flag, memory_order_acquire)) {
+            vela__rt__safeblock_leave(reqs, i);
+            return VELA__RT__LOCK_CANCELLED;
+        }
+        if (atomic_load_explicit(&lk->poisoned, memory_order_acquire)) {
+            vela__rt__safeblock_leave(reqs, i);
+            return VELA__RT__LOCK_POISONED;
+        }
+        if (atomic_load_explicit(&lk->owner_tid, memory_order_acquire) == my_tid) {
+            vela__rt__safeblock_leave(reqs, i);
+            return VELA__RT__LOCK_POISONED;
+        }
+        int rc;
+        if (has_timeout && timeout_ms <= 0) {
+            rc = reqs[i].write ? pthread_rwlock_trywrlock(&lk->rw) : pthread_rwlock_tryrdlock(&lk->rw);
+        } else if (has_timeout) {
+            rc = reqs[i].write
+                ? pthread_rwlock_timedwrlock(&lk->rw, &deadline)
+                : pthread_rwlock_timedrdlock(&lk->rw, &deadline);
+        } else {
+            rc = reqs[i].write ? pthread_rwlock_wrlock(&lk->rw) : pthread_rwlock_rdlock(&lk->rw);
+        }
+        if (rc != 0) {
+            vela__rt__safeblock_leave(reqs, i);
+            if (rc == ETIMEDOUT || rc == EBUSY) {
+                return VELA__RT__LOCK_TIMED_OUT;
+            }
+            return VELA__RT__LOCK_POISONED;
+        }
+        if (reqs[i].write) {
+            atomic_store_explicit(&lk->owner_tid, my_tid, memory_order_release);
+        }
+        reqs[i].acquired = true;
+    }
+    return VELA__RT__LOCK_OK;
+}
+
+static inline _Noreturn void vela__rt__safeblock_trap(vela__rt__lock_err_t err, const char* at) {
+    const char* why = "lock failed";
+    if (err == VELA__RT__LOCK_TIMED_OUT) {
+        why = "lock timed out";
+    } else if (err == VELA__RT__LOCK_CANCELLED) {
+        why = "lock wait cancelled";
+    } else if (err == VELA__RT__LOCK_POISONED) {
+        why = "lock poisoned or same-thread re-entrancy detected";
+    }
+    fflush(stdout);
+    fprintf(stderr, "vela: lock failed at %s: %s\n", at, why);
+    abort();
+}
+
 typedef struct vela__rt__region {
     vela__rt__chunk* newest;
     vela__rt__closer* closers;
     size_t fixed_cap;
+    vela__rt__safelock_t* lock;
 } vela__rt__region;
 
-#define VELA__RT__REGION_EMPTY { NULL, NULL, 0 }
+#define VELA__RT__REGION_EMPTY { NULL, NULL, 0, NULL }
 
 enum { VELA__RT__CHUNK_FIRST = 4096, VELA__RT__CHUNK_MAX = 1 << 20 };
 
@@ -2150,6 +2321,10 @@ static inline void vela__rt__region_free(vela__rt__region* r) {
         chunk = previous;
     }
     r->newest = NULL;
+    if (r->lock != NULL) {
+        vela__rt__safelock_destroy(r->lock);
+        r->lock = NULL;
+    }
 }
 
 /* Splices worker region chunks and closers into dst, or frees src when dst is NULL. */

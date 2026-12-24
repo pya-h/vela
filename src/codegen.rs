@@ -108,6 +108,13 @@ pub struct Generator {
     commit_var_scopes: HashMap<String, String>,
     pending_commit_scope: Option<String>,
     doing_helpers: Vec<String>,
+    safe_vars: HashSet<String>,
+    safe_shared: HashSet<String>,
+    safe_regions: HashSet<String>,
+    safe_params: HashMap<String, Vec<bool>>,
+    block_safe_vars: Vec<Vec<String>>,
+    block_safe_arrays: Vec<Vec<(String, u64, bool)>>,
+    safe_cleanups: Vec<Vec<(String, String)>>,
 }
 
 #[derive(Clone)]
@@ -187,6 +194,13 @@ impl Default for Generator {
             commit_var_scopes: HashMap::new(),
             pending_commit_scope: None,
             doing_helpers: Vec::new(),
+            safe_vars: HashSet::new(),
+            safe_shared: HashSet::new(),
+            safe_regions: HashSet::new(),
+            safe_params: HashMap::new(),
+            block_safe_vars: Vec::new(),
+            block_safe_arrays: Vec::new(),
+            safe_cleanups: Vec::new(),
         }
     }
 }
@@ -254,15 +268,33 @@ impl Generator {
             }
         }
         self.hidden_params.clear();
+        self.safe_params.clear();
+        self.safe_shared.clear();
         for item in items {
-            if let Item::Task(t) = item {
-                let alters = self.altering.contains(&t.name);
-                let hidden = t
-                    .params
-                    .iter()
-                    .map(|p| self.is_hidden(t, p, alters))
-                    .collect();
-                self.hidden_params.insert(t.name.clone(), hidden);
+            match item {
+                Item::Task(t) => {
+                    let alters = self.altering.contains(&t.name);
+                    let hidden = t
+                        .params
+                        .iter()
+                        .map(|p| self.is_hidden(t, p, alters))
+                        .collect();
+                    self.hidden_params.insert(t.name.clone(), hidden);
+                    let safe_flags: Vec<bool> =
+                        t.params.iter().map(|p| p.passing.is_safe()).collect();
+                    if safe_flags.iter().any(|&f| f) {
+                        self.safe_params.insert(t.name.clone(), safe_flags);
+                    }
+                }
+                Item::Shape(s) if s.types.is_empty() => {
+                    for member in &s.shared {
+                        if member.safe {
+                            self.safe_shared
+                                .insert(shared_name(&s.name, &member.field.name));
+                        }
+                    }
+                }
+                _ => {}
             }
         }
         self.copied_through = check::regional_types(items);
@@ -397,8 +429,16 @@ impl Generator {
             })
             .collect();
         for (name, member) in &shared {
-            self.w
-                .line(&format!("static {} {};", c_type(&member.field.ty), name));
+            if member.safe {
+                self.w.line(&format!(
+                    "static {} {};",
+                    c_type(&Type::Safe(Box::new(member.field.ty.clone()))),
+                    name
+                ));
+            } else {
+                self.w
+                    .line(&format!("static {} {};", c_type(&member.field.ty), name));
+            }
         }
         if !shared.is_empty() {
             self.w.blank();
@@ -577,7 +617,13 @@ impl Generator {
                 self.place = member.start.clone();
                 let value = self.gen_expr(value)?;
                 self.place = None;
-                self.w.line(&format!("{} = {};", name, value));
+                if member.safe {
+                    self.w
+                        .line(&format!("vela__rt__safelock_init(&{}.lock);", name));
+                    self.w.line(&format!("{}.value = {};", name, value));
+                } else {
+                    self.w.line(&format!("{} = {};", name, value));
+                }
             }
             for item in items {
                 if let Item::Task(t) = item
@@ -680,7 +726,13 @@ impl Generator {
                 self.place = member.start.clone();
                 let value = self.gen_expr(value)?;
                 self.place = None;
-                self.w.line(&format!("{} = {};", name, value));
+                if member.safe {
+                    self.w
+                        .line(&format!("vela__rt__safelock_init(&{}.lock);", name));
+                    self.w.line(&format!("{}.value = {};", name, value));
+                } else {
+                    self.w.line(&format!("{} = {};", name, value));
+                }
             }
             for item in items {
                 if let Item::Task(t) = item
@@ -1570,6 +1622,10 @@ impl Generator {
                 self.w.line("int64_t len;");
                 self.w.line("vela__rt__room* room;");
             }
+            Type::Safe(inner) => {
+                self.w.line("vela__rt__safelock_t lock;");
+                self.w.line(&format!("{} value;", c_type(inner)));
+            }
             Type::Or(value, error) => {
                 self.w.line("bool ok;");
                 if **value != Type::Nothing {
@@ -2201,19 +2257,37 @@ impl Generator {
                 continue;
             };
             let ctype = c_type(array);
-            self.w.open(&format!(
-                "static {0} {1}({2} value)",
-                ctype,
-                item_helper("fill", array),
-                c_type(items)
-            ));
-            self.w.line(&format!("{} array;", ctype));
-            self.w
-                .open(&format!("for (int64_t i = 0; i < INT64_C({}); i++)", count));
-            self.w.line("array.items[i] = value;");
-            self.w.close();
-            self.w.line("return array;");
-            self.w.close();
+            if let Type::Safe(inner) = items.as_ref() {
+                self.w.open(&format!(
+                    "static {0} {1}({2} value)",
+                    ctype,
+                    item_helper("fill", array),
+                    c_type(inner)
+                ));
+                self.w.line(&format!("{} array;", ctype));
+                self.w
+                    .open(&format!("for (int64_t i = 0; i < INT64_C({}); i++)", count));
+                self.w
+                    .line("vela__rt__safelock_init(&array.items[i].lock);");
+                self.w.line("array.items[i].value = value;");
+                self.w.close();
+                self.w.line("return array;");
+                self.w.close();
+            } else {
+                self.w.open(&format!(
+                    "static {0} {1}({2} value)",
+                    ctype,
+                    item_helper("fill", array),
+                    c_type(items)
+                ));
+                self.w.line(&format!("{} array;", ctype));
+                self.w
+                    .open(&format!("for (int64_t i = 0; i < INT64_C({}); i++)", count));
+                self.w.line("array.items[i] = value;");
+                self.w.close();
+                self.w.line("return array;");
+                self.w.close();
+            }
         }
         for (l, r) in &used.array_concat {
             let Type::Array(items, n) = l else { continue };
@@ -4131,6 +4205,16 @@ impl Generator {
             .map(|p| p.name.clone())
             .collect();
         self.pointers.extend(self.hidden.iter().cloned());
+        self.safe_vars = t
+            .params
+            .iter()
+            .filter(|p| p.passing.is_safe())
+            .map(|p| p.name.clone())
+            .collect();
+        self.safe_regions.clear();
+        self.block_safe_vars.clear();
+        self.block_safe_arrays.clear();
+        self.safe_cleanups.clear();
         self.const_vars = t
             .params
             .iter()
@@ -4888,6 +4972,16 @@ impl Generator {
     }
 
     fn drop_and_free_from(&mut self, depth: usize) -> Result<()> {
+        let safe_blocks: Vec<Vec<(String, String)>> =
+            self.safe_cleanups.iter().skip(depth).cloned().collect();
+        for group in safe_blocks.iter().rev() {
+            for (reqs, count) in group.iter().rev() {
+                self.w.line(&format!(
+                    "vela__rt__safeblock_leave({}, {});",
+                    reqs, count
+                ));
+            }
+        }
         let scopes: Vec<String> = self
             .block_commitments
             .iter()
@@ -4906,6 +5000,35 @@ impl Generator {
                 self.gen_drop_hooks(name, shape)?;
             }
         }
+        let safe_vars: Vec<Vec<String>> =
+            self.block_safe_vars.iter().skip(depth).cloned().collect();
+        for vars in safe_vars.iter().rev() {
+            for name in vars.iter().rev() {
+                self.w.line(&format!(
+                    "vela__rt__safelock_destroy(&{}.lock);",
+                    c_ident(name)
+                ));
+            }
+        }
+        let safe_arrays: Vec<Vec<(String, u64, bool)>> =
+            self.block_safe_arrays.iter().skip(depth).cloned().collect();
+        for arrs in safe_arrays.iter().rev() {
+            for (name, count, outer_safe) in arrs.iter().rev() {
+                let cname = c_ident(name);
+                let items = if *outer_safe {
+                    format!("{}.value.items", cname)
+                } else {
+                    format!("{}.items", cname)
+                };
+                self.w
+                    .open(&format!("for (int64_t __si = 0; __si < INT64_C({}); __si++)", count));
+                self.w.line(&format!(
+                    "vela__rt__safelock_destroy(&{}[__si].lock);",
+                    items
+                ));
+                self.w.close();
+            }
+        }
         let open: Vec<String> = self.regions.iter().skip(depth).flatten().cloned().collect();
         for region in open.iter().rev() {
             self.w
@@ -4917,6 +5040,9 @@ impl Generator {
     fn enter_block(&mut self) {
         self.regions.push(Vec::new());
         self.block_vars.push(Vec::new());
+        self.block_safe_vars.push(Vec::new());
+        self.block_safe_arrays.push(Vec::new());
+        self.safe_cleanups.push(Vec::new());
         self.block_events.push(Vec::new());
         self.block_commitments.push(None);
     }
@@ -4951,15 +5077,30 @@ impl Generator {
         }
         let declared = self.regions.pop().unwrap_or_default();
         let drop_vars = self.block_vars.pop().unwrap_or_default();
+        let safe_vars = self.block_safe_vars.pop().unwrap_or_default();
+        let safe_arrays = self.block_safe_arrays.pop().unwrap_or_default();
+        let safe_blocks = self.safe_cleanups.pop().unwrap_or_default();
         let commit_scope = self.block_commitments.pop().flatten();
         for key in self.block_events.pop().unwrap_or_default() {
             self.active_events.remove(&key);
+        }
+        for name in &safe_vars {
+            self.safe_vars.remove(name);
+        }
+        for region in &declared {
+            self.safe_regions.remove(region);
         }
         if matches!(
             block.last().map(|stmt| &stmt.kind),
             Some(StmtKind::Send(_) | StmtKind::Break(..) | StmtKind::Continue(_))
         ) {
             return;
+        }
+        for (reqs, count) in safe_blocks.iter().rev() {
+            self.w.line(&format!(
+                "vela__rt__safeblock_leave({}, {});",
+                reqs, count
+            ));
         }
         if let Some(cs) = commit_scope {
             self.w
@@ -4970,6 +5111,27 @@ impl Generator {
         for (name, shape) in drop_vars.iter().rev() {
             let _ = self.gen_drop_hooks(name, shape);
         }
+        for name in safe_vars.iter().rev() {
+            self.w.line(&format!(
+                "vela__rt__safelock_destroy(&{}.lock);",
+                c_ident(name)
+            ));
+        }
+        for (name, count, outer_safe) in safe_arrays.iter().rev() {
+            let cname = c_ident(name);
+            let items = if *outer_safe {
+                format!("{}.value.items", cname)
+            } else {
+                format!("{}.items", cname)
+            };
+            self.w
+                .open(&format!("for (int64_t __si = 0; __si < INT64_C({}); __si++)", count));
+            self.w.line(&format!(
+                "vela__rt__safelock_destroy(&{}[__si].lock);",
+                items
+            ));
+            self.w.close();
+        }
         for region in declared.iter().rev() {
             self.w
                 .line(&format!("vela__rt__region_free({});", c_ident(region)));
@@ -4977,6 +5139,16 @@ impl Generator {
     }
 
     fn free_all_regions(&mut self) -> bool {
+        // Release active SafeBlocks (innermost first) before cancelling commitments or freeing regions.
+        let safe_blocks: Vec<Vec<(String, String)>> = self.safe_cleanups.clone();
+        for group in safe_blocks.iter().rev() {
+            for (reqs, count) in group.iter().rev() {
+                self.w.line(&format!(
+                    "vela__rt__safeblock_leave({}, {});",
+                    reqs, count
+                ));
+            }
+        }
         // Cancel and join any commitments before running `on drop` and freeing regions.
         let scopes: Vec<String> = self.block_commitments.iter().flatten().cloned().collect();
         for cs in scopes.iter().rev() {
@@ -4991,12 +5163,43 @@ impl Generator {
                 let _ = self.gen_drop_hooks(name, shape);
             }
         }
+        let safe_vars: Vec<Vec<String>> = self.block_safe_vars.clone();
+        for vars in safe_vars.iter().rev() {
+            for name in vars.iter().rev() {
+                self.w.line(&format!(
+                    "vela__rt__safelock_destroy(&{}.lock);",
+                    c_ident(name)
+                ));
+            }
+        }
+        let safe_arrays: Vec<Vec<(String, u64, bool)>> = self.block_safe_arrays.clone();
+        for arrs in safe_arrays.iter().rev() {
+            for (name, count, outer_safe) in arrs.iter().rev() {
+                let cname = c_ident(name);
+                let items = if *outer_safe {
+                    format!("{}.value.items", cname)
+                } else {
+                    format!("{}.items", cname)
+                };
+                self.w
+                    .open(&format!("for (int64_t __si = 0; __si < INT64_C({}); __si++)", count));
+                self.w.line(&format!(
+                    "vela__rt__safelock_destroy(&{}[__si].lock);",
+                    items
+                ));
+                self.w.close();
+            }
+        }
         let all: Vec<String> = self.regions.iter().flatten().cloned().collect();
         for region in all.iter().rev() {
             self.w
                 .line(&format!("vela__rt__region_free({});", c_ident(region)));
         }
-        !all.is_empty() || !scopes.is_empty()
+        !all.is_empty()
+            || !scopes.is_empty()
+            || safe_blocks.iter().any(|g| !g.is_empty())
+            || safe_vars.iter().any(|g| !g.is_empty())
+            || safe_arrays.iter().any(|g| !g.is_empty())
     }
 
     fn gen_statements(&mut self, stmts: &[Stmt], scope: &[Stmt]) -> Result<()> {
@@ -5050,8 +5253,13 @@ impl Generator {
             }
             StmtKind::Expr(e) => {
                 let expr = self.gen_expr(e)?;
-                if (matches!(e.kind, ExprKind::PlanB { .. } | ExprKind::Try(_) | ExprKind::ErrPipe { .. })
-                    || matches!(e.ty.as_ref(), Some(Type::Commitment(_))))
+                if (matches!(
+                    e.kind,
+                    ExprKind::PlanB { .. }
+                        | ExprKind::Try(_)
+                        | ExprKind::ErrPipe { .. }
+                        | ExprKind::SafeBlock(_)
+                ) || matches!(e.ty.as_ref(), Some(Type::Commitment(_))))
                     && !expr.is_empty()
                 {
                     self.w.line(&format!("(void){};", expr));
@@ -5105,7 +5313,7 @@ impl Generator {
                     ));
                 }
             }
-            StmtKind::Binding { names, init, .. } => {
+            StmtKind::Binding { names, safe, init, .. } => {
                 let values = self.gen_value_list(names.len(), init, stmt.span)?;
                 for (i, (bound, value)) in names.iter().zip(values).enumerate() {
                     let ty = bound.ty.as_ref().ok_or_else(|| {
@@ -5125,6 +5333,23 @@ impl Generator {
                         self.gen_unpacked(bound, &tuple)?;
                     } else if bound.name == DISCARD {
                         self.drop_value(&value);
+                    } else if *safe {
+                        let cname = c_ident(&bound.name);
+                        let wrap_ty = Type::Safe(Box::new(ty.clone()));
+                        self.w.line(&format!("{} {};", c_type(&wrap_ty), cname));
+                        self.w
+                            .line(&format!("vela__rt__safelock_init(&{}.lock);", cname));
+                        self.w.line(&format!("{}.value = {};", cname, value));
+                        self.safe_vars.insert(bound.name.clone());
+                        if let Some(vars) = self.block_safe_vars.last_mut() {
+                            vars.push(bound.name.clone());
+                        }
+                        if let Type::Array(elem, count) = ty
+                            && matches!(elem.as_ref(), Type::Safe(_))
+                            && let Some(arrs) = self.block_safe_arrays.last_mut()
+                        {
+                            arrs.push((bound.name.clone(), *count, true));
+                        }
                     } else {
                         self.w.line(&format!(
                             "{} {} = {};",
@@ -5132,6 +5357,12 @@ impl Generator {
                             c_ident(&bound.name),
                             value
                         ));
+                        if let Type::Array(elem, count) = ty
+                            && matches!(elem.as_ref(), Type::Safe(_))
+                            && let Some(arrs) = self.block_safe_arrays.last_mut()
+                        {
+                            arrs.push((bound.name.clone(), *count, false));
+                        }
                         // `on init` runs where a made value is given a name; a
                         // value bound to `_` has no name and doesn't run it.
                         if let Some(init_expr) = init.get(i)
@@ -5616,6 +5847,9 @@ impl Generator {
                 }
                 if self.regions.iter().all(Vec::is_empty)
                     && self.block_commitments.iter().all(Option::is_none)
+                    && self.safe_cleanups.iter().all(Vec::is_empty)
+                    && self.block_safe_vars.iter().all(Vec::is_empty)
+                    && self.block_safe_arrays.iter().all(Vec::is_empty)
                     && self.matching_task_hooks(false).is_empty()
                 {
                     self.w.line(&format!("return {};", expr));
@@ -5630,10 +5864,23 @@ impl Generator {
             }
             StmtKind::Region { names } => {
                 for decl in names {
-                    self.w.line(&format!(
-                        "vela__rt__region {}[1] = {{ VELA__RT__REGION_EMPTY }};",
-                        c_ident(&decl.name)
-                    ));
+                    if decl.safe {
+                        let lock_name = self.fresh_temp("rlock");
+                        self.w.line(&format!("vela__rt__safelock_t {};", lock_name));
+                        self.w
+                            .line(&format!("vela__rt__safelock_init(&{});", lock_name));
+                        self.w.line(&format!(
+                            "vela__rt__region {}[1] = {{ {{ NULL, NULL, 0, &{} }} }};",
+                            c_ident(&decl.name),
+                            lock_name
+                        ));
+                        self.safe_regions.insert(decl.name.clone());
+                    } else {
+                        self.w.line(&format!(
+                            "vela__rt__region {}[1] = {{ VELA__RT__REGION_EMPTY }};",
+                            c_ident(&decl.name)
+                        ));
+                    }
                     if let Some(block) = self.regions.last_mut() {
                         block.push(decl.name.clone());
                     }
@@ -6628,6 +6875,13 @@ impl Generator {
                 e.span,
                 "a '.type' left for types a task was never made for",
             )),
+            ExprKind::Var(name) if self.safe_vars.contains(name) => {
+                if self.pointers.contains(name) {
+                    Ok(format!("({}->value)", c_ident(name)))
+                } else {
+                    Ok(format!("({}.value)", c_ident(name)))
+                }
+            }
             ExprKind::Var(name) if self.pointers.contains(name) => {
                 Ok(format!("(*{})", c_ident(name)))
             }
@@ -6636,7 +6890,14 @@ impl Generator {
                 Error::internal_at(e.span, "the region of a 'show' read outside one")
             }),
             ExprKind::Var(name) => Ok(self.c_var(name)),
-            ExprKind::Shared { shape, field } => Ok(shared_name(shape, field)),
+            ExprKind::Shared { shape, field } => {
+                let sname = shared_name(shape, field);
+                if self.safe_shared.contains(&sname) {
+                    Ok(format!("({}.value)", sname))
+                } else {
+                    Ok(sname)
+                }
+            }
             ExprKind::Field(base, field) => self.gen_field(base, field),
             ExprKind::Index(base, index) => self.gen_index(e, base, index, None),
             ExprKind::Lookup(base, index) => {
@@ -6699,10 +6960,7 @@ impl Generator {
                 self.gen_chan_wait_and_receive(chan.ty()?, &c, e.span)
             }
             ExprKind::Doing(inner) => self.gen_doing(e, inner),
-            ExprKind::SafeBlock(_) => Err(Error::internal_at(
-                e.span,
-                "safeblocks are not yet implemented in codegen",
-            )),
+            ExprKind::SafeBlock(sb) => self.gen_safe_block(e, sb),
             ExprKind::ChanSend(value, chan) => {
                 let item = self.gen_expr(value)?;
                 let target = self.gen_expr(chan)?;
@@ -7332,6 +7590,19 @@ impl Generator {
     fn gen_array(&mut self, e: &Expr, values: &[Expr]) -> Result<String> {
         let operands: Vec<&Expr> = values.iter().collect();
         let given = self.gen_operands(&operands)?;
+        if let Type::Array(elem, _) = e.ty()?
+            && matches!(elem.as_ref(), Type::Safe(_))
+        {
+            let arr = self.fresh_temp("sarr");
+            self.w.line(&format!("{} {};", c_type(e.ty()?), arr));
+            for (i, val) in given.iter().enumerate() {
+                self.w
+                    .line(&format!("vela__rt__safelock_init(&{}.items[{}].lock);", arr, i));
+                self.w
+                    .line(&format!("{}.items[{}].value = {};", arr, i, val));
+            }
+            return Ok(arr);
+        }
         Ok(format!(
             "(({}){{ .items = {{ {} }} }})",
             c_type(e.ty()?),
@@ -7615,7 +7886,24 @@ impl Generator {
                 span: arg.span,
             });
         }
-        let val = self.gen_expr(arg)?;
+        let val = if let ExprKind::Var(name) = &arg.kind
+            && *arg.ty()? == Type::Region
+            && self.safe_regions.contains(name)
+        {
+            let val = self.gen_expr(arg)?;
+            let ty = arg.ty()?.clone();
+            let tmp = self.fresh_temp("darg");
+            self.w.line(&format!("{} {} = {};", c_type(&ty), tmp, val));
+            let vname = format!("sreg_{}", captured.len());
+            captured.push((vname.clone(), ty, tmp));
+            return Ok(Expr {
+                kind: ExprKind::Var(vname),
+                ty: arg.ty.clone(),
+                span: arg.span,
+            });
+        } else {
+            self.gen_expr(arg)?
+        };
         let ty = arg.ty()?.clone();
         let tmp = self.fresh_temp("darg");
         self.w.line(&format!("{} {} = {};", c_type(&ty), tmp, val));
@@ -7643,9 +7931,46 @@ impl Generator {
                 })
             }
             ExprKind::Call { name, types, args } => {
+                let called = if types.is_empty() {
+                    name.clone()
+                } else {
+                    let given: Vec<Type> = types.iter().map(|(ty, _)| ty.clone()).collect();
+                    instance_name(name, &given)
+                };
+                let safe_flags = self.safe_params.get(&called).cloned();
                 let mut new_args = Vec::with_capacity(args.len());
-                for arg in args {
-                    new_args.push(self.rewrite_doing_arg(arg, captured)?);
+                for (i, arg) in args.iter().enumerate() {
+                    let is_safe = safe_flags
+                        .as_ref()
+                        .and_then(|flags| flags.get(i))
+                        .copied()
+                        .unwrap_or(false);
+                    if is_safe && let ExprKind::Ref(place) = &arg.kind {
+                        let ptr = self.gen_safe_wrapper_ptr(place)?;
+                        let inner_ty = match place.ty()? {
+                            Type::Safe(inner) => (**inner).clone(),
+                            other => other.clone(),
+                        };
+                        let wrap_ptr_ty =
+                            Type::Ptr(Box::new(Type::Safe(Box::new(inner_ty.clone()))), None);
+                        let tmp = self.fresh_temp("darg");
+                        self.w
+                            .line(&format!("{} {} = {};", c_type(&wrap_ptr_ty), tmp, ptr));
+                        let vname = format!("darg_{}", captured.len());
+                        captured.push((vname.clone(), wrap_ptr_ty, tmp));
+                        let var_expr = Expr {
+                            kind: ExprKind::Var(vname),
+                            ty: Some(inner_ty),
+                            span: place.span,
+                        };
+                        new_args.push(Expr {
+                            kind: ExprKind::Ref(Box::new(var_expr)),
+                            ty: arg.ty.clone(),
+                            span: arg.span,
+                        });
+                    } else {
+                        new_args.push(self.rewrite_doing_arg(arg, captured)?);
+                    }
                 }
                 Ok(Expr {
                     kind: ExprKind::Call {
@@ -7712,9 +8037,10 @@ impl Generator {
         let rewritten = self.rewrite_doing_expr(inner, &mut captured)?;
 
         let needs_worker_region = ret_dest_region.is_some()
-            || captured.iter().any(|(_, ty, _)| {
-                *ty == Type::Region
+            || captured.iter().any(|(vname, ty, _)| {
+                (*ty == Type::Region && !vname.starts_with("sreg_"))
                     || (!matches!(ty, Type::Task(_) | Type::Closure(_))
+                        && !matches!(ty, Type::Ptr(inner, _) if matches!(inner.as_ref(), Type::Safe(_)))
                         && !ty.regions().is_empty()
                         && self.needs_fix(&fix_type(ty)))
             });
@@ -7774,13 +8100,17 @@ impl Generator {
         self.w.close();
         self.w
             .line(&format!("{}->handle = {};", ctx_var, handle_var));
-        for (idx, (_, ty, tmp)) in captured.iter().enumerate() {
-            if *ty == Type::Region {
+        for (idx, (vname, ty, tmp)) in captured.iter().enumerate() {
+            if *ty == Type::Region && vname.starts_with("sreg_") {
+                self.w
+                    .line(&format!("{}->arg_{} = {};", ctx_var, idx, tmp));
+            } else if *ty == Type::Region {
                 let wr = wr_var.as_deref().unwrap_or("NULL");
                 self.w.line(&format!("(void){};", tmp));
                 self.w
                     .line(&format!("{}->arg_{} = {};", ctx_var, idx, wr));
             } else if !matches!(ty, Type::Task(_) | Type::Closure(_))
+                && !matches!(ty, Type::Ptr(inner, _) if matches!(inner.as_ref(), Type::Safe(_)))
                 && !ty.regions().is_empty()
                 && self.needs_fix(&fix_type(ty))
             {
@@ -7817,6 +8147,11 @@ impl Generator {
         let saved_renames = std::mem::take(&mut self.renames);
         let saved_active_events = std::mem::take(&mut self.active_events);
         let saved_const_vars = std::mem::take(&mut self.const_vars);
+        let saved_safe_vars = std::mem::take(&mut self.safe_vars);
+        let saved_safe_regions = std::mem::take(&mut self.safe_regions);
+        let saved_block_safe_vars = std::mem::take(&mut self.block_safe_vars);
+        let saved_block_safe_arrays = std::mem::take(&mut self.block_safe_arrays);
+        let saved_safe_cleanups = std::mem::take(&mut self.safe_cleanups);
         let saved_task_name = self.current_task_name.take();
         let saved_task_owner = self.current_task_owner.take();
         let saved_task_has_this = std::mem::replace(&mut self.current_task_has_this, false);
@@ -7846,6 +8181,12 @@ impl Generator {
             self.w
                 .line(&format!("{} {} = __ctx.arg_{};", c_type(ty), cid, idx));
             self.w.line(&format!("(void){};", cid));
+            if matches!(ty, Type::Ptr(inner, _) if matches!(inner.as_ref(), Type::Safe(_))) {
+                self.safe_vars.insert(vname.clone());
+                self.pointers.insert(vname.clone());
+            } else if *ty == Type::Region && vname.starts_with("sreg_") {
+                self.safe_regions.insert(vname.clone());
+            }
         }
         let body_res = (|| -> Result<()> {
             let val = self.gen_expr(&rewritten)?;
@@ -7885,6 +8226,11 @@ impl Generator {
         self.renames = saved_renames;
         self.active_events = saved_active_events;
         self.const_vars = saved_const_vars;
+        self.safe_vars = saved_safe_vars;
+        self.safe_regions = saved_safe_regions;
+        self.block_safe_vars = saved_block_safe_vars;
+        self.block_safe_arrays = saved_block_safe_arrays;
+        self.safe_cleanups = saved_safe_cleanups;
         self.current_task_name = saved_task_name;
         self.current_task_owner = saved_task_owner;
         self.current_task_has_this = saved_task_has_this;
@@ -8255,11 +8601,30 @@ impl Generator {
             (None, args)
         };
         let offset = usize::from(first.is_some());
+        let safe_flags = self.safe_params.get(&called).cloned();
+        let has_safe = safe_flags
+            .as_ref()
+            .is_some_and(|flags| (0..rest.len()).any(|i| flags.get(i + offset).copied().unwrap_or(false)));
         let hidden_params = self.hidden_of(&called);
         let has_hidden = !hidden_params.is_empty()
             && (0..rest.len()).any(|i| hidden_params.get(i + offset).copied().unwrap_or(false));
         let rest_refs: Vec<&Expr> = rest.iter().collect();
-        let mut values = if has_hidden {
+        let mut values = if has_safe {
+            let mut out = Vec::with_capacity(rest.len());
+            for (i, arg) in rest.iter().enumerate() {
+                let is_safe = safe_flags
+                    .as_ref()
+                    .and_then(|flags| flags.get(i + offset))
+                    .copied()
+                    .unwrap_or(false);
+                if is_safe && let ExprKind::Ref(place) = &arg.kind {
+                    out.push(self.gen_safe_wrapper_ptr(place)?);
+                } else {
+                    out.push(self.gen_expr(arg)?);
+                }
+            }
+            out
+        } else if has_hidden {
             let hidden: Vec<bool> = (0..rest.len())
                 .map(|i| hidden_params.get(i + offset).copied().unwrap_or(false))
                 .collect();
@@ -8389,6 +8754,12 @@ impl Generator {
 
     fn gen_receiver(&mut self, value: &Expr) -> Result<String> {
         if let ExprKind::Var(name) = &value.kind {
+            if self.safe_vars.contains(name) {
+                if self.pointers.contains(name) {
+                    return Ok(format!("&({}->value)", c_ident(name)));
+                }
+                return Ok(format!("&({}.value)", c_ident(name)));
+            }
             if self.pointers.contains(name) {
                 return Ok(c_ident(name));
             }
@@ -8410,6 +8781,238 @@ impl Generator {
             ExprKind::Var(_) => self.gen_receiver(place),
             _ => Ok(format!("&{}", self.gen_place(place)?)),
         }
+    }
+
+    fn gen_safe_wrapper_ptr(&mut self, place: &Expr) -> Result<String> {
+        match &place.kind {
+            ExprKind::Var(name) => {
+                if self.pointers.contains(name) {
+                    Ok(c_ident(name))
+                } else {
+                    Ok(format!("&{}", c_ident(name)))
+                }
+            }
+            ExprKind::Shared { shape, field } => Ok(format!("&{}", shared_name(shape, field))),
+            ExprKind::Deref(inner) => self.gen_expr(inner),
+            ExprKind::Index(base, index) => match base.ty.as_ref() {
+                Some(Type::Array(..)) => {
+                    let arr = self.gen_place(base)?;
+                    let idx = self.gen_index(place, base, index, Some(arr))?;
+                    Ok(format!("&({})", idx))
+                }
+                Some(Type::Slice(..)) | Some(Type::Map(..)) => {
+                    let idx = self.gen_index(place, base, index, None)?;
+                    Ok(format!("&({})", idx))
+                }
+                _ => Ok(format!("&({})", self.gen_place(place)?)),
+            },
+            ExprKind::Field(base, field) => Ok(format!("&(({}).{})", self.gen_place(base)?, c_ident(field))),
+            _ => Ok(format!("&({})", self.gen_place(place)?)),
+        }
+    }
+
+    fn gen_safe_block(&mut self, e: &Expr, sb: &SafeBlockExpr) -> Result<String> {
+        let has_timeout = sb.timeout_ms.is_some();
+        let out_ty = e.ty()?.clone();
+        let body_ty = match (&out_ty, has_timeout) {
+            (Type::Or(inner, _), true) => (**inner).clone(),
+            _ => out_ty.clone(),
+        };
+
+        // Evaluate Tier 2 header target expressions in the outer scope before entering locks.
+        let mut explicit_ptrs: Vec<(usize, String, LockMode, Option<String>, Type)> = Vec::new();
+        if let SafeTier::Explicit(targets) = &sb.tier {
+            for (index, target) in targets.iter().enumerate() {
+                let ptr = self.gen_safe_wrapper_ptr(&target.place)?;
+                let inner_ty = match target.place.ty()? {
+                    Type::Safe(inner) => (**inner).clone(),
+                    other => other.clone(),
+                };
+                let wrap_ty = Type::Safe(Box::new(inner_ty.clone()));
+                let sw_var = self.fresh_temp("sw");
+                self.w
+                    .line(&format!("{}* {} = {};", c_type(&wrap_ty), sw_var, ptr));
+                let mode = match target.mode {
+                    Passing::FlexRef | Passing::BindRef => LockMode::Write,
+                    _ => LockMode::Read,
+                };
+                let alias = target.name.as_ref().map(|(n, _)| n.clone());
+                explicit_ptrs.push((index, sw_var, mode, alias, inner_ty));
+            }
+        }
+
+        let timeout_expr = if let Some(ms) = &sb.timeout_ms {
+            let ms_val = self.gen_expr(ms)?;
+            let ms_tmp = self.fresh_temp("timeout");
+            self.w.line(&format!("int64_t {} = {};", ms_tmp, ms_val));
+            ms_tmp
+        } else {
+            "0".to_string()
+        };
+
+        let mut req_inits: Vec<String> = Vec::with_capacity(sb.resolved.len());
+        for lock in &sb.resolved {
+            let write = if lock.mode == LockMode::Write {
+                "true"
+            } else {
+                "false"
+            };
+            let lock_ptr = match &lock.target {
+                ResolvedLockTarget::Var { name, .. } => {
+                    if self.pointers.contains(name) {
+                        format!("&{}->lock", c_ident(name))
+                    } else {
+                        format!("&{}.lock", c_ident(name))
+                    }
+                }
+                ResolvedLockTarget::Shared { shape, field, .. } => {
+                    format!("&{}.lock", shared_name(shape, field))
+                }
+                ResolvedLockTarget::Region { name } => format!("{}->lock", c_ident(name)),
+                ResolvedLockTarget::ExplicitTarget { index, .. } => explicit_ptrs
+                    .iter()
+                    .find(|(idx, ..)| idx == index)
+                    .map(|(_, sw_var, ..)| format!("&{}->lock", sw_var))
+                    .ok_or_else(|| {
+                        Error::internal_at(e.span, "missing Tier 2 safeblock target pointer")
+                    })?,
+            };
+            req_inits.push(format!("{{ {}, {}, false }}", lock_ptr, write));
+        }
+
+        let out_var = if out_ty == Type::Nothing {
+            String::new()
+        } else {
+            let tmp = self.fresh_temp("sb");
+            self.w.line(&format!("{} {};", c_type(&out_ty), tmp));
+            tmp
+        };
+
+        let req_count = req_inits.len();
+        let reqs_var = if req_count > 0 {
+            let rv = self.fresh_temp("reqs");
+            self.w.line(&format!(
+                "vela__rt__safelock_req_t {}[{}] = {{ {} }};",
+                rv,
+                req_count,
+                req_inits.join(", ")
+            ));
+            let err_var = self.fresh_temp("lerr");
+            self.w.line(&format!(
+                "vela__rt__lock_err_t {} = vela__rt__safeblock_enter({}, {}, {}, {}, NULL);",
+                err_var,
+                rv,
+                req_count,
+                if has_timeout { "true" } else { "false" },
+                timeout_expr
+            ));
+            if has_timeout {
+                let t_out = tag_value(LOCK_ERROR, TIMED_OUT);
+                let t_can = tag_value(LOCK_ERROR, CANCELLED);
+                let t_poi = tag_value(LOCK_ERROR, POISONED);
+                self.w.open(&format!("if ({} != VELA__RT__LOCK_OK)", err_var));
+                self.w.line(&format!("{}.ok = false;", out_var));
+                self.w.line(&format!(
+                    "{}.error = ({}){{ .tag = ({} == VELA__RT__LOCK_TIMED_OUT ? {} : ({} == VELA__RT__LOCK_CANCELLED ? {} : {})) }};",
+                    out_var,
+                    mangle(LOCK_ERROR),
+                    err_var,
+                    t_out,
+                    err_var,
+                    t_can,
+                    t_poi
+                ));
+                self.w.reopen("else");
+            } else {
+                let loc = self.location(e.span);
+                self.w.open(&format!("if ({} != VELA__RT__LOCK_OK)", err_var));
+                self.w
+                    .line(&format!("vela__rt__safeblock_trap({}, {});", err_var, loc));
+                self.w.close();
+                self.w.open("");
+            }
+            Some(rv)
+        } else {
+            self.w.open("");
+            None
+        };
+
+        self.enter_block_for(&sb.body);
+        if let Some(rv) = &reqs_var
+            && let Some(group) = self.safe_cleanups.last_mut()
+        {
+            group.push((rv.clone(), req_count.to_string()));
+        }
+
+        // Bind Tier 2 aliases to unwrapped inner pointers for the body scope.
+        let mut saved_aliases: Vec<(String, bool, bool, bool)> = Vec::new();
+        for (_, sw_var, mode, alias, inner_ty) in &explicit_ptrs {
+            if let Some(name) = alias {
+                let was_ptr = self.pointers.insert(name.clone());
+                let read_only = *mode == LockMode::Read;
+                let was_const = if read_only {
+                    self.const_vars.insert(name.clone())
+                } else {
+                    self.const_vars.remove(name)
+                };
+                let was_safe = self.safe_vars.remove(name);
+                saved_aliases.push((name.clone(), was_ptr, was_const, was_safe));
+                let const_kw = if read_only { " const" } else { "" };
+                self.w.line(&format!(
+                    "{}{}* {} = &{}->value;",
+                    c_type(inner_ty),
+                    const_kw,
+                    c_ident(name),
+                    sw_var
+                ));
+                self.w.line(&format!("(void){};", c_ident(name)));
+            }
+        }
+
+        let body_res = (|| -> Result<()> {
+            if body_ty != Type::Nothing
+                && let Some((last, rest)) = sb.body.split_last()
+                && let StmtKind::Expr(last_expr) = &last.kind
+            {
+                self.gen_statements(rest, &sb.body)?;
+                let val = self.gen_expr(last_expr)?;
+                if has_timeout {
+                    self.w.line(&format!("{}.ok = true;", out_var));
+                    self.w.line(&format!("{}.value = {};", out_var, val));
+                } else {
+                    self.w.line(&format!("{} = {};", out_var, val));
+                }
+            } else {
+                self.gen_statements(&sb.body, &sb.body)?;
+                if has_timeout
+                    && !matches!(
+                        sb.body.last().map(|s| &s.kind),
+                        Some(StmtKind::Send(_) | StmtKind::Break(..) | StmtKind::Continue(_))
+                    )
+                {
+                    self.w.line(&format!("{}.ok = true;", out_var));
+                }
+            }
+            Ok(())
+        })();
+
+        self.leave_block(&sb.body);
+        self.w.close();
+        for (name, was_ptr, was_const, was_safe) in saved_aliases.into_iter().rev() {
+            if !was_ptr {
+                self.pointers.remove(&name);
+            }
+            if was_const {
+                self.const_vars.insert(name.clone());
+            } else {
+                self.const_vars.remove(&name);
+            }
+            if was_safe {
+                self.safe_vars.insert(name);
+            }
+        }
+        body_res?;
+        Ok(out_var)
     }
 
     fn gen_unary(&mut self, e: &Expr, op: UnaryOp, operand: &Expr) -> Result<String> {
@@ -9922,6 +10525,9 @@ pub(crate) fn notice_name(name: &str) -> String {
 
 fn task_param_c(ty: &Type, how: &Taken, hidden: bool) -> String {
     match how {
+        Taken::Place(
+            Passing::SafeFlexRef | Passing::SafeFixedRef | Passing::SafeBindRef,
+        ) => format!("{}*", c_type(&Type::Safe(Box::new(ty.clone())))),
         Taken::Place(Passing::FlexRef | Passing::BindRef) => format!("{}*", c_type(ty)),
         Taken::Place(_) => format!("{} const*", c_type(ty)),
         _ if hidden => format!("const {}*", c_type(ty)),
@@ -10383,6 +10989,9 @@ impl UsedTypes {
                     s.fields.iter().for_each(|f| used.add(&f.ty));
                     for member in &s.shared {
                         used.add(&member.field.ty);
+                        if member.safe {
+                            used.add(&Type::Safe(Box::new(member.field.ty.clone())));
+                        }
                         if let Some(value) = &member.field.default {
                             used.expr(value);
                         }
@@ -10396,7 +11005,12 @@ impl UsedTypes {
                     .for_each(|f| used.add(&f.ty)),
                 Item::Kind(_) => {}
                 Item::Task(t) if t.types.is_empty() => {
-                    t.params.iter().for_each(|p| used.add(&p.ty));
+                    t.params.iter().for_each(|p| {
+                        used.add(&p.ty);
+                        if p.passing.is_safe() {
+                            used.add(&Type::Safe(Box::new(p.ty.clone())));
+                        }
+                    });
                     used.add(&t.ret);
                     used.current_err = match &t.ret {
                         Type::Or(_, err) => Some((**err).clone()),
@@ -10514,6 +11128,12 @@ impl UsedTypes {
                 }
             }
             Type::Array(inner, _) | Type::Slice(inner, _) => {
+                self.add(inner);
+                if !self.compounds.contains(ty) {
+                    self.compounds.insert(ty.clone());
+                }
+            }
+            Type::Safe(inner) => {
                 self.add(inner);
                 if !self.compounds.contains(ty) {
                     self.compounds.insert(ty.clone());
@@ -10687,8 +11307,15 @@ impl UsedTypes {
                     values.iter().for_each(|value| self.expr(value))
                 }
                 StmtKind::Region { .. } => {}
-                StmtKind::Binding { names, init, .. } => {
-                    names.iter().for_each(|bound| self.bound(bound));
+                StmtKind::Binding { names, safe, init, .. } => {
+                    names.iter().for_each(|bound| {
+                        self.bound(bound);
+                        if *safe
+                            && let Some(ty) = &bound.ty
+                        {
+                            self.add(&Type::Safe(Box::new(ty.clone())));
+                        }
+                    });
                     init.iter().for_each(|value| self.expr(value));
                 }
                 StmtKind::Assign(targets, values) => {
@@ -11255,6 +11882,9 @@ impl UsedTypes {
                 }
             }
             ExprKind::SafeBlock(sb) => {
+                if let Some(ty) = &e.ty {
+                    self.add(ty);
+                }
                 if let SafeTier::Explicit(targets) = &sb.tier {
                     for target in targets {
                         self.expr(&target.place);
@@ -11681,7 +12311,8 @@ fn value_dependencies(ty: &Type) -> Vec<String> {
         | Type::Results(_)
         | Type::Tuple(_)
         | Type::Array(..)
-        | Type::Slice(..) => vec![c_type(ty)],
+        | Type::Slice(..)
+        | Type::Safe(_) => vec![c_type(ty)],
         _ => Vec::new(),
     }
 }
@@ -11786,6 +12417,7 @@ fn dependencies_of(def: &TypeDef) -> Vec<String> {
             types.iter().flat_map(value_dependencies).collect()
         }
         TypeDef::Compound(Type::Array(items, _)) => value_dependencies(items),
+        TypeDef::Compound(Type::Safe(inner)) => value_dependencies(inner),
         TypeDef::Compound(Type::Map(key, value, _)) => value_dependencies(key)
             .into_iter()
             .chain(value_dependencies(value))
@@ -11885,6 +12517,13 @@ fn signature(
             // never changes as well: `T const*`, which for a pointer is a
             // pointer that stays, not what it points to (`T* const*`). So is a
             // `bind&` one of a type with no contents, which acts as `fixed&`.
+            if p.passing.is_safe() {
+                return format!(
+                    "{}* {}",
+                    c_type(&Type::Safe(Box::new(p.ty.clone()))),
+                    param_name
+                );
+            }
             if p.passing == Passing::FixedRef
                 || (p.passing == Passing::BindRef && !has_contents(&p.ty, is_shape))
             {
