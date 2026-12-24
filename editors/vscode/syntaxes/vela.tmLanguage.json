@@ -130,7 +130,7 @@
         },
         {
           "name": "storage.modifier.mutability.vela",
-          "match": "\\b(fixed|flex|bind|hold)\\b"
+          "match": "\\b(fixed|flex|bind|hold|safe)\\b"
         },
         {
           "name": "keyword.control.concurrency.vela",
@@ -163,6 +163,10 @@
         {
           "name": "storage.type.container.vela",
           "match": "\\b(Chan|Commitment|Actor|List|Map|Poll)\\b"
+        },
+        {
+          "name": "storage.type.builtin.vela",
+          "match": "\\b(LockError|TimedOut|Cancelled|Poisoned|ParseError|InputError)\\b"
         },
         {
           "name": "entity.name.type.custom.vela",

@@ -1803,6 +1803,28 @@ impl<'a> Classifier<'a> {
         }
     }
 
+    /// The intro of a safe reference parameter name, as in `safe& x: T`,
+    /// `safe fixed& x: T`, and `safe bind& x: T`.
+    fn safe_ref_intro(tokens: &Tokens, p: usize) -> Option<String> {
+        if tokens.token(p - 1) != Some(&Token::Amp) || p < 2 {
+            return None;
+        }
+        if tokens.token(p - 2) == Some(&Token::Safe) {
+            return Some("safe&".to_string());
+        }
+        let word = match tokens.token(p - 2) {
+            Some(Token::Fixed) => "fixed",
+            Some(Token::Bind) => "bind",
+            Some(Token::Flex) => "flex",
+            _ => return None,
+        };
+        if tokens.token(p - 3) == Some(&Token::Safe) {
+            Some(format!("safe {}&", word))
+        } else {
+            None
+        }
+    }
+
     fn run(mut self) -> (Vec<Symbol>, Vec<Classified>) {
         let tokens = self.tokens;
         let mut in_type = false;
@@ -2426,19 +2448,25 @@ impl<'a> Classifier<'a> {
                                 ) => {}
                         Token::Fixed | Token::Flex | Token::Bind => {
                             let reference = tokens.token(p + 1) == Some(&Token::Amp);
-                            let intro = match (keyword.clone(), reference) {
-                                (Token::Fixed, false) => "fixed",
-                                (Token::Fixed, true) => "fixed&",
-                                (Token::Bind, false) => "bind",
-                                (Token::Bind, true) => "bind&",
-                                (Token::Flex, false) => "flex",
-                                (Token::Flex, true) => "flex&",
-                                _ => unreachable!(),
-                            };
-                            declaring = Some(intro);
-                            declaring_list = Some(intro);
-                            if loop_start {
-                                loop_words = Some(intro);
+                            if tokens.token(p - 1) == Some(&Token::Safe) {
+                                // `safe fixed& x: T` and `safe bind& x: T` declare their
+                                // parameter name from the `safe fixed&` / `safe bind&`
+                                // intro, so no declaring is set here.
+                            } else {
+                                let intro = match (keyword.clone(), reference) {
+                                    (Token::Fixed, false) => "fixed",
+                                    (Token::Fixed, true) => "fixed&",
+                                    (Token::Bind, false) => "bind",
+                                    (Token::Bind, true) => "bind&",
+                                    (Token::Flex, false) => "flex",
+                                    (Token::Flex, true) => "flex&",
+                                    _ => unreachable!(),
+                                };
+                                declaring = Some(intro);
+                                declaring_list = Some(intro);
+                                if loop_start {
+                                    loop_words = Some(intro);
+                                }
                             }
                         }
                         Token::Case => {
@@ -2743,7 +2771,10 @@ impl<'a> Classifier<'a> {
             Some(Token::Flex | Token::Fixed | Token::Bind) => {
                 word_at(p - 1).map(|word| word.to_string())
             }
-            Some(Token::Amp) if p >= 2 => word_at(p - 2).map(|word| format!("{}&", word)),
+            Some(Token::Amp) if p >= 2 => match Self::safe_ref_intro(tokens, p) {
+                Some(intro) => Some(intro),
+                None => word_at(p - 2).map(|word| format!("{}&", word)),
+            },
             _ => None,
         };
         if in_task_header
@@ -3367,6 +3398,28 @@ fn names_paren(tokens: &Tokens<'_>, q: usize) -> bool {
             Some(Token::Flex | Token::Fixed | Token::Bind)
         )
         || (tokens.ident(q + 1).is_some() && tokens.token(q + 2) == Some(&Token::Colon))
+}
+
+/// The intro of a safe reference parameter name, as in `safe& x: T`,
+/// `safe fixed& x: T`, and `safe bind& x: T`.
+fn safe_ref_intro(tokens: &Tokens, p: usize) -> Option<String> {
+    if tokens.token(p - 1) != Some(&Token::Amp) || p < 2 {
+        return None;
+    }
+    if tokens.token(p - 2) == Some(&Token::Safe) {
+        return Some("safe&".to_string());
+    }
+    let word = match tokens.token(p - 2) {
+        Some(Token::Fixed) => "fixed",
+        Some(Token::Bind) => "bind",
+        Some(Token::Flex) => "flex",
+        _ => return None,
+    };
+    if tokens.token(p - 3) == Some(&Token::Safe) {
+        Some(format!("safe {}&", word))
+    } else {
+        None
+    }
 }
 
 fn closing(tokens: &Tokens<'_>, q: usize) -> Option<usize> {
