@@ -142,6 +142,21 @@ struct ExplicitTargetEntry {
     alias: Option<String>,
 }
 
+#[derive(Default)]
+struct SafeLockStats {
+    read_uncond: bool,
+    write_uncond: bool,
+    read_cond: bool,
+    write_cond: bool,
+}
+
+struct PendingSafeBlockCall {
+    callee: String,
+    span: Span,
+    frame_id: usize,
+    implicit: bool,
+}
+
 struct SafeBlockFrame {
     id: usize,
     implicit: bool,
@@ -149,6 +164,8 @@ struct SafeBlockFrame {
     explicit_targets: Vec<ExplicitTargetEntry>,
     alloc_regions: HashSet<String>,
     outer_scope_depth: usize,
+    branch_depth: usize,
+    stats: HashMap<LockKey, SafeLockStats>,
     span: Span,
 }
 
@@ -218,9 +235,12 @@ pub struct Checker {
     in_actor: Option<String>,
     allowing_commitment_var: bool,
     pending_doing_calls: Vec<(String, Span)>,
-    pending_safeblock_calls: Vec<(String, Span)>,
+    pending_safeblock_calls: Vec<PendingSafeBlockCall>,
+    implicit_frame_shared: HashMap<usize, HashSet<(String, String)>>,
     safe_blocks: Vec<SafeBlockFrame>,
     safe_block_next_id: usize,
+    safe_param_read: HashSet<String>,
+    safe_param_written: HashSet<String>,
     in_safe_header: bool,
     taking_safe_ref: bool,
     safe_write: bool,
@@ -5256,6 +5276,8 @@ impl Checker {
         self.loops.clear();
         self.loop_scopes.clear();
         self.moved.clear();
+        self.safe_param_read.clear();
+        self.safe_param_written.clear();
         self.loop_name = None;
         self.stepping = None;
         if task.kept.is_some() {
@@ -5397,6 +5419,22 @@ impl Checker {
         let owner_broken = task.owner.is_some()
             && method_parts(&task.name).is_some_and(|(of, _)| self.broken.contains(of));
         let whole = self.errors.len() == before && !unsettled && !owner_broken;
+        if whole {
+            for param in &task.params {
+                if param.passing == Passing::SafeFlexRef
+                    && self.safe_param_read.contains(&param.name)
+                    && !self.safe_param_written.contains(&param.name)
+                {
+                    self.warnings.push(Error::at(
+                        param.span,
+                        format!(
+                            "parameter '{}' is declared 'safe&' but is only ever read; use 'safe fixed&' for concurrent reader scaling",
+                            param.name
+                        ),
+                    ));
+                }
+            }
+        }
         // Verify generic body copies into non-header regions only if body checked without errors.
         if !task.types.is_empty() && whole {
             let mut made = Made::default();
@@ -5644,6 +5682,7 @@ impl Checker {
                         true,
                         "safeblock target",
                     )?;
+                    self.note_safe_param_place(&target.place, want_write);
                     let alias_name = if let Some((alias, alias_span)) = &target.name {
                         if !seen_aliases.insert(alias.clone()) {
                             return err(
@@ -5710,6 +5749,8 @@ impl Checker {
             explicit_targets,
             alloc_regions: HashSet::new(),
             outer_scope_depth,
+            branch_depth: 0,
+            stats: HashMap::new(),
             span,
         });
         self.push_scope();
@@ -5751,6 +5792,18 @@ impl Checker {
                     frame.span,
                     "this '&{ ... }' accesses no 'safe' state; use 'block ... fi' for a plain local scope",
                 );
+            }
+            if frame.implicit {
+                let shared_keys: HashSet<(String, String)> = frame
+                    .locks
+                    .iter()
+                    .filter_map(|(k, _)| match k {
+                        LockKey::Shared(shape, field) => Some((shape.clone(), field.clone())),
+                        _ => None,
+                    })
+                    .collect();
+                self.implicit_frame_shared.insert(frame.id, shared_keys);
+                self.check_safeblock_diagnostics(sb, &frame);
             }
             let mut resolved: Vec<ResolvedLock> = frame
                 .locks
@@ -5801,6 +5854,9 @@ impl Checker {
             );
         };
         let want = if write { LockMode::Write } else { LockMode::Read };
+        if info.param && info.passing == Passing::SafeFlexRef {
+            self.note_safe_param_access(name, write);
+        }
         if let Some(alias) = &info.safe_target {
             if write && alias.mode == LockMode::Read {
                 return err(
@@ -5824,6 +5880,14 @@ impl Checker {
         };
         if frame.implicit {
             let key = LockKey::Var(name.to_string());
+            let in_branch = frame.branch_depth > 0;
+            let stats = frame.stats.entry(key.clone()).or_default();
+            match (in_branch, write) {
+                (false, false) => stats.read_uncond = true,
+                (false, true) => stats.write_uncond = true,
+                (true, false) => stats.read_cond = true,
+                (true, true) => stats.write_cond = true,
+            }
             if let Some((_, existing)) = frame.locks.iter_mut().find(|(k, _)| *k == key) {
                 if want == LockMode::Write {
                     existing.mode = LockMode::Write;
@@ -5898,6 +5962,14 @@ impl Checker {
         let want = if write { LockMode::Write } else { LockMode::Read };
         let key = LockKey::Shared(shape.to_string(), field.to_string());
         if frame.implicit {
+            let in_branch = frame.branch_depth > 0;
+            let stats = frame.stats.entry(key.clone()).or_default();
+            match (in_branch, write) {
+                (false, false) => stats.read_uncond = true,
+                (false, true) => stats.write_uncond = true,
+                (true, false) => stats.read_cond = true,
+                (true, true) => stats.write_cond = true,
+            }
             if let Some((_, existing)) = frame.locks.iter_mut().find(|(k, _)| *k == key) {
                 if want == LockMode::Write {
                     existing.mode = LockMode::Write;
@@ -5972,12 +6044,33 @@ impl Checker {
                 }
                 Ok(())
             }
-            ExprKind::Field(base, _) | ExprKind::Deref(base) => {
+            ExprKind::Field(base, _) => self.record_safe_place_access(base, write),
+            ExprKind::Deref(base) => {
+                if matches!(base.ty.as_ref(), Some(Type::Ptr(inner, _)) if matches!(inner.as_ref(), Type::Safe(_)))
+                {
+                    let expr_text = self.written_text(place);
+                    if self.safe_blocks.last().is_some_and(|f| f.implicit) {
+                        return err(
+                            place.span,
+                            format!(
+                                "cannot lock dynamic target '{0}' in implicit '&{{ ... }}'; evaluate and bind it explicitly with '&[flex& slot = &{0}] {{ ... }}'",
+                                expr_text
+                            ),
+                        );
+                    }
+                }
                 self.record_safe_place_access(base, write)
             }
             ExprKind::Index(base, _) => {
-                if matches!(base.ty.as_ref(), Some(Type::Array(inner, _) | Type::Slice(inner, _)) if matches!(inner.as_ref(), Type::Safe(_)))
-                {
+                let elem_is_safe = matches!(
+                    base.ty.as_ref(),
+                    Some(
+                        Type::Array(inner, _)
+                            | Type::Slice(inner, _)
+                            | Type::Map(_, inner, _)
+                    ) if matches!(inner.as_ref(), Type::Safe(_))
+                );
+                if elem_is_safe {
                     let expr_text = self.written_text(place);
                     if self.safe_blocks.last().is_some_and(|f| f.implicit) {
                         return err(
@@ -6250,16 +6343,267 @@ impl Checker {
         Ok(())
     }
 
+    fn note_safe_param_access(&mut self, name: &str, write: bool) {
+        if write {
+            self.safe_param_written.insert(name.to_string());
+        } else {
+            self.safe_param_read.insert(name.to_string());
+        }
+    }
+
+    fn note_safe_param_place(&mut self, place: &Expr, write: bool) {
+        if let ExprKind::Var(name) = &place.kind
+            && self
+                .lookup(name)
+                .is_some_and(|info| info.param && info.passing == Passing::SafeFlexRef)
+        {
+            self.note_safe_param_access(name, write);
+        }
+    }
+
+    fn check_safe_element_access(
+        &self,
+        elem_ty: &Type,
+        target: &str,
+        span: Span,
+        for_deref: bool,
+    ) -> Result<()> {
+        if !matches!(elem_ty, Type::Safe(_)) || self.in_safe_header || self.taking_safe_ref {
+            return Ok(());
+        }
+        let what = if for_deref { "target" } else { "element" };
+        if self.safe_blocks.is_empty() {
+            return err(
+                span,
+                format!(
+                    "cannot access 'safe' {} '{}' outside a SafeBlock ('&{{ ... }}' or '&[...] {{ ... }}')",
+                    what, target
+                ),
+            );
+        }
+        if self.safe_blocks.last().is_some_and(|f| f.implicit) {
+            return err(
+                span,
+                format!(
+                    "cannot lock dynamic target '{0}' in implicit '&{{ ... }}'; evaluate and bind it explicitly with '&[flex& slot = &{0}] {{ ... }}'",
+                    target
+                ),
+            );
+        }
+        err(
+            span,
+            format!(
+                "'{0}' is not locked by this '&[...]' header; bind it with '&[flex& slot = &{0}] {{ ... }}'",
+                target
+            ),
+        )
+    }
+
+    fn check_safeblock_diagnostics(&mut self, sb: &SafeBlockExpr, frame: &SafeBlockFrame) {
+        if !frame.implicit || frame.locks.is_empty() {
+            return;
+        }
+        // Warnings #1 (conditional write-lock escalation) & #2 (conditional multi-lock over-locking)
+        let multi_lock = frame.locks.len() >= 2;
+        for (key, _) in &frame.locks {
+            let Some(stats) = frame.stats.get(key) else {
+                continue;
+            };
+            let name = match key {
+                LockKey::Var(n) => n.clone(),
+                LockKey::Shared(shape, field) => format!("{}.{}", unqualified(shape), field),
+                LockKey::Explicit(_) => continue,
+            };
+            if stats.read_uncond && !stats.write_uncond && stats.write_cond {
+                self.warnings.push(Error::at(
+                    frame.span,
+                    format!(
+                        "'{0}' is mutated only inside a conditional branch, so this '&{{ ... }}' acquires an exclusive write lock on '{0}' for the whole block; split the write or use '&[fixed& {0}]' / '&[flex& {0}]'",
+                        name
+                    ),
+                ));
+            }
+            if multi_lock
+                && !stats.read_uncond
+                && !stats.write_uncond
+                && (stats.read_cond || stats.write_cond)
+            {
+                self.warnings.push(Error::at(
+                    frame.span,
+                    format!(
+                        "'{0}' is used only inside a conditional branch, so this '&{{ ... }}' locks '{0}' unconditionally at entry; split it into its own block or use explicit '&[...]'",
+                        name
+                    ),
+                ));
+            }
+        }
+        // Warning #3 (loop or blocking OS I/O inside implicit `&{ ... }`)
+        self.warn_safeblock_loops_and_io(&sb.body);
+        // Warning #4 (wide lock fan-out >= 3 distinct targets)
+        if frame.locks.len() >= 3 {
+            self.warnings.push(Error::at(
+                frame.span,
+                format!(
+                    "this '&{{ ... }}' locks {} 'safe' targets simultaneously; consider splitting it or using explicit '&[...]'",
+                    frame.locks.len()
+                ),
+            ));
+        }
+    }
+
+    fn warn_safeblock_loops_and_io(&mut self, block: &[Stmt]) {
+        for stmt in block {
+            match &stmt.kind {
+                StmtKind::Loop(_, body, finally) => {
+                    self.warnings.push(Error::at(
+                        stmt.span,
+                        "loop inside implicit '&{ ... }' holds locks across every iteration; narrow the SafeBlock inside the loop or use explicit '&[...]'",
+                    ));
+                    self.warn_safeblock_loops_and_io(body);
+                    if let Some(fin) = finally {
+                        self.warn_safeblock_loops_and_io(fin);
+                    }
+                }
+                StmtKind::Parted(parted) => {
+                    self.warnings.push(Error::at(
+                        stmt.span,
+                        "loop inside implicit '&{ ... }' holds locks across every iteration; narrow the SafeBlock inside the loop or use explicit '&[...]'",
+                    ));
+                    self.warn_safeblock_loops_and_io(&parted.start);
+                    self.warn_safeblock_loops_and_io(&parted.step);
+                    self.warn_safeblock_loops_and_io(&parted.body);
+                    if let Some(fin) = &parted.finally {
+                        self.warn_safeblock_loops_and_io(fin);
+                    }
+                }
+                StmtKind::Each(_, _, source, body, finally) => {
+                    self.warn_safeblock_io_expr(source);
+                    self.warnings.push(Error::at(
+                        stmt.span,
+                        "loop inside implicit '&{ ... }' holds locks across every iteration; narrow the SafeBlock inside the loop or use explicit '&[...]'",
+                    ));
+                    self.warn_safeblock_loops_and_io(body);
+                    if let Some(fin) = finally {
+                        self.warn_safeblock_loops_and_io(fin);
+                    }
+                }
+                StmtKind::Turns(turns) => {
+                    self.warnings.push(Error::at(
+                        stmt.span,
+                        "loop inside implicit '&{ ... }' holds locks across every iteration; narrow the SafeBlock inside the loop or use explicit '&[...]'",
+                    ));
+                    for turn in turns {
+                        self.warn_safeblock_loops_and_io(turn);
+                    }
+                }
+                StmtKind::When(arms, else_block) => {
+                    for arm in arms {
+                        for part in arm.cond.parts() {
+                            self.warn_safeblock_io_expr(&part.value);
+                        }
+                        self.warn_safeblock_loops_and_io(&arm.body);
+                    }
+                    if let Some(eb) = else_block {
+                        self.warn_safeblock_loops_and_io(eb);
+                    }
+                }
+                StmtKind::Match(subject, cases) => {
+                    self.warn_safeblock_io_expr(subject);
+                    for case in cases {
+                        self.warn_safeblock_loops_and_io(&case.body);
+                    }
+                }
+                StmtKind::Block(inner) => self.warn_safeblock_loops_and_io(inner),
+                StmtKind::Named(_, inner) => {
+                    self.warn_safeblock_loops_and_io(std::slice::from_ref(inner.as_ref()));
+                }
+                StmtKind::Expr(e) => self.warn_safeblock_io_expr(e),
+                StmtKind::Binding { init: values, .. }
+                | StmtKind::Assign(_, values)
+                | StmtKind::Send(values)
+                | StmtKind::SetResults(_, values) => {
+                    for e in values {
+                        self.warn_safeblock_io_expr(e);
+                    }
+                }
+                StmtKind::Step { target, value, .. } => {
+                    self.warn_safeblock_io_expr(target);
+                    self.warn_safeblock_io_expr(value);
+                }
+                StmtKind::Break(_, Some(val)) => self.warn_safeblock_io_expr(val),
+                StmtKind::Assert { condition, message, .. } => {
+                    self.warn_safeblock_io_expr(condition);
+                    if let Some(msg) = message {
+                        self.warn_safeblock_io_expr(msg);
+                    }
+                }
+                StmtKind::Select(_)
+                | StmtKind::Event(_)
+                | StmtKind::Region { .. }
+                | StmtKind::Break(_, None)
+                | StmtKind::Continue(_) => {}
+            }
+        }
+    }
+
+    fn warn_safeblock_io_expr(&mut self, expr: &Expr) {
+        let mut warnings: Vec<(Span, String)> = Vec::new();
+        visit_expr(expr, &mut |e| {
+            match &e.kind {
+                // Nested SafeBlocks and closures run their own diagnostics.
+                ExprKind::SafeBlock(_) | ExprKind::Closure { .. } => return false,
+                ExprKind::LoopValue(vl) => {
+                    warnings.push((
+                        vl.stmt.span,
+                        "loop inside implicit '&{ ... }' holds locks across every iteration; narrow the SafeBlock inside the loop or use explicit '&[...]'".to_string(),
+                    ));
+                }
+                ExprKind::Scan { .. } => {
+                    warnings.push((
+                        e.span,
+                        "'scan' performs blocking OS I/O while holding locks in implicit '&{ ... }'; move it outside the SafeBlock or use explicit '&[...]'".to_string(),
+                    ));
+                }
+                ExprKind::Call { name, .. } if is_blocking_io_call(name) => {
+                    let short = unqualified(name);
+                    warnings.push((
+                        e.span,
+                        format!(
+                            "'{}' performs blocking OS I/O or sleeps while holding locks in implicit '&{{ ... }}'; move it outside the SafeBlock or use explicit '&[...]'",
+                            short
+                        ),
+                    ));
+                }
+                ExprKind::MethodCall { name, .. } if is_blocking_io_call(name) => {
+                    warnings.push((
+                        e.span,
+                        format!(
+                            "'{}' performs blocking OS I/O or sleeps while holding locks in implicit '&{{ ... }}'; move it outside the SafeBlock or use explicit '&[...]'",
+                            name
+                        ),
+                    ));
+                }
+                _ => {}
+            }
+            true
+        });
+        for (span, message) in warnings {
+            self.warnings.push(Error::at(span, message));
+        }
+    }
+
     fn check_safeblock_awaits(&mut self, items: &[Item]) {
         if self.pending_safeblock_calls.is_empty() {
             return;
         }
         let mut direct_suspend: HashMap<String, &'static str> = HashMap::new();
+        let mut direct_shared_safe: HashMap<String, Vec<(String, String)>> = HashMap::new();
         let mut callees: HashMap<String, Vec<String>> = HashMap::new();
         for item in items {
             let Item::Task(t) = item else { continue };
             let mut suspend: Option<&'static str> = None;
             let mut calls = Vec::new();
+            let mut shared_safe: Vec<(String, String)> = Vec::new();
             for stmt in &t.body {
                 if suspend.is_none() {
                     suspend = stmt_direct_suspend(stmt);
@@ -6279,6 +6623,19 @@ impl Checker {
                             suspend = Some("wait_and_receive");
                         }
                     }
+                    ExprKind::Shared { shape, field } => {
+                        let is_safe = self
+                            .shapes
+                            .get(shape)
+                            .and_then(|s| s.shared.iter().find(|m| m.field.name == *field))
+                            .is_some_and(|m| m.safe);
+                        if is_safe {
+                            let pair = (shape.clone(), field.clone());
+                            if !shared_safe.contains(&pair) {
+                                shared_safe.push(pair);
+                            }
+                        }
+                    }
                     _ => {}
                 }
                 true
@@ -6286,35 +6643,75 @@ impl Checker {
             if let Some(kind) = suspend {
                 direct_suspend.insert(t.name.clone(), kind);
             }
+            if !shared_safe.is_empty() {
+                direct_shared_safe.insert(t.name.clone(), shared_safe);
+            }
             callees.insert(t.name.clone(), calls);
         }
         let pending = std::mem::take(&mut self.pending_safeblock_calls);
-        for (task_name, span) in pending {
+        for call in pending {
             let mut visited = HashSet::new();
-            let mut stack = vec![task_name.clone()];
-            let mut found: Option<(String, &'static str)> = None;
+            let mut stack = vec![call.callee.clone()];
+            let mut found_suspend: Option<(String, &'static str)> = None;
             while let Some(cur) = stack.pop() {
                 if !visited.insert(cur.clone()) {
                     continue;
                 }
                 if let Some(&what) = direct_suspend.get(&cur) {
-                    found = Some((cur, what));
+                    found_suspend = Some((cur, what));
                     break;
                 }
                 if let Some(nexts) = callees.get(&cur) {
                     stack.extend(nexts.iter().cloned());
                 }
             }
-            if let Some((culprit, what)) = found {
+            if let Some((culprit, what)) = found_suspend {
                 self.record(Error::at(
-                    span,
+                    call.span,
                     format!(
                         "cannot call '{}' inside a SafeBlock because '{}' executes blocking '{}' while locks are held",
-                        unqualified(&task_name),
+                        unqualified(&call.callee),
                         unqualified(&culprit),
                         what
                     ),
                 ));
+            }
+            if call.implicit {
+                let named_shared = self.implicit_frame_shared.get(&call.frame_id);
+                let mut visited_shared = HashSet::new();
+                let mut stack_shared = vec![call.callee.clone()];
+                let mut hidden_global: Option<(String, String)> = None;
+                while let Some(cur) = stack_shared.pop() {
+                    if !visited_shared.insert(cur.clone()) {
+                        continue;
+                    }
+                    if let Some(fields) = direct_shared_safe.get(&cur) {
+                        for pair in fields {
+                            let visible = named_shared.is_some_and(|set| set.contains(pair));
+                            if !visible {
+                                hidden_global = Some(pair.clone());
+                                break;
+                            }
+                        }
+                        if hidden_global.is_some() {
+                            break;
+                        }
+                    }
+                    if let Some(nexts) = callees.get(&cur) {
+                        stack_shared.extend(nexts.iter().cloned());
+                    }
+                }
+                if let Some((shape, field)) = hidden_global {
+                    self.record(Error::at(
+                        call.span,
+                        format!(
+                            "helper '{}' accesses synchronized '{}.{}' not visible at this '&{{ ... }}' entry; pass it via 'safe&' or list it explicitly in '&[...]'",
+                            unqualified(&call.callee),
+                            unqualified(&shape),
+                            field
+                        ),
+                    ));
+                }
             }
         }
     }
@@ -8627,12 +9024,28 @@ impl Checker {
         let mut given = Vec::new();
         let mut states = Vec::new();
         for (i, arm) in arms.iter_mut().enumerate() {
+            if i > 0
+                && let Some(frame) = self.safe_blocks.last_mut()
+            {
+                frame.branch_depth = frame.branch_depth.saturating_add(1);
+            }
             let value = match gives {
-                None => self
-                    .check_condition(&mut arm.cond, &mut arm.body, None)
-                    .map(|_| None)?,
+                None => {
+                    let res = self.check_condition_branched(&mut arm.cond, &mut arm.body, None, true);
+                    if i > 0
+                        && let Some(frame) = self.safe_blocks.last_mut()
+                    {
+                        frame.branch_depth = frame.branch_depth.saturating_sub(1);
+                    }
+                    res.map(|_| None)?
+                }
                 Some(_) => {
-                    let found = self.check_condition(&mut arm.cond, &mut arm.body, gives);
+                    let found = self.check_condition_branched(&mut arm.cond, &mut arm.body, gives, true);
+                    if i > 0
+                        && let Some(frame) = self.safe_blocks.last_mut()
+                    {
+                        frame.branch_depth = frame.branch_depth.saturating_sub(1);
+                    }
                     self.note_branch(found, arm.span)
                 }
             };
@@ -8643,12 +9056,24 @@ impl Checker {
         }
         match else_block {
             Some(else_b) => {
+                if let Some(frame) = self.safe_blocks.last_mut() {
+                    frame.branch_depth = frame.branch_depth.saturating_add(1);
+                }
                 let value = match gives {
                     Some(branches) => {
                         let found = self.check_value_block(Vec::new(), else_b, span, branches);
+                        if let Some(frame) = self.safe_blocks.last_mut() {
+                            frame.branch_depth = frame.branch_depth.saturating_sub(1);
+                        }
                         self.note_branch(found, span)
                     }
-                    None => self.check_scoped_block(else_b).map(|()| None)?,
+                    None => {
+                        let res = self.check_scoped_block(else_b);
+                        if let Some(frame) = self.safe_blocks.last_mut() {
+                            frame.branch_depth = frame.branch_depth.saturating_sub(1);
+                        }
+                        res.map(|()| None)?
+                    }
                 };
                 all_moved.extend(self.moved.iter().cloned());
                 given.extend(value.map(|(ty, at)| (arms.len(), ty, at)));
@@ -8766,8 +9191,18 @@ impl Checker {
         body: &mut Block,
         gives: Option<Branches>,
     ) -> Result<Option<(Type, Span)>> {
+        self.check_condition_branched(cond, body, gives, false)
+    }
+
+    fn check_condition_branched(
+        &mut self,
+        cond: &mut Condition,
+        body: &mut Block,
+        gives: Option<Branches>,
+        in_branch: bool,
+    ) -> Result<Option<(Type, Span)>> {
         let narrowed = self.narrowed.len();
-        let result = self.check_condition_parts(cond, body, gives);
+        let result = self.check_condition_parts(cond, body, gives, in_branch);
         self.narrowed.truncate(narrowed);
         let result = result?;
         self.settle_type_tests(cond, body);
@@ -8779,13 +9214,23 @@ impl Checker {
         cond: &mut Condition,
         body: &mut Block,
         gives: Option<Branches>,
+        in_branch: bool,
     ) -> Result<Option<(Type, Span)>> {
         if !cond.single() {
             let at = cond.value.span;
             self.push_scope();
-            let result = self.check_parts(cond).and_then(|()| match gives {
-                Some(branches) => self.check_value_block(Vec::new(), body, at, branches),
-                None => self.check_scoped_block(body).map(|()| None),
+            let result = self.check_parts(cond).and_then(|()| {
+                if in_branch && let Some(frame) = self.safe_blocks.last_mut() {
+                    frame.branch_depth = frame.branch_depth.saturating_add(1);
+                }
+                let res = match gives {
+                    Some(branches) => self.check_value_block(Vec::new(), body, at, branches),
+                    None => self.check_scoped_block(body).map(|()| None),
+                };
+                if in_branch && let Some(frame) = self.safe_blocks.last_mut() {
+                    frame.branch_depth = frame.branch_depth.saturating_sub(1);
+                }
+                res
             });
             self.pop_scope();
             return result;
@@ -8800,12 +9245,19 @@ impl Checker {
         let ty = self.or_unknown(found);
         let Some(pattern) = &mut cond.pattern else {
             self.expect_type(&ty, &Type::Bool, cond.value.span)?;
-            return match gives {
+            if in_branch && let Some(frame) = self.safe_blocks.last_mut() {
+                frame.branch_depth = frame.branch_depth.saturating_add(1);
+            }
+            let res = match gives {
                 Some(branches) => {
                     self.check_value_block(Vec::new(), body, cond.value.span, branches)
                 }
                 None => self.check_scoped_block(body).map(|()| None),
             };
+            if in_branch && let Some(frame) = self.safe_blocks.last_mut() {
+                frame.branch_depth = frame.branch_depth.saturating_sub(1);
+            }
+            return res;
         };
         if matches!(pattern.kind, PatternKind::Any) {
             return err(
@@ -8815,10 +9267,17 @@ impl Checker {
         }
         let bindings = self.part_bindings(&ty, &mut cond.value, pattern)?;
         self.bind_from(&bindings, &cond.value);
-        match gives {
+        if in_branch && let Some(frame) = self.safe_blocks.last_mut() {
+            frame.branch_depth = frame.branch_depth.saturating_add(1);
+        }
+        let res = match gives {
             Some(branches) => self.check_value_block(bindings, body, pattern.span, branches),
             None => self.check_block_with(bindings, body).map(|()| None),
+        };
+        if in_branch && let Some(frame) = self.safe_blocks.last_mut() {
+            frame.branch_depth = frame.branch_depth.saturating_sub(1);
         }
+        res
     }
 
     fn check_parts(&mut self, cond: &mut Condition) -> Result<()> {
@@ -11060,8 +11519,14 @@ impl Checker {
             seen.insert(label);
             match gives {
                 Some(words) => {
+                    if let Some(frame) = self.safe_blocks.last_mut() {
+                        frame.branch_depth = frame.branch_depth.saturating_add(1);
+                    }
                     let found =
                         self.check_value_block(bindings, &mut case.body, case.pattern.span, words);
+                    if let Some(frame) = self.safe_blocks.last_mut() {
+                        frame.branch_depth = frame.branch_depth.saturating_sub(1);
+                    }
                     let value = self.note_branch(found, case.pattern.span);
                     given.extend(value.map(|(ty, at)| (i, ty, at)));
                 }
@@ -11079,7 +11544,14 @@ impl Checker {
                             "a case gives a value with '=' only where the match is one itself, as in 'fixed name = match …'; the cases of a match on its own hold statements, written on the lines below it",
                         );
                     }
-                    self.check_block_with(bindings, &mut case.body)?;
+                    if let Some(frame) = self.safe_blocks.last_mut() {
+                        frame.branch_depth = frame.branch_depth.saturating_add(1);
+                    }
+                    let res = self.check_block_with(bindings, &mut case.body);
+                    if let Some(frame) = self.safe_blocks.last_mut() {
+                        frame.branch_depth = frame.branch_depth.saturating_sub(1);
+                    }
+                    res?;
                 }
             }
             branches.push(self.branch_state(&case.body, &entry));
@@ -14480,7 +14952,7 @@ impl Checker {
             }
             ExprKind::Lookup(base, index) => {
                 let base_ty = self.check_expr(base)?;
-                self.check_lookup(&base_ty, index, span)
+                self.check_lookup(base, &base_ty, index, span)
             }
             ExprKind::Array(values) => self.check_array(values, span),
             ExprKind::Tuple(values) => self.check_tuple(values),
@@ -14681,8 +15153,13 @@ impl Checker {
         if is_sys_parse_task(name) {
             return self.check_sys_parse_call(span, on_a_value, name, types, args);
         }
-        if !self.safe_blocks.is_empty() {
-            self.pending_safeblock_calls.push((name.to_string(), span));
+        if let Some(frame) = self.safe_blocks.last() {
+            self.pending_safeblock_calls.push(PendingSafeBlockCall {
+                callee: name.to_string(),
+                span,
+                frame_id: frame.id,
+                implicit: frame.implicit,
+            });
         }
         let (info, group) = match self.task_call_setup(span, on_a_value, name, types, args)? {
             CallSetup::Checked(ty) => return Ok(ty),
@@ -16346,7 +16823,7 @@ impl Checker {
         } else {
             ""
         };
-        ty.ptr_inner().cloned().ok_or_else(|| {
+        let inner = ty.ptr_inner().cloned().ok_or_else(|| {
             Error::at(
                 span,
                 format!(
@@ -16354,7 +16831,9 @@ impl Checker {
                     ty, hint
                 ),
             )
-        })
+        })?;
+        self.check_safe_element_access(&inner, &format!("{}^", self.written_text(e)), span, true)?;
+        Ok(inner)
     }
 
     fn check_pipe(&mut self, expr: &mut Expr) -> Result<Type> {
@@ -17946,9 +18425,17 @@ impl Checker {
         })
     }
 
-    fn check_lookup(&mut self, base_ty: &Type, index: &mut Expr, span: Span) -> Result<Type> {
+    fn check_lookup(
+        &mut self,
+        base: &Expr,
+        base_ty: &Type,
+        index: &mut Expr,
+        span: Span,
+    ) -> Result<Type> {
         if let Type::Map(key, value, _) = base_ty {
             self.check_key(key, index)?;
+            let target = format!("{}[#{}]", self.written_text(base), self.written_text(index));
+            self.check_safe_element_access(value, &target, span, false)?;
             return Ok(Type::Maybe(value.clone()));
         }
         let ty = self.check_expr(index)?;
@@ -17988,6 +18475,8 @@ impl Checker {
                 );
             }
         };
+        let target = format!("{}[#{}]", self.written_text(base), self.written_text(index));
+        self.check_safe_element_access(&item, &target, span, false)?;
         Ok(Type::Maybe(Box::new(item)))
     }
 
@@ -18008,6 +18497,8 @@ impl Checker {
         }
         if let Type::Map(key, value, _) = base_ty {
             self.check_key(key, index)?;
+            let target = format!("{}[{}]", self.written_text(base), self.written_text(index));
+            self.check_safe_element_access(value, &target, span, false)?;
             return Ok((**value).clone());
         }
         let items = match base_ty {
@@ -18069,34 +18560,8 @@ impl Checker {
             if let Some(value) = constant_int(index) {
                 out_of_range(value, index.span, "index")?;
             }
-            if matches!(&items, Type::Safe(_)) && !self.in_safe_header && !self.taking_safe_ref {
-                let expr_text = self.written_text(base);
-                if self.safe_blocks.is_empty() {
-                    return err(
-                        span,
-                        format!(
-                            "cannot access 'safe' element '{}[…]' outside a SafeBlock ('&{{ ... }}' or '&[...] {{ ... }}')",
-                            expr_text
-                        ),
-                    );
-                }
-                if self.safe_blocks.last().is_some_and(|f| f.implicit) {
-                    return err(
-                        span,
-                        format!(
-                            "cannot lock dynamic target '{0}[…]' in implicit '&{{ ... }}'; evaluate and bind it explicitly with '&[flex& slot = &{0}[i]] {{ ... }}'",
-                            expr_text
-                        ),
-                    );
-                }
-                return err(
-                    span,
-                    format!(
-                        "'{0}[…]' is not locked by this '&[...]' header; bind it with '&[flex& slot = &{0}[i]] {{ ... }}'",
-                        expr_text
-                    ),
-                );
-            }
+            let target = format!("{}[{}]", self.written_text(base), self.written_text(index));
+            self.check_safe_element_access(&items, &target, span, false)?;
             return Ok(items);
         };
         if let Some(s) = step {
@@ -23459,6 +23924,7 @@ impl Checker {
                 let _ = ty?;
                 let (_key, inner_ty, _dynamic) =
                     self.check_safe_place_expr(place, want_write, false, param)?;
+                self.note_safe_param_place(place, want_write);
                 if !self.safe_blocks.is_empty() {
                     self.record_safe_place_access(place, want_write)?;
                 }
@@ -24641,11 +25107,15 @@ impl Checker {
         if written != *count {
             return Ok(false);
         }
+        let item_target = match items.as_ref() {
+            Type::Safe(inner) => inner.as_ref(),
+            other => other,
+        };
         match &mut expr.kind {
             ExprKind::Array(values) => values
                 .iter_mut()
-                .try_for_each(|value| self.coerce(value, items))?,
-            ExprKind::Repeat { value, .. } => self.coerce(value, items)?,
+                .try_for_each(|value| self.coerce(value, item_target))?,
+            ExprKind::Repeat { value, .. } => self.coerce(value, item_target)?,
             _ => return Ok(false),
         }
         expr.ty = Some(expected.clone());
@@ -30331,4 +30801,28 @@ fn stmt_direct_suspend(stmt: &Stmt) -> Option<&'static str> {
         }) => sb.body.iter().find_map(stmt_direct_suspend),
         _ => None,
     }
+}
+
+fn is_blocking_io_call(name: &str) -> bool {
+    matches!(
+        unqualified(name),
+        "sleep"
+            | "sleep_ms"
+            | "open_handle"
+            | "read_rest"
+            | "read_line"
+            | "write_text"
+            | "rename_path"
+            | "remove_path"
+            | "fetch"
+            | "fetch_post"
+            | "fetch_json"
+            | "fetch_with_timeout"
+            | "ws_connect"
+            | "ws_accept"
+            | "http_client_request"
+            | "read_http_request"
+            | "rpc_call"
+            | "rpc_notify"
+    )
 }
