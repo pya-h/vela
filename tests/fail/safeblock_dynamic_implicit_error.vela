@@ -1,0 +1,11 @@
+; error: 4:16: cannot lock dynamic target 'buckets[idx]' in implicit '&{ ... }'; evaluate and bind it explicitly with '&[flex& slot = &buckets[idx]] { ... }'
+task bump(safe& buckets: [safe int#4], idx: int)
+    &{
+        buckets[idx]++
+    }
+fi
+
+task main()
+    safe flex buckets: [safe int#4] = [0, 0, 0, 0]
+    bump(&buckets, 0)
+fi

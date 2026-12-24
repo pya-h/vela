@@ -1,0 +1,10 @@
+; error: 7:22: cannot let a slice, pointer, or reference derived from 'safe' state escape by assigning to an outer binding; use '.copy()' into a local non-'safe' region first
+task main()
+    safe region r default
+    safe bind arr = new [int]([1, 2, 3, 4]) at r
+    flex escaped = new [int]() at r
+    &{
+        escaped = arr[0..2]
+    }
+    show(escaped.len)
+fi

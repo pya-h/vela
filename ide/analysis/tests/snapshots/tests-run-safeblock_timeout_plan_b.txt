@@ -1,0 +1,84 @@
+  1 | ; Bounded wait with after <ms> and Plan B LockError handling on both tiers.
+    | comment:; Bounded wait with after <ms> and Plan B LockError handling on both tiers.
+  2 | task try_bump_explicit(safe& counter: int, wait_ms: int) -> bool ~ LockError
+    | keyword:task  task:try_bump_explicit  punctuation:(  keyword:safe  keyword:&  parameter:counter  punctuation::  type-builtin:int  punctuation:,  parameter:wait_ms  punctuation::  type-builtin:int  punctuation:)  operator:->  type-builtin:bool  operator:~  type:LockError
+  3 |     fixed ok: bool = &[flex& counter, after wait_ms] {
+    | keyword:fixed  variable:ok  punctuation::  type-builtin:bool  operator:=  operator:&  punctuation:[  keyword:flex  keyword:&  variable:counter  punctuation:,  keyword:after  parameter:wait_ms  punctuation:]  punctuation:{
+  4 |         counter++
+    | parameter:counter  operator:++
+  5 |         true
+    | keyword:true
+  6 |     } { failure err
+    | punctuation:}  punctuation:{  keyword:failure  variable:err
+  7 |         match err
+    | keyword:match  variable:err
+  8 |         case TimedOut
+    | keyword:case  variant:TimedOut
+  9 |             <- false
+    | keyword:<-  keyword:false
+ 10 |         case Cancelled
+    | keyword:case  variant:Cancelled
+ 11 |             <- fail err
+    | keyword:<-  keyword:fail  variable:err
+ 12 |         case Poisoned
+    | keyword:case  variant:Poisoned
+ 13 |             <- fail err
+    | keyword:<-  keyword:fail  variable:err
+ 14 |         fi
+    | keyword:fi
+ 15 |     }
+    | punctuation:}
+ 16 |     <- ok
+    | keyword:<-  variable:ok
+ 17 | fi
+    | keyword:fi
+ 19 | task try_bump_implicit(safe& counter: int) -> bool
+    | keyword:task  task:try_bump_implicit  punctuation:(  keyword:safe  keyword:&  parameter:counter  punctuation::  type-builtin:int  punctuation:)  operator:->  type-builtin:bool
+ 20 |     fixed ok: bool = &{ after 50
+    | keyword:fixed  variable:ok  punctuation::  type-builtin:bool  operator:=  operator:&  punctuation:{  keyword:after  number:50
+ 21 |         counter++
+    | parameter:counter  operator:++
+ 22 |         true
+    | keyword:true
+ 23 |     } { failure err
+    | punctuation:}  punctuation:{  keyword:failure  variable:err
+ 24 |         match err
+    | keyword:match  variable:err
+ 25 |         case TimedOut
+    | keyword:case  variant:TimedOut
+ 26 |             <- false
+    | keyword:<-  keyword:false
+ 27 |         case Cancelled
+    | keyword:case  variant:Cancelled
+ 28 |             <- false
+    | keyword:<-  keyword:false
+ 29 |         case Poisoned
+    | keyword:case  variant:Poisoned
+ 30 |             <- false
+    | keyword:<-  keyword:false
+ 31 |         fi
+    | keyword:fi
+ 32 |     }
+    | punctuation:}
+ 33 |     <- ok
+    | keyword:<-  variable:ok
+ 34 | fi
+    | keyword:fi
+ 36 | task main()
+    | keyword:task  task:main  punctuation:(  punctuation:)
+ 37 |     safe flex counter: int = 0
+    | keyword:safe  keyword:flex  variable:counter  punctuation::  type-builtin:int  operator:=  number:0
+ 38 |     fixed a = try_bump_explicit(&counter, 50) { failure err false }
+    | keyword:fixed  variable:a  operator:=  task:try_bump_explicit  punctuation:(  operator:&  variable:counter  punctuation:,  number:50  punctuation:)  punctuation:{  keyword:failure  variable:err  keyword:false  punctuation:}
+ 39 |     fixed b = try_bump_implicit(&counter)
+    | keyword:fixed  variable:b  operator:=  task:try_bump_implicit  punctuation:(  operator:&  variable:counter  punctuation:)
+ 40 |     fixed val = &{ counter }
+    | keyword:fixed  variable:val  operator:=  operator:&  punctuation:{  variable:counter  punctuation:}
+ 41 |     show(a)
+    | builtin-fn:show  punctuation:(  variable:a  punctuation:)
+ 42 |     show(b)
+    | builtin-fn:show  punctuation:(  variable:b  punctuation:)
+ 43 |     show(val)
+    | builtin-fn:show  punctuation:(  variable:val  punctuation:)
+ 44 | fi
+    | keyword:fi

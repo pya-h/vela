@@ -1,0 +1,44 @@
+; Bounded wait with after <ms> and Plan B LockError handling on both tiers.
+task try_bump_explicit(safe& counter: int, wait_ms: int) -> bool ~ LockError
+    fixed ok: bool = &[flex& counter, after wait_ms] {
+        counter++
+        true
+    } { failure err
+        match err
+        case TimedOut
+            <- false
+        case Cancelled
+            <- fail err
+        case Poisoned
+            <- fail err
+        fi
+    }
+    <- ok
+fi
+
+task try_bump_implicit(safe& counter: int) -> bool
+    fixed ok: bool = &{ after 50
+        counter++
+        true
+    } { failure err
+        match err
+        case TimedOut
+            <- false
+        case Cancelled
+            <- false
+        case Poisoned
+            <- false
+        fi
+    }
+    <- ok
+fi
+
+task main()
+    safe flex counter: int = 0
+    fixed a = try_bump_explicit(&counter, 50) { failure err false }
+    fixed b = try_bump_implicit(&counter)
+    fixed val = &{ counter }
+    show(a)
+    show(b)
+    show(val)
+fi

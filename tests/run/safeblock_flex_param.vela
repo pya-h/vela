@@ -1,0 +1,17 @@
+; Passing safe& through a nested helper task and mutating inside Tier 2 header.
+task add_ten(safe& v: int)
+    &{ v += 10 }
+fi
+
+task outer(safe& v: int)
+    add_ten(&v)
+    &[flex& dst = &v] {
+        dst *= 2
+    }
+fi
+
+task main()
+    safe flex x: int = 5
+    outer(&x)
+    &{ show(x) }
+fi

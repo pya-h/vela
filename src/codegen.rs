@@ -8916,6 +8916,16 @@ impl Generator {
         let mut explicit_ptrs: Vec<(usize, String, LockMode, Option<String>, Type)> = Vec::new();
         if let SafeTier::Explicit(targets) = &sb.tier {
             for (index, target) in targets.iter().enumerate() {
+                let needs_ptr = target.name.is_some()
+                    || sb.resolved.iter().any(|lock| {
+                        matches!(
+                            lock.target,
+                            ResolvedLockTarget::ExplicitTarget { index: i, .. } if i == index
+                        )
+                    });
+                if !needs_ptr {
+                    continue;
+                }
                 let ptr = self.gen_safe_wrapper_ptr(&target.place)?;
                 let inner_ty = match target.place.ty()? {
                     Type::Safe(inner) => (**inner).clone(),

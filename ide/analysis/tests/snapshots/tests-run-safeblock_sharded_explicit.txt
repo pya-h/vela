@@ -1,0 +1,78 @@
+  1 | ; Explicit Tier 2 per-stripe locking on [safe int#8] across concurrent rush workers.
+    | comment:; Explicit Tier 2 per-stripe locking on [safe int#8] across concurrent rush workers.
+  2 | task stripe_bump(safe& buckets: [safe int#8], idx: int, delta: int)
+    | keyword:task  task:stripe_bump  punctuation:(  keyword:safe  keyword:&  parameter:buckets  punctuation::  punctuation:[  keyword:safe  type-builtin:int  punctuation:#  number:8  punctuation:]  punctuation:,  parameter:idx  punctuation::  type-builtin:int  punctuation:,  parameter:delta  punctuation::  type-builtin:int  punctuation:)
+  3 |     &[flex& slot = &buckets[idx]] {
+    | operator:&  punctuation:[  keyword:flex  keyword:&  variable:slot  operator:=  operator:&  parameter:buckets  punctuation:[  parameter:idx  punctuation:]  punctuation:]  punctuation:{
+  4 |         slot += delta
+    | variable:slot  operator:+=  parameter:delta
+  5 |     }
+    | punctuation:}
+  6 | fi
+    | keyword:fi
+  8 | task stripe_move(safe& buckets: [safe int#8], src_idx: int, dst_idx: int, amt: int)
+    | keyword:task  task:stripe_move  punctuation:(  keyword:safe  keyword:&  parameter:buckets  punctuation::  punctuation:[  keyword:safe  type-builtin:int  punctuation:#  number:8  punctuation:]  punctuation:,  parameter:src_idx  punctuation::  type-builtin:int  punctuation:,  parameter:dst_idx  punctuation::  type-builtin:int  punctuation:,  parameter:amt  punctuation::  type-builtin:int  punctuation:)
+  9 |     &[flex& src = &buckets[src_idx], flex& dst = &buckets[dst_idx]] {
+    | operator:&  punctuation:[  keyword:flex  keyword:&  variable:src  operator:=  operator:&  parameter:buckets  punctuation:[  parameter:src_idx  punctuation:]  punctuation:,  keyword:flex  keyword:&  variable:dst  operator:=  operator:&  parameter:buckets  punctuation:[  parameter:dst_idx  punctuation:]  punctuation:]  punctuation:{
+ 10 |         src -= amt
+    | variable:src  operator:-=  parameter:amt
+ 11 |         dst += amt
+    | variable:dst  operator:+=  parameter:amt
+ 12 |     }
+    | punctuation:}
+ 13 | fi
+    | keyword:fi
+ 15 | task worker_move(safe& buckets: [safe int#8], seed: int)
+    | keyword:task  task:worker_move  punctuation:(  keyword:safe  keyword:&  parameter:buckets  punctuation::  punctuation:[  keyword:safe  type-builtin:int  punctuation:#  number:8  punctuation:]  punctuation:,  parameter:seed  punctuation::  type-builtin:int  punctuation:)
+ 16 |     flex i = seed
+    | keyword:flex  variable:i  operator:=  parameter:seed
+ 17 |     each j in 0..100
+    | keyword:each  variable:j  keyword:in  number:0  operator:..  number:100
+ 18 |         fixed s = i % 8
+    | keyword:fixed  variable:s  operator:=  variable:i  operator:%  number:8
+ 19 |         fixed d = (i + 3) % 8
+    | keyword:fixed  variable:d  operator:=  punctuation:(  variable:i  operator:+  number:3  punctuation:)  operator:%  number:8
+ 20 |         stripe_move(&buckets, s, d, 1)
+    | task:stripe_move  punctuation:(  operator:&  parameter:buckets  punctuation:,  variable:s  punctuation:,  variable:d  punctuation:,  number:1  punctuation:)
+ 21 |         i = (i + 5) % 8
+    | variable:i  operator:=  punctuation:(  variable:i  operator:+  number:5  punctuation:)  operator:%  number:8
+ 22 |     fi
+    | keyword:fi
+ 23 | fi
+    | keyword:fi
+ 25 | task main()
+    | keyword:task  task:main  punctuation:(  punctuation:)
+ 26 |     safe flex buckets: [safe int#8] = [100, 100, 100, 100, 100, 100, 100, 100]
+    | keyword:safe  keyword:flex  variable:buckets  punctuation::  punctuation:[  keyword:safe  type-builtin:int  punctuation:#  number:8  punctuation:]  operator:=  punctuation:[  number:100  punctuation:,  number:100  punctuation:,  number:100  punctuation:,  number:100  punctuation:,  number:100  punctuation:,  number:100  punctuation:,  number:100  punctuation:,  number:100  punctuation:]
+ 27 |     stripe_bump(&buckets, 2, 40)
+    | task:stripe_bump  punctuation:(  operator:&  variable:buckets  punctuation:,  number:2  punctuation:,  number:40  punctuation:)
+ 28 |     stripe_bump(&buckets, 5, -40)
+    | task:stripe_bump  punctuation:(  operator:&  variable:buckets  punctuation:,  number:5  punctuation:,  operator:-  number:40  punctuation:)
+ 30 |     fixed r1 = rush worker_move(&buckets, 0)
+    | keyword:fixed  variable:r1  operator:=  keyword:rush  task:worker_move  punctuation:(  operator:&  variable:buckets  punctuation:,  number:0  punctuation:)
+ 31 |     fixed r2 = rush worker_move(&buckets, 1)
+    | keyword:fixed  variable:r2  operator:=  keyword:rush  task:worker_move  punctuation:(  operator:&  variable:buckets  punctuation:,  number:1  punctuation:)
+ 32 |     fixed r3 = rush worker_move(&buckets, 4)
+    | keyword:fixed  variable:r3  operator:=  keyword:rush  task:worker_move  punctuation:(  operator:&  variable:buckets  punctuation:,  number:4  punctuation:)
+ 33 |     <<- r1
+    | operator:<<-  variable:r1
+ 34 |     <<- r2
+    | operator:<<-  variable:r2
+ 35 |     <<- r3
+    | operator:<<-  variable:r3
+ 37 |     flex total = 0
+    | keyword:flex  variable:total  operator:=  number:0
+ 38 |     each i in 0..8
+    | keyword:each  variable:i  keyword:in  number:0  operator:..  number:8
+ 39 |         &[fixed& slot = &buckets[i]] {
+    | operator:&  punctuation:[  keyword:fixed  keyword:&  variable:slot  operator:=  operator:&  variable:buckets  punctuation:[  variable:i  punctuation:]  punctuation:]  punctuation:{
+ 40 |             total += slot
+    | variable:total  operator:+=  variable:slot
+ 41 |         }
+    | punctuation:}
+ 42 |     fi
+    | keyword:fi
+ 43 |     show(total)
+    | builtin-fn:show  punctuation:(  variable:total  punctuation:)
+ 44 | fi
+    | keyword:fi

@@ -1,0 +1,36 @@
+  1 | ; Concurrent rush workers sharing a safe flex counter via safe& parameter.
+    | comment:; Concurrent rush workers sharing a safe flex counter via safe& parameter.
+  2 | task worker(safe& total: int, n: int)
+    | keyword:task  task:worker  punctuation:(  keyword:safe  keyword:&  parameter:total  punctuation::  type-builtin:int  punctuation:,  parameter:n  punctuation::  type-builtin:int  punctuation:)
+  3 |     each i in 0..n
+    | keyword:each  variable:i  keyword:in  number:0  operator:..  parameter:n
+  4 |         &{ total++ }
+    | operator:&  punctuation:{  parameter:total  operator:++  punctuation:}
+  5 |     fi
+    | keyword:fi
+  6 | fi
+    | keyword:fi
+  8 | task main()
+    | keyword:task  task:main  punctuation:(  punctuation:)
+  9 |     safe flex total: int = 0
+    | keyword:safe  keyword:flex  variable:total  punctuation::  type-builtin:int  operator:=  number:0
+ 10 |     fixed a = rush worker(&total, 200)
+    | keyword:fixed  variable:a  operator:=  keyword:rush  task:worker  punctuation:(  operator:&  variable:total  punctuation:,  number:200  punctuation:)
+ 11 |     fixed b = rush worker(&total, 200)
+    | keyword:fixed  variable:b  operator:=  keyword:rush  task:worker  punctuation:(  operator:&  variable:total  punctuation:,  number:200  punctuation:)
+ 12 |     fixed c = rush worker(&total, 200)
+    | keyword:fixed  variable:c  operator:=  keyword:rush  task:worker  punctuation:(  operator:&  variable:total  punctuation:,  number:200  punctuation:)
+ 13 |     fixed d = rush worker(&total, 200)
+    | keyword:fixed  variable:d  operator:=  keyword:rush  task:worker  punctuation:(  operator:&  variable:total  punctuation:,  number:200  punctuation:)
+ 14 |     <<- a
+    | operator:<<-  variable:a
+ 15 |     <<- b
+    | operator:<<-  variable:b
+ 16 |     <<- c
+    | operator:<<-  variable:c
+ 17 |     <<- d
+    | operator:<<-  variable:d
+ 18 |     &{ show(total) }
+    | operator:&  punctuation:{  builtin-fn:show  punctuation:(  variable:total  punctuation:)  punctuation:}
+ 19 | fi
+    | keyword:fi

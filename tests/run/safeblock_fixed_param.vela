@@ -1,0 +1,19 @@
+; Concurrent read-only safe fixed& parameters and explicit read lock headers.
+task read_double(safe fixed& x: int) -> int
+    &[fixed& v = &x] {
+        <- v * 2
+    }
+fi
+
+task read_implicit(safe fixed& x: int) -> int
+    &{ <- x + 5 }
+fi
+
+task main()
+    safe flex n: int = 10
+    fixed r1 = rush read_double(&n)
+    fixed r2 = rush read_double(&n)
+    fixed r3 = rush read_implicit(&n)
+    fixed total = (<<- r1) + (<<- r2) + (<<- r3)
+    show(total)
+fi

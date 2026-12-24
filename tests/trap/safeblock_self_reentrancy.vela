@@ -1,0 +1,13 @@
+; trap: lock failed at 9:9 in task 'main': lock poisoned or same-thread re-entrancy detected
+shape Counter
+    shared safe flex total: int = 0
+fi
+
+task main()
+    &{
+        Counter.total++
+        &{
+            Counter.total++
+        }
+    }
+fi

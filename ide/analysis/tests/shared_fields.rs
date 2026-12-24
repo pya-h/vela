@@ -136,8 +136,8 @@ fn a_shapes_member_line_offers_the_words_of_a_shared_field() {
     let shape = |line: &str| format!("shape Meter\n    count: int = 0\n    {}\nfi\n\ntask main()\nfi\n", line);
     assert!(labels(&completions(&shape("@@"))).contains(&"shared"));
     assert!(labels(&completions(&shape("priv @@"))).contains(&"shared"));
-    assert_eq!(labels(&completions(&shape("shared @@"))), ["flex", "bind", "read", "new"]);
-    assert_eq!(labels(&completions(&shape("priv shared @@"))), ["flex", "bind", "read", "new"]);
+    assert_eq!(labels(&completions(&shape("shared @@"))), ["safe", "flex", "bind", "read", "new"]);
+    assert_eq!(labels(&completions(&shape("priv shared @@"))), ["safe", "flex", "bind", "read", "new"]);
     let kind = "kind Mood\n    Calm\n    shared @@\nfi\n";
     assert_eq!(labels(&completions(kind)), ["new"]);
 }

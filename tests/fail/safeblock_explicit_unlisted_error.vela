@@ -1,0 +1,8 @@
+; error: 6:9: 'y' is not locked by this '&[...]' header; add it to '&[...]'
+task main()
+    safe flex x: int = 0
+    safe flex y: int = 0
+    &[flex& a = &x] {
+        y++
+    }
+fi

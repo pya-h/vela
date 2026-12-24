@@ -1,0 +1,9 @@
+; error: 7:23: cannot await with '<<-' inside a SafeBlock; suspending while holding locks can stall the worker pool
+task main()
+    safe flex x: int = 0
+    fixed ch: Chan[int] = chan_new<int>(1)
+    &{
+        x++
+        fixed _ = <<- ch
+    }
+fi

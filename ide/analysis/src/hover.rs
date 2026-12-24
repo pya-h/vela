@@ -105,6 +105,22 @@ fn builtin_kind_doc(name: &str) -> Option<(&'static str, &'static str)> {
             "NoNumber(why: ParseError)",
             "A variant of InputError: a line was read, but it was no number. It holds the ParseError reading the line gave, read with a match of its own: case NoNumber why.",
         )),
+        vela::ast::LOCK_ERROR => Some((
+            "kind LockError\n    TimedOut\n    Cancelled\n    Poisoned\nfi",
+            "The error a SafeBlock sends when acquiring its locks does not complete: the 'after <ms>' timeout elapsed, the running commitment was cancelled, or a lock was poisoned by a trapping holder. No file declares it, and no declaration may take its name or its variants.",
+        )),
+        vela::ast::TIMED_OUT => Some((
+            "TimedOut",
+            "A variant of LockError: the SafeBlock's 'after <ms>' timeout elapsed before all required locks could be acquired.",
+        )),
+        vela::ast::CANCELLED => Some((
+            "Cancelled",
+            "A variant of LockError: the task was cancelled while waiting to acquire SafeBlock locks.",
+        )),
+        vela::ast::POISONED => Some((
+            "Poisoned",
+            "A variant of LockError: a lock was poisoned or hit same-thread write re-entrancy.",
+        )),
         _ => None,
     }
 }
@@ -229,6 +245,11 @@ const KEYWORD_DOCS: &[(&str, &str, &str)] = &[
         "Commitment",
         "Commitment[T]",
         "A linear structured-concurrency handle for the eventual result of a 'rush' task. Await with '<<- c' or 'c.wait()', poll with 'c.poll()', or request cancellation with 'c.cancel()'.",
+    ),
+    (
+        "safe",
+        "safe flex x = 0 / safe& x: T / safe region r",
+        "Marks state, references, element types, or regions as synchronized for concurrent access inside a SafeBlock ('&{ ... }' or '&[...] { ... }'). Plain non-safe code pays zero extra bytes or cycles.",
     ),
 ];
 
@@ -594,6 +615,18 @@ fn describe(k: &Knowledge, id: usize) -> Option<(String, String)> {
         }
         SymbolKind::Parameter => {
             let doc = task_around(k, symbol.name_range.start).map(|task| format!("A parameter of {}.", task)).unwrap_or_default();
+            if symbol.intro == Some("safe&") {
+                let doc = format!("{} A synchronized reference to the caller's 'safe' place, passed as '&x'. Only accessible inside a SafeBlock.", doc);
+                return Some((format!("safe& {}", typed(&symbol.name)), doc.trim_start().to_string()));
+            }
+            if symbol.intro == Some("safe fixed&") {
+                let doc = format!("{} A read-only synchronized reference to the caller's 'safe' place, passed as '&x'. Only readable inside a SafeBlock.", doc);
+                return Some((format!("safe fixed& {}", typed(&symbol.name)), doc.trim_start().to_string()));
+            }
+            if symbol.intro == Some("safe bind&") {
+                let doc = format!("{} A synchronized reference to the caller's 'safe' place, passed as '&x': contents may change inside a SafeBlock, but the place is never reassigned as a whole.", doc);
+                return Some((format!("safe bind& {}", typed(&symbol.name)), doc.trim_start().to_string()));
+            }
             if symbol.intro == Some("flex&") {
                 let doc = format!("{} The caller's place, which the call gives as '&a': every change to it is a change there.", doc);
                 return Some((format!("flex& {}", typed(&symbol.name)), doc.trim_start().to_string()));
@@ -626,6 +659,10 @@ fn describe(k: &Knowledge, id: usize) -> Option<(String, String)> {
         SymbolKind::Region => {
             let task = task_around(k, symbol.name_range.start).unwrap_or_else(|| "this task".to_string());
             match symbol.intro {
+                Some("safe region") => (
+                    format!("safe region {}", symbol.name),
+                    "A synchronized region: allocations inside it are protected by an allocator lock so concurrent 'safe' containers can grow safely.".to_string(),
+                ),
                 Some("region") => (
                     format!("region {}", symbol.name),
                     "A region: memory allocated in it lives until the block declaring it closes.".to_string(),
@@ -677,6 +714,18 @@ fn describe(k: &Knowledge, id: usize) -> Option<(String, String)> {
                 };
                 (format!("each {}", typed(&symbol.name)), doc.to_string())
             }
+            Some("safe flex") => (
+                format!("safe flex {}", typed(&symbol.name)),
+                "A synchronized mutable variable; read or mutate it only inside a SafeBlock ('&{ ... }' or '&[...] { ... }').".to_string(),
+            ),
+            Some("safe bind") => (
+                format!("safe bind {}", typed(&symbol.name)),
+                "A synchronized variable bound to one value; its contents may change inside a SafeBlock, but it is never assigned as a whole.".to_string(),
+            ),
+            Some("safe hold") => (
+                format!("safe hold {}", typed(&symbol.name)),
+                "A synchronized variable that can be reassigned as a whole inside a SafeBlock, while its contents cannot change.".to_string(),
+            ),
             Some("flex") => (format!("flex {}", typed(&symbol.name)), "A mutable variable.".to_string()),
             Some("bind") => (
                 format!("bind {}", typed(&symbol.name)),
@@ -780,5 +829,6 @@ fn shared_words(member: &Symbol) -> String {
     } else {
         String::new()
     };
-    format!("{}shared {}", private, change)
+    let safe = if member.safe { "safe " } else { "" };
+    format!("{}shared {}{}", private, safe, change)
 }

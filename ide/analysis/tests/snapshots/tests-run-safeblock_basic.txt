@@ -1,0 +1,70 @@
+  1 | ; Basic SafeBlock usage: Tier 1 &{ ... }, safe flex/bind/hold, one-liners, and early return.
+    | comment:; Basic SafeBlock usage: Tier 1 &{ ... }, safe flex/bind/hold, one-liners, and early return.
+  2 | shape Box
+    | keyword:shape  type:Box
+  3 |     val: int
+    | field:val  punctuation::  type-builtin:int
+  4 | fi
+    | keyword:fi
+  6 | task read_and_bump(safe& count: int, delta: int) -> int
+    | keyword:task  task:read_and_bump  punctuation:(  keyword:safe  keyword:&  parameter:count  punctuation::  type-builtin:int  punctuation:,  parameter:delta  punctuation::  type-builtin:int  punctuation:)  operator:->  type-builtin:int
+  7 |     &{
+    | operator:&  punctuation:{
+  8 |         when delta < 0
+    | keyword:when  parameter:delta  operator:<  number:0
+  9 |             <- count
+    | keyword:<-  parameter:count
+ 10 |         fi
+    | keyword:fi
+ 11 |         count += delta
+    | parameter:count  operator:+=  parameter:delta
+ 12 |         <- count
+    | keyword:<-  parameter:count
+ 13 |     }
+    | punctuation:}
+ 14 | fi
+    | keyword:fi
+ 16 | task main()
+    | keyword:task  task:main  punctuation:(  punctuation:)
+ 17 |     safe flex hits: int = 0
+    | keyword:safe  keyword:flex  variable:hits  punctuation::  type-builtin:int  operator:=  number:0
+ 18 |     &{ hits++ }
+    | operator:&  punctuation:{  variable:hits  operator:++  punctuation:}
+ 19 |     &{
+    | operator:&  punctuation:{
+ 20 |         hits += 4
+    | variable:hits  operator:+=  number:4
+ 21 |         hits++
+    | variable:hits  operator:++
+ 22 |     }
+    | punctuation:}
+ 23 |     fixed after_bump = read_and_bump(&hits, 10)
+    | keyword:fixed  variable:after_bump  operator:=  task:read_and_bump  punctuation:(  operator:&  variable:hits  punctuation:,  number:10  punctuation:)
+ 24 |     fixed unchanged = read_and_bump(&hits, -5)
+    | keyword:fixed  variable:unchanged  operator:=  task:read_and_bump  punctuation:(  operator:&  variable:hits  punctuation:,  operator:-  number:5  punctuation:)
+ 25 |     fixed snap = &{ hits }
+    | keyword:fixed  variable:snap  operator:=  operator:&  punctuation:{  variable:hits  punctuation:}
+ 27 |     safe bind box = Box { val: 7 }
+    | keyword:safe  keyword:bind  variable:box  operator:=  type:Box  punctuation:{  field:val  punctuation::  number:7  punctuation:}
+ 28 |     &{ box.val = 12 }
+    | operator:&  punctuation:{  variable:box  punctuation:.  field:val  operator:=  number:12  punctuation:}
+ 29 |     fixed box_val = &{ box.val }
+    | keyword:fixed  variable:box_val  operator:=  operator:&  punctuation:{  variable:box  punctuation:.  field:val  punctuation:}
+ 31 |     safe hold tag: int = 1
+    | keyword:safe  keyword:hold  variable:tag  punctuation::  type-builtin:int  operator:=  number:1
+ 32 |     &{ tag = 9 }
+    | operator:&  punctuation:{  variable:tag  operator:=  number:9  punctuation:}
+ 33 |     fixed tag_val = &{ tag }
+    | keyword:fixed  variable:tag_val  operator:=  operator:&  punctuation:{  variable:tag  punctuation:}
+ 35 |     show(after_bump)
+    | builtin-fn:show  punctuation:(  variable:after_bump  punctuation:)
+ 36 |     show(unchanged)
+    | builtin-fn:show  punctuation:(  variable:unchanged  punctuation:)
+ 37 |     show(snap)
+    | builtin-fn:show  punctuation:(  variable:snap  punctuation:)
+ 38 |     show(box_val)
+    | builtin-fn:show  punctuation:(  variable:box_val  punctuation:)
+ 39 |     show(tag_val)
+    | builtin-fn:show  punctuation:(  variable:tag_val  punctuation:)
+ 40 | fi
+    | keyword:fi

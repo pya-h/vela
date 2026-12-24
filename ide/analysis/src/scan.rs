@@ -100,6 +100,7 @@ pub(crate) struct Symbol {
     pub default: bool,
     pub read: bool,
     pub shared: bool,
+    pub safe: bool,
     /// Imitated kinds and followed patterns listed after `::`, unqualified as written in their module.
     pub bases: Vec<String>,
 }
@@ -1241,17 +1242,50 @@ fn read_marker(tokens: &Tokens, p: usize) -> bool {
         .is_some_and(|q| tokens.ident(q) == Some(READ) && tokens.starts_line(q))
 }
 
-fn shared_marker(tokens: &Tokens, p: usize) -> Option<Option<&'static str>> {
-    let (at, word) = match p.checked_sub(1).and_then(|q| tokens.token(q)) {
-        Some(Token::Shared) => (p - 1, None),
-        Some(Token::Flex) => (p.checked_sub(2)?, Some("flex")),
-        Some(Token::Bind) => (p.checked_sub(2)?, Some("bind")),
-        Some(Token::Ident(word)) if word == READ => (p.checked_sub(2)?, None),
+fn shape_field_prefix(tokens: &Tokens, p: usize) -> Option<(bool, bool, bool, Option<&'static str>)> {
+    let q1 = p.checked_sub(1)?;
+    let (at, safe, read, word) = match tokens.token(q1) {
+        Some(Token::Shared) => (q1, false, false, None),
+        Some(Token::Safe) => {
+            let q2 = p.checked_sub(2)?;
+            if tokens.token(q2) == Some(&Token::Shared) {
+                (q2, true, false, None)
+            } else {
+                return None;
+            }
+        }
+        Some(Token::Flex | Token::Bind) => {
+            let word = if tokens.token(q1) == Some(&Token::Flex) {
+                Some("flex")
+            } else {
+                Some("bind")
+            };
+            let q2 = p.checked_sub(2)?;
+            if tokens.token(q2) == Some(&Token::Shared) {
+                (q2, false, false, word)
+            } else if tokens.token(q2) == Some(&Token::Safe) {
+                let q3 = p.checked_sub(3)?;
+                (q3, true, false, word)
+            } else {
+                return None;
+            }
+        }
+        Some(Token::Ident(word)) if word == READ => {
+            let q2 = p.checked_sub(2)?;
+            if tokens.token(q2) == Some(&Token::Shared) {
+                (q2, false, true, None)
+            } else if tokens.token(q2) == Some(&Token::Safe) {
+                let q3 = p.checked_sub(3)?;
+                (q3, true, true, None)
+            } else {
+                return None;
+            }
+        }
         _ => return None,
     };
     let starts = tokens.starts_line(at)
-        || (tokens.before(at) == Some(&Token::Priv) && tokens.starts_line(at - 1));
-    (tokens.token(at) == Some(&Token::Shared) && starts).then_some(word)
+        || (tokens.before(at) == Some(&Token::Priv) && at > 0 && tokens.starts_line(at - 1));
+    (tokens.token(at) == Some(&Token::Shared) && starts).then_some((true, safe, read, word))
 }
 
 fn ends_shape_field(token: &Token) -> bool {
@@ -1313,6 +1347,7 @@ fn declarations(tokens: &Tokens) -> (Vec<Symbol>, HashMap<usize, usize>, Vec<Inc
             default: false,
             read: false,
             shared: false,
+            safe: false,
             bases: Vec::new(),
         });
         declared_at.insert(p, symbols.len() - 1);
@@ -1681,28 +1716,31 @@ fn declarations(tokens: &Tokens) -> (Vec<Symbol>, HashMap<usize, usize>, Vec<Inc
                 ([Block::Shape], Some(shape))
                     if (tokens.starts_line(p)
                         || (tokens.before(p) == Some(&Token::Priv)
+                            && p > 0
                             && tokens.starts_line(p - 1))
                         || read_marker(tokens, p)
-                        || shared_marker(tokens, p).is_some())
+                        || shape_field_prefix(tokens, p).is_some())
                         && tokens.token(p + 1) == Some(&Token::Colon) =>
                 {
                     let whole = tokens.text_after(p + 1, never);
                     let detail = tokens.text_after(p + 1, ends_shape_field);
                     let falls_back = whole != detail;
-                    let shared = shared_marker(tokens, p);
+                    let prefix = shape_field_prefix(tokens, p);
                     let id = declare(&mut symbols, p, SymbolKind::Field, detail, Some(shape));
                     if let Some(field) = symbols.get_mut(id) {
                         field.default = falls_back;
-                        field.read = read_marker(tokens, p)
-                            || (shared.is_some() && tokens.ident(p - 1) == Some(READ));
-                        field.shared = shared.is_some();
-                        field.intro = shared.flatten();
-                        // Look past `priv` to detect `shared` before the field name.
-                        if shared.is_some() {
-                            let start = (p.saturating_sub(3)..p)
+                        if let Some((_, safe, read, intro)) = prefix {
+                            field.shared = true;
+                            field.safe = safe;
+                            field.read = read;
+                            field.intro = intro;
+                            // Look past `safe` / `flex` / `bind` / `read` to find `shared`.
+                            let start = (p.saturating_sub(4)..p)
                                 .find(|q| tokens.token(*q) == Some(&Token::Shared));
                             field.private =
                                 start.is_some_and(|q| tokens.before(q) == Some(&Token::Priv));
+                        } else {
+                            field.read = read_marker(tokens, p);
                         }
                     }
                 }
@@ -1805,24 +1843,22 @@ impl<'a> Classifier<'a> {
 
     /// The intro of a safe reference parameter name, as in `safe& x: T`,
     /// `safe fixed& x: T`, and `safe bind& x: T`.
-    fn safe_ref_intro(tokens: &Tokens, p: usize) -> Option<String> {
-        if tokens.token(p - 1) != Some(&Token::Amp) || p < 2 {
+    fn safe_ref_intro(tokens: &Tokens, p: usize) -> Option<&'static str> {
+        let amp = p.checked_sub(1)?;
+        if tokens.token(amp) != Some(&Token::Amp) {
             return None;
         }
-        if tokens.token(p - 2) == Some(&Token::Safe) {
-            return Some("safe&".to_string());
+        let prev = p.checked_sub(2)?;
+        if tokens.token(prev) == Some(&Token::Safe) {
+            return Some("safe&");
         }
-        let word = match tokens.token(p - 2) {
-            Some(Token::Fixed) => "fixed",
-            Some(Token::Bind) => "bind",
-            Some(Token::Flex) => "flex",
+        let intro = match tokens.token(prev) {
+            Some(Token::Fixed) => "safe fixed&",
+            Some(Token::Bind) => "safe bind&",
+            Some(Token::Flex) => "safe&",
             _ => return None,
         };
-        if tokens.token(p - 3) == Some(&Token::Safe) {
-            Some(format!("safe {}&", word))
-        } else {
-            None
-        }
+        (tokens.token(p.checked_sub(3)?) == Some(&Token::Safe)).then_some(intro)
     }
 
     fn run(mut self) -> (Vec<Symbol>, Vec<Classified>) {
@@ -2043,6 +2079,25 @@ impl<'a> Classifier<'a> {
                 {
                     self.push(range, TokenClass::Keyword, None);
                     in_select_case = false;
+                }
+                Token::Ident(word)
+                    if word == "after"
+                        && (matches!(
+                            (
+                                p.checked_sub(2).and_then(|q| tokens.token(q)),
+                                tokens.before(p)
+                            ),
+                            (Some(Token::Amp), Some(Token::LBrace | Token::LBracket))
+                        ) || (tokens.before(p) == Some(&Token::Comma)
+                            && (0..p).rev().find_map(|q| match tokens.token(q) {
+                                Some(Token::LBracket) => {
+                                    Some(q.checked_sub(1).and_then(|b| tokens.token(b)) == Some(&Token::Amp))
+                                }
+                                Some(Token::RBracket | Token::Newline) => Some(false),
+                                _ => None,
+                            }) == Some(true))) =>
+                {
+                    self.push(range, TokenClass::Keyword, None);
                 }
                 Token::Ident(_)
                     if !in_include
@@ -2273,7 +2328,7 @@ impl<'a> Classifier<'a> {
                 Token::Amp
                     if matches!(
                         tokens.before(p),
-                        Some(Token::Flex | Token::Fixed | Token::Bind)
+                        Some(Token::Flex | Token::Fixed | Token::Bind | Token::Safe)
                     ) =>
                 {
                     self.push(range, TokenClass::Keyword, None);
@@ -2446,12 +2501,40 @@ impl<'a> Classifier<'a> {
                                     tokens.before(p),
                                     Some(Token::LParen | Token::Comma)
                                 ) => {}
+                        Token::Safe if was_type => in_type = true,
+                        Token::Safe
+                            if in_task_header
+                                && matches!(
+                                    tokens.before(p),
+                                    Some(Token::LParen | Token::Comma)
+                                ) => {}
+                        Token::Safe => {}
+                        Token::Hold if tokens.before(p) == Some(&Token::Safe) => {
+                            declaring = Some("safe hold");
+                            declaring_list = Some("safe hold");
+                        }
                         Token::Fixed | Token::Flex | Token::Bind => {
                             let reference = tokens.token(p + 1) == Some(&Token::Amp);
-                            if tokens.token(p - 1) == Some(&Token::Safe) {
-                                // `safe fixed& x: T` and `safe bind& x: T` declare their
-                                // parameter name from the `safe fixed&` / `safe bind&`
-                                // intro, so no declaring is set here.
+                            if tokens.before(p) == Some(&Token::Safe) {
+                                if in_task_header
+                                    && p.checked_sub(2)
+                                        .and_then(|q| tokens.token(q))
+                                        .is_some_and(|t| matches!(t, Token::LParen | Token::Comma))
+                                {
+                                    // `safe fixed& x: T` / `safe bind& x: T` parameter; handled via `safe_ref_intro`.
+                                } else {
+                                    let intro = match (keyword.clone(), reference) {
+                                        (Token::Fixed, false) => "safe fixed",
+                                        (Token::Fixed, true) => "safe fixed&",
+                                        (Token::Bind, false) => "safe bind",
+                                        (Token::Bind, true) => "safe bind&",
+                                        (Token::Flex, false) => "safe flex",
+                                        (Token::Flex, true) => "safe flex&",
+                                        _ => unreachable!(),
+                                    };
+                                    declaring = Some(intro);
+                                    declaring_list = Some(intro);
+                                }
                             } else {
                                 let intro = match (keyword.clone(), reference) {
                                     (Token::Fixed, false) => "fixed",
@@ -2529,8 +2612,13 @@ impl<'a> Classifier<'a> {
                         Token::New => in_type = true,
                         Token::At => region_next = Some(false),
                         Token::Region if !was_type => {
-                            declaring = Some("region");
-                            declaring_list = Some("region");
+                            let intro = if tokens.before(p) == Some(&Token::Safe) {
+                                "safe region"
+                            } else {
+                                "region"
+                            };
+                            declaring = Some(intro);
+                            declaring_list = Some(intro);
                         }
                         Token::Include => in_include = true,
                         _ => {}
@@ -2727,7 +2815,7 @@ impl<'a> Classifier<'a> {
         }
         // In patterns like `is flex (x, y)`, types still come from the matched subject.
         if let Some(intro) = declaring.filter(|intro| !(in_pattern && *intro == "flex")) {
-            if intro == "region" {
+            if intro == "region" || intro == "safe region" {
                 return (
                     TokenClass::Region,
                     Some(self.declare_local(p, SymbolKind::Region, Some(intro), String::new())),
@@ -2772,7 +2860,7 @@ impl<'a> Classifier<'a> {
                 word_at(p - 1).map(|word| word.to_string())
             }
             Some(Token::Amp) if p >= 2 => match Self::safe_ref_intro(tokens, p) {
-                Some(intro) => Some(intro),
+                Some(intro) => Some(intro.to_string()),
                 None => word_at(p - 2).map(|word| format!("{}&", word)),
             },
             _ => None,
@@ -2789,6 +2877,9 @@ impl<'a> Classifier<'a> {
                 SymbolKind::Parameter
             };
             let intro = match marked.as_deref() {
+                Some("safe&") => Some("safe&"),
+                Some("safe fixed&") => Some("safe fixed&"),
+                Some("safe bind&") => Some("safe bind&"),
                 Some("flex&") => Some("flex&"),
                 Some("flex") => Some("flex"),
                 Some("bind&") => Some("bind&"),
@@ -3076,6 +3167,7 @@ impl<'a> Classifier<'a> {
                 default: false,
                 read: false,
                 shared: false,
+                safe: false,
                 module: None,
                 private: false,
                 bases: Vec::new(),
@@ -3166,6 +3258,7 @@ impl<'a> Classifier<'a> {
             default: false,
             read: false,
             shared: false,
+            safe: false,
             module: None,
             private: false,
             bases: Vec::new(),
@@ -3398,28 +3491,6 @@ fn names_paren(tokens: &Tokens<'_>, q: usize) -> bool {
             Some(Token::Flex | Token::Fixed | Token::Bind)
         )
         || (tokens.ident(q + 1).is_some() && tokens.token(q + 2) == Some(&Token::Colon))
-}
-
-/// The intro of a safe reference parameter name, as in `safe& x: T`,
-/// `safe fixed& x: T`, and `safe bind& x: T`.
-fn safe_ref_intro(tokens: &Tokens, p: usize) -> Option<String> {
-    if tokens.token(p - 1) != Some(&Token::Amp) || p < 2 {
-        return None;
-    }
-    if tokens.token(p - 2) == Some(&Token::Safe) {
-        return Some("safe&".to_string());
-    }
-    let word = match tokens.token(p - 2) {
-        Some(Token::Fixed) => "fixed",
-        Some(Token::Bind) => "bind",
-        Some(Token::Flex) => "flex",
-        _ => return None,
-    };
-    if tokens.token(p - 3) == Some(&Token::Safe) {
-        Some(format!("safe {}&", word))
-    } else {
-        None
-    }
 }
 
 fn closing(tokens: &Tokens<'_>, q: usize) -> Option<usize> {

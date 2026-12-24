@@ -1,0 +1,35 @@
+; Synchronized safe region r backing a dynamic safe bind map with concurrent readers/writers.
+task write_entries(safe bind& m: [text: int]@r, r: region, start: int, count: int)
+    each i in 0..count
+        fixed k = "k{start + i}" at r
+        &[flex& map = &m] {
+            map[k] = start + i
+        }
+    fi
+fi
+
+task read_sum(safe fixed& m: [text: int]@r, r: region, start: int, count: int) -> int
+    flex sum = 0
+    each i in 0..count
+        fixed k = "k{start + i}" at r
+        &[fixed& view = &m] {
+            sum += view[#k] { 0 }
+        }
+    fi
+    <- sum
+fi
+
+task main()
+    safe region r default
+    safe bind scores = new [text: int] at r
+
+    fixed w1 = rush write_entries(&scores, r, 0, 20)
+    fixed w2 = rush write_entries(&scores, r, 20, 20)
+    <<- w1
+    <<- w2
+
+    fixed s1 = rush read_sum(&scores, r, 0, 20)
+    fixed s2 = rush read_sum(&scores, r, 20, 20)
+    fixed total = (<<- s1) + (<<- s2)
+    show(total)
+fi

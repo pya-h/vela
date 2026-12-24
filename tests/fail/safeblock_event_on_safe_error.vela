@@ -1,0 +1,12 @@
+; error: 6:1: cannot attach synchronous 'event' hook to 'shared safe' field 'Counter.total' in v1; use channels or actors for concurrent pub-sub
+shape Counter
+    shared safe flex total: int = 0
+fi
+
+event on_total on Counter.total
+    show("changed")
+fi
+
+task main()
+    &{ Counter.total++ }
+fi

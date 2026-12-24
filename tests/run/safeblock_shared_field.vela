@@ -1,0 +1,32 @@
+; Shape shared safe flex fields accessed safely across concurrent rush workers.
+shape Counter
+    shared safe flex total: int = 0
+    priv shared safe flex secret: int = 0
+
+    shared bump_secret(delta: int)
+        &{ Counter.secret += delta }
+    fi
+
+    shared get_secret() -> int
+        &{ <- Counter.secret }
+    fi
+fi
+
+task bump_total(n: int)
+    each i in 0..n
+        &{ Counter.total++ }
+        Counter.bump_secret(2)
+    fi
+fi
+
+task main()
+    fixed r1 = rush bump_total(100)
+    fixed r2 = rush bump_total(100)
+    fixed r3 = rush bump_total(100)
+    <<- r1
+    <<- r2
+    <<- r3
+    fixed total = &{ Counter.total }
+    show(total)
+    show(Counter.get_secret())
+fi

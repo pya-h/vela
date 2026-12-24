@@ -1,0 +1,7 @@
+; error: 4:5: this '&{ ... }' accesses no 'safe' state; use 'block ... fi' for a plain local scope
+task main()
+    fixed x = 1
+    &{
+        show(x)
+    }
+fi

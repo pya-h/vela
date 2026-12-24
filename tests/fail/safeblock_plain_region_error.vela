@@ -1,0 +1,6 @@
+; error: 4:15: cannot place mutable 'safe' container in non-safe region 'r'; declare 'safe region r' so concurrent allocations are synchronized
+task main()
+    region r default
+    safe bind m = new [int: int] at r
+    &{ m[1] = 2 }
+fi

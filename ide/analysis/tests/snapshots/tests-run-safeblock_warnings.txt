@@ -1,0 +1,102 @@
+  1 | ; All 5 Tier 1 SafeBlock performance warnings (compile succeeds).
+    | comment:; All 5 Tier 1 SafeBlock performance warnings (compile succeeds).
+  2 | ; warning: 8:5: 'x' is mutated only inside a conditional branch, so this '&{ ... }' acquires an exclusive write lock on 'x' for the whole block; split the write or use '&[fixed& x]' / '&[flex& x]'
+    | comment:; warning: 8:5: 'x' is mutated only inside a conditional branch, so this '&{ ... }' acquires an exclusive write lock on 'x' for the whole block; split the write or use '&[fixed& x]' / '&[flex& x]'
+  3 | ; warning: 17:5: 'y' is used only inside a conditional branch, so this '&{ ... }' locks 'y' unconditionally at entry; split it into its own block or use explicit '&[...]'
+    | comment:; warning: 17:5: 'y' is used only inside a conditional branch, so this '&{ ... }' locks 'y' unconditionally at entry; split it into its own block or use explicit '&[...]'
+  4 | ; warning: 27:14: loop inside implicit '&{ ... }' holds locks across every iteration; narrow the SafeBlock inside the loop or use explicit '&[...]'
+    | comment:; warning: 27:14: loop inside implicit '&{ ... }' holds locks across every iteration; narrow the SafeBlock inside the loop or use explicit '&[...]'
+  5 | ; warning: 35:5: this '&{ ... }' locks 3 'safe' targets simultaneously; consider splitting it or using explicit '&[...]'
+    | comment:; warning: 35:5: this '&{ ... }' locks 3 'safe' targets simultaneously; consider splitting it or using explicit '&[...]'
+  6 | ; warning: 43:20: parameter 'x' is declared 'safe&' but is only ever read; use 'safe fixed&' for concurrent reader scaling
+    | comment:; warning: 43:20: parameter 'x' is declared 'safe&' but is only ever read; use 'safe fixed&' for concurrent reader scaling
+  7 | task cond_write(safe& x: int, flag: bool) -> int
+    | keyword:task  task:cond_write  punctuation:(  keyword:safe  keyword:&  parameter:x  punctuation::  type-builtin:int  punctuation:,  parameter:flag  punctuation::  type-builtin:bool  punctuation:)  operator:->  type-builtin:int
+  8 |     &{
+    | operator:&  punctuation:{
+  9 |         when flag
+    | keyword:when  parameter:flag
+ 10 |             x = 99
+    | parameter:x  operator:=  number:99
+ 11 |         fi
+    | keyword:fi
+ 12 |         <- x
+    | keyword:<-  parameter:x
+ 13 |     }
+    | punctuation:}
+ 14 | fi
+    | keyword:fi
+ 16 | task cond_second(safe fixed& x: int, safe& y: int, flag: bool) -> int
+    | keyword:task  task:cond_second  punctuation:(  keyword:safe  keyword:fixed  keyword:&  parameter:x  punctuation::  type-builtin:int  punctuation:,  keyword:safe  keyword:&  parameter:y  punctuation::  type-builtin:int  punctuation:,  parameter:flag  punctuation::  type-builtin:bool  punctuation:)  operator:->  type-builtin:int
+ 17 |     &{
+    | operator:&  punctuation:{
+ 18 |         when flag
+    | keyword:when  parameter:flag
+ 19 |             y++
+    | parameter:y  operator:++
+ 20 |         fi
+    | keyword:fi
+ 21 |         <- x
+    | keyword:<-  parameter:x
+ 22 |     }
+    | punctuation:}
+ 23 | fi
+    | keyword:fi
+ 25 | task loop_inside(safe& x: int) -> int
+    | keyword:task  task:loop_inside  punctuation:(  keyword:safe  keyword:&  parameter:x  punctuation::  type-builtin:int  punctuation:)  operator:->  type-builtin:int
+ 26 |     &{
+    | operator:&  punctuation:{
+ 27 |         each i in 0..3
+    | keyword:each  variable:i  keyword:in  number:0  operator:..  number:3
+ 28 |             x += i
+    | parameter:x  operator:+=  variable:i
+ 29 |         fi
+    | keyword:fi
+ 30 |         <- x
+    | keyword:<-  parameter:x
+ 31 |     }
+    | punctuation:}
+ 32 | fi
+    | keyword:fi
+ 34 | task wide_fanout(safe& a: int, safe& b: int, safe& c: int) -> int
+    | keyword:task  task:wide_fanout  punctuation:(  keyword:safe  keyword:&  parameter:a  punctuation::  type-builtin:int  punctuation:,  keyword:safe  keyword:&  parameter:b  punctuation::  type-builtin:int  punctuation:,  keyword:safe  keyword:&  parameter:c  punctuation::  type-builtin:int  punctuation:)  operator:->  type-builtin:int
+ 35 |     &{
+    | operator:&  punctuation:{
+ 36 |         a++
+    | parameter:a  operator:++
+ 37 |         b++
+    | parameter:b  operator:++
+ 38 |         c++
+    | parameter:c  operator:++
+ 39 |         <- a + b + c
+    | keyword:<-  parameter:a  operator:+  parameter:b  operator:+  parameter:c
+ 40 |     }
+    | punctuation:}
+ 41 | fi
+    | keyword:fi
+ 43 | task read_only_ref(safe& x: int) -> int
+    | keyword:task  task:read_only_ref  punctuation:(  keyword:safe  keyword:&  parameter:x  punctuation::  type-builtin:int  punctuation:)  operator:->  type-builtin:int
+ 44 |     &{ <- x }
+    | operator:&  punctuation:{  keyword:<-  parameter:x  punctuation:}
+ 45 | fi
+    | keyword:fi
+ 47 | task main()
+    | keyword:task  task:main  punctuation:(  punctuation:)
+ 48 |     safe flex a: int = 1
+    | keyword:safe  keyword:flex  variable:a  punctuation::  type-builtin:int  operator:=  number:1
+ 49 |     safe flex b: int = 2
+    | keyword:safe  keyword:flex  variable:b  punctuation::  type-builtin:int  operator:=  number:2
+ 50 |     safe flex c: int = 3
+    | keyword:safe  keyword:flex  variable:c  punctuation::  type-builtin:int  operator:=  number:3
+ 51 |     show(cond_write(&a, false))
+    | builtin-fn:show  punctuation:(  task:cond_write  punctuation:(  operator:&  variable:a  punctuation:,  keyword:false  punctuation:)  punctuation:)
+ 52 |     show(cond_second(&a, &b, false))
+    | builtin-fn:show  punctuation:(  task:cond_second  punctuation:(  operator:&  variable:a  punctuation:,  operator:&  variable:b  punctuation:,  keyword:false  punctuation:)  punctuation:)
+ 53 |     show(loop_inside(&a))
+    | builtin-fn:show  punctuation:(  task:loop_inside  punctuation:(  operator:&  variable:a  punctuation:)  punctuation:)
+ 54 |     show(wide_fanout(&a, &b, &c))
+    | builtin-fn:show  punctuation:(  task:wide_fanout  punctuation:(  operator:&  variable:a  punctuation:,  operator:&  variable:b  punctuation:,  operator:&  variable:c  punctuation:)  punctuation:)
+ 55 |     show(read_only_ref(&c))
+    | builtin-fn:show  punctuation:(  task:read_only_ref  punctuation:(  operator:&  variable:c  punctuation:)  punctuation:)
+ 56 | fi
+    | keyword:fi

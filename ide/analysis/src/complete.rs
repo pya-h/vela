@@ -699,6 +699,7 @@ pub(crate) fn complete(
     if prev_token == Some(&Token::Shared) && blocks.as_slice() == [Block::Shape] {
         return (
             vec![
+                keyword("safe"),
                 keyword("flex"),
                 keyword("bind"),
                 keyword(vela::ast::READ),
@@ -744,10 +745,22 @@ pub(crate) fn complete(
     if matches!(prev_token, Some(Token::Break | Token::Continue)) {
         return (loop_name_items(&k, byte), word_start, byte);
     }
+    if prev_token == Some(&Token::Safe) {
+        return (
+            vec![
+                keyword("flex"),
+                keyword("bind"),
+                keyword("hold"),
+                keyword("region"),
+            ],
+            word_start,
+            byte,
+        );
+    }
     if prev_token == Some(&Token::Amp)
         && matches!(
             prev.and_then(|q| q.checked_sub(1)).and_then(|q| k.token(q)),
-            Some(Token::Flex | Token::Fixed | Token::Bind)
+            Some(Token::Flex | Token::Fixed | Token::Bind | Token::Safe)
         )
     {
         return (Vec::new(), word_start, byte);
@@ -840,6 +853,9 @@ pub(crate) fn complete(
                 keyword("bind&"),
                 keyword("fixed"),
                 keyword("fixed&"),
+                keyword("safe&"),
+                keyword("safe fixed&"),
+                keyword("safe bind&"),
             ]
         } else {
             Vec::new()
@@ -2149,6 +2165,10 @@ fn type_items(
         (
             vela::ast::INPUT_ERROR,
             "what reading a number from input sends",
+        ),
+        (
+            vela::ast::LOCK_ERROR,
+            "what a SafeBlock sends on timeout, cancellation, or poison",
         ),
     ];
     let builtin_kind = builtin_kinds

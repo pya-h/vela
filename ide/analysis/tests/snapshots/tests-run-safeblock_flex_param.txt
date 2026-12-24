@@ -1,0 +1,30 @@
+  1 | ; Passing safe& through a nested helper task and mutating inside Tier 2 header.
+    | comment:; Passing safe& through a nested helper task and mutating inside Tier 2 header.
+  2 | task add_ten(safe& v: int)
+    | keyword:task  task:add_ten  punctuation:(  keyword:safe  keyword:&  parameter:v  punctuation::  type-builtin:int  punctuation:)
+  3 |     &{ v += 10 }
+    | operator:&  punctuation:{  parameter:v  operator:+=  number:10  punctuation:}
+  4 | fi
+    | keyword:fi
+  6 | task outer(safe& v: int)
+    | keyword:task  task:outer  punctuation:(  keyword:safe  keyword:&  parameter:v  punctuation::  type-builtin:int  punctuation:)
+  7 |     add_ten(&v)
+    | task:add_ten  punctuation:(  operator:&  parameter:v  punctuation:)
+  8 |     &[flex& dst = &v] {
+    | operator:&  punctuation:[  keyword:flex  keyword:&  variable:dst  operator:=  operator:&  parameter:v  punctuation:]  punctuation:{
+  9 |         dst *= 2
+    | variable:dst  operator:*=  number:2
+ 10 |     }
+    | punctuation:}
+ 11 | fi
+    | keyword:fi
+ 13 | task main()
+    | keyword:task  task:main  punctuation:(  punctuation:)
+ 14 |     safe flex x: int = 5
+    | keyword:safe  keyword:flex  variable:x  punctuation::  type-builtin:int  operator:=  number:5
+ 15 |     outer(&x)
+    | task:outer  punctuation:(  operator:&  variable:x  punctuation:)
+ 16 |     &{ show(x) }
+    | operator:&  punctuation:{  builtin-fn:show  punctuation:(  variable:x  punctuation:)  punctuation:}
+ 17 | fi
+    | keyword:fi

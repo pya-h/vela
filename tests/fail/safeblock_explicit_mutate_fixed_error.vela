@@ -1,0 +1,7 @@
+; error: 5:9: cannot mutate read-only 'fixed&' target 'a' in '&[...]'
+task main()
+    safe flex x: int = 0
+    &[fixed& a = &x] {
+        a++
+    }
+fi

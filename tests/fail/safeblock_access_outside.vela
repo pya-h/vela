@@ -1,0 +1,5 @@
+; error: 4:5: cannot access 'safe' variable 'x' outside a SafeBlock ('&{ ... }' or '&[...] { ... }')
+task main()
+    safe flex x: int = 0
+    x++
+fi

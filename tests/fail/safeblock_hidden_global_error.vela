@@ -1,0 +1,16 @@
+; error: 14:9: helper 'touch_global' accesses synchronized 'Counter.total' not visible at this '&{ ... }' entry; pass it via 'safe&' or list it explicitly in '&[...]'
+shape Counter
+    shared safe flex total: int = 0
+fi
+
+task touch_global()
+    &{ Counter.total++ }
+fi
+
+task main()
+    safe flex x: int = 0
+    &{
+        x++
+        touch_global()
+    }
+fi

@@ -1,0 +1,40 @@
+; Deadlock-free concurrent transfers, opposite lock orders, self-transfer, and early return.
+shape Account
+    id: int
+    balance: int
+fi
+
+task transfer(safe& from: Account, safe& to: Account, amount: int) -> bool
+    &{
+        when from.balance < amount
+            <- false
+        fi
+        from.balance -= amount
+        to.balance += amount
+        <- true
+    }
+fi
+
+task loop_transfer(safe& a: Account, safe& b: Account, n: int)
+    each i in 0..n
+        transfer(&a, &b, 1)
+    fi
+fi
+
+task main()
+    safe flex acct_a = Account { id: 1, balance: 500 }
+    safe flex acct_b = Account { id: 2, balance: 500 }
+
+    fixed ok_self = transfer(&acct_a, &acct_a, 25)
+    fixed too_much = transfer(&acct_a, &acct_b, 9999)
+
+    fixed r1 = rush loop_transfer(&acct_a, &acct_b, 150)
+    fixed r2 = rush loop_transfer(&acct_b, &acct_a, 150)
+    <<- r1
+    <<- r2
+
+    fixed total = &{ acct_a.balance + acct_b.balance }
+    show(ok_self)
+    show(too_much)
+    show(total)
+fi

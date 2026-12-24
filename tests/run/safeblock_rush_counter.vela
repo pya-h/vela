@@ -1,0 +1,19 @@
+; Concurrent rush workers sharing a safe flex counter via safe& parameter.
+task worker(safe& total: int, n: int)
+    each i in 0..n
+        &{ total++ }
+    fi
+fi
+
+task main()
+    safe flex total: int = 0
+    fixed a = rush worker(&total, 200)
+    fixed b = rush worker(&total, 200)
+    fixed c = rush worker(&total, 200)
+    fixed d = rush worker(&total, 200)
+    <<- a
+    <<- b
+    <<- c
+    <<- d
+    &{ show(total) }
+fi

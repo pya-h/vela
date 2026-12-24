@@ -1,0 +1,40 @@
+; Basic SafeBlock usage: Tier 1 &{ ... }, safe flex/bind/hold, one-liners, and early return.
+shape Box
+    val: int
+fi
+
+task read_and_bump(safe& count: int, delta: int) -> int
+    &{
+        when delta < 0
+            <- count
+        fi
+        count += delta
+        <- count
+    }
+fi
+
+task main()
+    safe flex hits: int = 0
+    &{ hits++ }
+    &{
+        hits += 4
+        hits++
+    }
+    fixed after_bump = read_and_bump(&hits, 10)
+    fixed unchanged = read_and_bump(&hits, -5)
+    fixed snap = &{ hits }
+
+    safe bind box = Box { val: 7 }
+    &{ box.val = 12 }
+    fixed box_val = &{ box.val }
+
+    safe hold tag: int = 1
+    &{ tag = 9 }
+    fixed tag_val = &{ tag }
+
+    show(after_bump)
+    show(unchanged)
+    show(snap)
+    show(box_val)
+    show(tag_val)
+fi

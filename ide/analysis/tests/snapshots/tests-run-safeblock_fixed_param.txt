@@ -1,0 +1,34 @@
+  1 | ; Concurrent read-only safe fixed& parameters and explicit read lock headers.
+    | comment:; Concurrent read-only safe fixed& parameters and explicit read lock headers.
+  2 | task read_double(safe fixed& x: int) -> int
+    | keyword:task  task:read_double  punctuation:(  keyword:safe  keyword:fixed  keyword:&  parameter:x  punctuation::  type-builtin:int  punctuation:)  operator:->  type-builtin:int
+  3 |     &[fixed& v = &x] {
+    | operator:&  punctuation:[  keyword:fixed  keyword:&  variable:v  operator:=  operator:&  parameter:x  punctuation:]  punctuation:{
+  4 |         <- v * 2
+    | keyword:<-  variable:v  operator:*  number:2
+  5 |     }
+    | punctuation:}
+  6 | fi
+    | keyword:fi
+  8 | task read_implicit(safe fixed& x: int) -> int
+    | keyword:task  task:read_implicit  punctuation:(  keyword:safe  keyword:fixed  keyword:&  parameter:x  punctuation::  type-builtin:int  punctuation:)  operator:->  type-builtin:int
+  9 |     &{ <- x + 5 }
+    | operator:&  punctuation:{  keyword:<-  parameter:x  operator:+  number:5  punctuation:}
+ 10 | fi
+    | keyword:fi
+ 12 | task main()
+    | keyword:task  task:main  punctuation:(  punctuation:)
+ 13 |     safe flex n: int = 10
+    | keyword:safe  keyword:flex  variable:n  punctuation::  type-builtin:int  operator:=  number:10
+ 14 |     fixed r1 = rush read_double(&n)
+    | keyword:fixed  variable:r1  operator:=  keyword:rush  task:read_double  punctuation:(  operator:&  variable:n  punctuation:)
+ 15 |     fixed r2 = rush read_double(&n)
+    | keyword:fixed  variable:r2  operator:=  keyword:rush  task:read_double  punctuation:(  operator:&  variable:n  punctuation:)
+ 16 |     fixed r3 = rush read_implicit(&n)
+    | keyword:fixed  variable:r3  operator:=  keyword:rush  task:read_implicit  punctuation:(  operator:&  variable:n  punctuation:)
+ 17 |     fixed total = (<<- r1) + (<<- r2) + (<<- r3)
+    | keyword:fixed  variable:total  operator:=  punctuation:(  operator:<<-  variable:r1  punctuation:)  operator:+  punctuation:(  operator:<<-  variable:r2  punctuation:)  operator:+  punctuation:(  operator:<<-  variable:r3  punctuation:)
+ 18 |     show(total)
+    | builtin-fn:show  punctuation:(  variable:total  punctuation:)
+ 19 | fi
+    | keyword:fi

@@ -1,0 +1,56 @@
+; All 5 Tier 1 SafeBlock performance warnings (compile succeeds).
+; warning: 8:5: 'x' is mutated only inside a conditional branch, so this '&{ ... }' acquires an exclusive write lock on 'x' for the whole block; split the write or use '&[fixed& x]' / '&[flex& x]'
+; warning: 17:5: 'y' is used only inside a conditional branch, so this '&{ ... }' locks 'y' unconditionally at entry; split it into its own block or use explicit '&[...]'
+; warning: 27:14: loop inside implicit '&{ ... }' holds locks across every iteration; narrow the SafeBlock inside the loop or use explicit '&[...]'
+; warning: 35:5: this '&{ ... }' locks 3 'safe' targets simultaneously; consider splitting it or using explicit '&[...]'
+; warning: 43:20: parameter 'x' is declared 'safe&' but is only ever read; use 'safe fixed&' for concurrent reader scaling
+task cond_write(safe& x: int, flag: bool) -> int
+    &{
+        when flag
+            x = 99
+        fi
+        <- x
+    }
+fi
+
+task cond_second(safe fixed& x: int, safe& y: int, flag: bool) -> int
+    &{
+        when flag
+            y++
+        fi
+        <- x
+    }
+fi
+
+task loop_inside(safe& x: int) -> int
+    &{
+        each i in 0..3
+            x += i
+        fi
+        <- x
+    }
+fi
+
+task wide_fanout(safe& a: int, safe& b: int, safe& c: int) -> int
+    &{
+        a++
+        b++
+        c++
+        <- a + b + c
+    }
+fi
+
+task read_only_ref(safe& x: int) -> int
+    &{ <- x }
+fi
+
+task main()
+    safe flex a: int = 1
+    safe flex b: int = 2
+    safe flex c: int = 3
+    show(cond_write(&a, false))
+    show(cond_second(&a, &b, false))
+    show(loop_inside(&a))
+    show(wide_fanout(&a, &b, &c))
+    show(read_only_ref(&c))
+fi

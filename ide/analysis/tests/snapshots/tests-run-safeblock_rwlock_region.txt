@@ -1,0 +1,62 @@
+  1 | ; Synchronized safe region r backing a dynamic safe bind map with concurrent readers/writers.
+    | comment:; Synchronized safe region r backing a dynamic safe bind map with concurrent readers/writers.
+  2 | task write_entries(safe bind& m: [text: int]@r, r: region, start: int, count: int)
+    | keyword:task  task:write_entries  punctuation:(  keyword:safe  keyword:bind  keyword:&  parameter:m  punctuation::  punctuation:[  type-builtin:text  punctuation::  type-builtin:int  punctuation:]  operator:@  region:r  punctuation:,  region:r  punctuation::  keyword:region  punctuation:,  parameter:start  punctuation::  type-builtin:int  punctuation:,  parameter:count  punctuation::  type-builtin:int  punctuation:)
+  3 |     each i in 0..count
+    | keyword:each  variable:i  keyword:in  number:0  operator:..  parameter:count
+  4 |         fixed k = "k{start + i}" at r
+    | keyword:fixed  variable:k  operator:=  string:"k{  parameter:start  operator:+  variable:i  string:}"  keyword:at  region:r
+  5 |         &[flex& map = &m] {
+    | operator:&  punctuation:[  keyword:flex  keyword:&  variable:map  operator:=  operator:&  parameter:m  punctuation:]  punctuation:{
+  6 |             map[k] = start + i
+    | variable:map  punctuation:[  variable:k  punctuation:]  operator:=  parameter:start  operator:+  variable:i
+  7 |         }
+    | punctuation:}
+  8 |     fi
+    | keyword:fi
+  9 | fi
+    | keyword:fi
+ 11 | task read_sum(safe fixed& m: [text: int]@r, r: region, start: int, count: int) -> int
+    | keyword:task  task:read_sum  punctuation:(  keyword:safe  keyword:fixed  keyword:&  parameter:m  punctuation::  punctuation:[  type-builtin:text  punctuation::  type-builtin:int  punctuation:]  operator:@  region:r  punctuation:,  region:r  punctuation::  keyword:region  punctuation:,  parameter:start  punctuation::  type-builtin:int  punctuation:,  parameter:count  punctuation::  type-builtin:int  punctuation:)  operator:->  type-builtin:int
+ 12 |     flex sum = 0
+    | keyword:flex  variable:sum  operator:=  number:0
+ 13 |     each i in 0..count
+    | keyword:each  variable:i  keyword:in  number:0  operator:..  parameter:count
+ 14 |         fixed k = "k{start + i}" at r
+    | keyword:fixed  variable:k  operator:=  string:"k{  parameter:start  operator:+  variable:i  string:}"  keyword:at  region:r
+ 15 |         &[fixed& view = &m] {
+    | operator:&  punctuation:[  keyword:fixed  keyword:&  variable:view  operator:=  operator:&  parameter:m  punctuation:]  punctuation:{
+ 16 |             sum += view[#k] { 0 }
+    | variable:sum  operator:+=  variable:view  punctuation:[  punctuation:#  variable:k  punctuation:]  punctuation:{  number:0  punctuation:}
+ 17 |         }
+    | punctuation:}
+ 18 |     fi
+    | keyword:fi
+ 19 |     <- sum
+    | keyword:<-  variable:sum
+ 20 | fi
+    | keyword:fi
+ 22 | task main()
+    | keyword:task  task:main  punctuation:(  punctuation:)
+ 23 |     safe region r default
+    | keyword:safe  keyword:region  region:r  keyword:default
+ 24 |     safe bind scores = new [text: int] at r
+    | keyword:safe  keyword:bind  variable:scores  operator:=  keyword:new  punctuation:[  type-builtin:text  punctuation::  type-builtin:int  punctuation:]  keyword:at  region:r
+ 26 |     fixed w1 = rush write_entries(&scores, r, 0, 20)
+    | keyword:fixed  variable:w1  operator:=  keyword:rush  task:write_entries  punctuation:(  operator:&  variable:scores  punctuation:,  region:r  punctuation:,  number:0  punctuation:,  number:20  punctuation:)
+ 27 |     fixed w2 = rush write_entries(&scores, r, 20, 20)
+    | keyword:fixed  variable:w2  operator:=  keyword:rush  task:write_entries  punctuation:(  operator:&  variable:scores  punctuation:,  region:r  punctuation:,  number:20  punctuation:,  number:20  punctuation:)
+ 28 |     <<- w1
+    | operator:<<-  variable:w1
+ 29 |     <<- w2
+    | operator:<<-  variable:w2
+ 31 |     fixed s1 = rush read_sum(&scores, r, 0, 20)
+    | keyword:fixed  variable:s1  operator:=  keyword:rush  task:read_sum  punctuation:(  operator:&  variable:scores  punctuation:,  region:r  punctuation:,  number:0  punctuation:,  number:20  punctuation:)
+ 32 |     fixed s2 = rush read_sum(&scores, r, 20, 20)
+    | keyword:fixed  variable:s2  operator:=  keyword:rush  task:read_sum  punctuation:(  operator:&  variable:scores  punctuation:,  region:r  punctuation:,  number:20  punctuation:,  number:20  punctuation:)
+ 33 |     fixed total = (<<- s1) + (<<- s2)
+    | keyword:fixed  variable:total  operator:=  punctuation:(  operator:<<-  variable:s1  punctuation:)  operator:+  punctuation:(  operator:<<-  variable:s2  punctuation:)
+ 34 |     show(total)
+    | builtin-fn:show  punctuation:(  variable:total  punctuation:)
+ 35 | fi
+    | keyword:fi

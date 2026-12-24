@@ -1,0 +1,44 @@
+; Explicit Tier 2 per-stripe locking on [safe int#8] across concurrent rush workers.
+task stripe_bump(safe& buckets: [safe int#8], idx: int, delta: int)
+    &[flex& slot = &buckets[idx]] {
+        slot += delta
+    }
+fi
+
+task stripe_move(safe& buckets: [safe int#8], src_idx: int, dst_idx: int, amt: int)
+    &[flex& src = &buckets[src_idx], flex& dst = &buckets[dst_idx]] {
+        src -= amt
+        dst += amt
+    }
+fi
+
+task worker_move(safe& buckets: [safe int#8], seed: int)
+    flex i = seed
+    each j in 0..100
+        fixed s = i % 8
+        fixed d = (i + 3) % 8
+        stripe_move(&buckets, s, d, 1)
+        i = (i + 5) % 8
+    fi
+fi
+
+task main()
+    safe flex buckets: [safe int#8] = [100, 100, 100, 100, 100, 100, 100, 100]
+    stripe_bump(&buckets, 2, 40)
+    stripe_bump(&buckets, 5, -40)
+
+    fixed r1 = rush worker_move(&buckets, 0)
+    fixed r2 = rush worker_move(&buckets, 1)
+    fixed r3 = rush worker_move(&buckets, 4)
+    <<- r1
+    <<- r2
+    <<- r3
+
+    flex total = 0
+    each i in 0..8
+        &[fixed& slot = &buckets[i]] {
+            total += slot
+        }
+    fi
+    show(total)
+fi

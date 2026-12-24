@@ -225,7 +225,7 @@ fn nothing_is_offered_in_comments_text_or_new_names() {
         assert_eq!(labels(&marked), Vec::<String>::new(), "at {:?}", marked);
     }
     for marked in ["task f(@@", "task f(a: int, @@"] {
-        assert_eq!(labels(marked), ["flex", "flex&", "bind", "bind&", "fixed", "fixed&"], "at {:?}", marked);
+        assert_eq!(labels(marked), ["flex", "flex&", "bind", "bind&", "fixed", "fixed&", "safe&", "safe fixed&", "safe bind&"], "at {:?}", marked);
     }
     assert_eq!(labels("shape S\n    @@"), ["priv", "read", "shared", "alters"]);
     assert_eq!(labels("kind K\n    V\n    @@"), ["priv", "alters", "shared"]);

@@ -1,0 +1,68 @@
+  1 | ; Deadlock-free concurrent transfers, opposite lock orders, self-transfer, and early return.
+    | comment:; Deadlock-free concurrent transfers, opposite lock orders, self-transfer, and early return.
+  2 | shape Account
+    | keyword:shape  type:Account
+  3 |     id: int
+    | field:id  punctuation::  type-builtin:int
+  4 |     balance: int
+    | field:balance  punctuation::  type-builtin:int
+  5 | fi
+    | keyword:fi
+  7 | task transfer(safe& from: Account, safe& to: Account, amount: int) -> bool
+    | keyword:task  task:transfer  punctuation:(  keyword:safe  keyword:&  parameter:from  punctuation::  type:Account  punctuation:,  keyword:safe  keyword:&  parameter:to  punctuation::  type:Account  punctuation:,  parameter:amount  punctuation::  type-builtin:int  punctuation:)  operator:->  type-builtin:bool
+  8 |     &{
+    | operator:&  punctuation:{
+  9 |         when from.balance < amount
+    | keyword:when  parameter:from  punctuation:.  field:balance  operator:<  parameter:amount
+ 10 |             <- false
+    | keyword:<-  keyword:false
+ 11 |         fi
+    | keyword:fi
+ 12 |         from.balance -= amount
+    | parameter:from  punctuation:.  field:balance  operator:-=  parameter:amount
+ 13 |         to.balance += amount
+    | parameter:to  punctuation:.  field:balance  operator:+=  parameter:amount
+ 14 |         <- true
+    | keyword:<-  keyword:true
+ 15 |     }
+    | punctuation:}
+ 16 | fi
+    | keyword:fi
+ 18 | task loop_transfer(safe& a: Account, safe& b: Account, n: int)
+    | keyword:task  task:loop_transfer  punctuation:(  keyword:safe  keyword:&  parameter:a  punctuation::  type:Account  punctuation:,  keyword:safe  keyword:&  parameter:b  punctuation::  type:Account  punctuation:,  parameter:n  punctuation::  type-builtin:int  punctuation:)
+ 19 |     each i in 0..n
+    | keyword:each  variable:i  keyword:in  number:0  operator:..  parameter:n
+ 20 |         transfer(&a, &b, 1)
+    | task:transfer  punctuation:(  operator:&  parameter:a  punctuation:,  operator:&  parameter:b  punctuation:,  number:1  punctuation:)
+ 21 |     fi
+    | keyword:fi
+ 22 | fi
+    | keyword:fi
+ 24 | task main()
+    | keyword:task  task:main  punctuation:(  punctuation:)
+ 25 |     safe flex acct_a = Account { id: 1, balance: 500 }
+    | keyword:safe  keyword:flex  variable:acct_a  operator:=  type:Account  punctuation:{  field:id  punctuation::  number:1  punctuation:,  field:balance  punctuation::  number:500  punctuation:}
+ 26 |     safe flex acct_b = Account { id: 2, balance: 500 }
+    | keyword:safe  keyword:flex  variable:acct_b  operator:=  type:Account  punctuation:{  field:id  punctuation::  number:2  punctuation:,  field:balance  punctuation::  number:500  punctuation:}
+ 28 |     fixed ok_self = transfer(&acct_a, &acct_a, 25)
+    | keyword:fixed  variable:ok_self  operator:=  task:transfer  punctuation:(  operator:&  variable:acct_a  punctuation:,  operator:&  variable:acct_a  punctuation:,  number:25  punctuation:)
+ 29 |     fixed too_much = transfer(&acct_a, &acct_b, 9999)
+    | keyword:fixed  variable:too_much  operator:=  task:transfer  punctuation:(  operator:&  variable:acct_a  punctuation:,  operator:&  variable:acct_b  punctuation:,  number:9999  punctuation:)
+ 31 |     fixed r1 = rush loop_transfer(&acct_a, &acct_b, 150)
+    | keyword:fixed  variable:r1  operator:=  keyword:rush  task:loop_transfer  punctuation:(  operator:&  variable:acct_a  punctuation:,  operator:&  variable:acct_b  punctuation:,  number:150  punctuation:)
+ 32 |     fixed r2 = rush loop_transfer(&acct_b, &acct_a, 150)
+    | keyword:fixed  variable:r2  operator:=  keyword:rush  task:loop_transfer  punctuation:(  operator:&  variable:acct_b  punctuation:,  operator:&  variable:acct_a  punctuation:,  number:150  punctuation:)
+ 33 |     <<- r1
+    | operator:<<-  variable:r1
+ 34 |     <<- r2
+    | operator:<<-  variable:r2
+ 36 |     fixed total = &{ acct_a.balance + acct_b.balance }
+    | keyword:fixed  variable:total  operator:=  operator:&  punctuation:{  variable:acct_a  punctuation:.  field:balance  operator:+  variable:acct_b  punctuation:.  field:balance  punctuation:}
+ 37 |     show(ok_self)
+    | builtin-fn:show  punctuation:(  variable:ok_self  punctuation:)
+ 38 |     show(too_much)
+    | builtin-fn:show  punctuation:(  variable:too_much  punctuation:)
+ 39 |     show(total)
+    | builtin-fn:show  punctuation:(  variable:total  punctuation:)
+ 40 | fi
+    | keyword:fi
