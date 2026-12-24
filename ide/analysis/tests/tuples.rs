@@ -175,7 +175,7 @@ fn completion_offers_types_inside_a_tuple_type() {
         );
         assert_eq!(labels("task f() -> (int, @@)\nfi\n"), types);
         assert!(labels(&program(checks, "fixed one, @@ = (1, 2)")).is_empty(), "checks: {}", checks);
-        assert_eq!(labels("task f(a: int, @@)\nfi\n"), ["flex", "flex&", "bind", "bind&", "fixed", "fixed&"]);
+        assert_eq!(labels("task f(a: int, @@)\nfi\n"), ["flex", "flex&", "bind", "bind&", "fixed", "fixed&", "safe&", "safe fixed&", "safe bind&"]);
     }
 }
 
