@@ -564,7 +564,7 @@ dispatch(q, <span class="keyword">own</span> Packet { id: <span class="number">1
         <li><strong>Typed Code Generation:</strong> The Vela code generator automatically synthesizes static inline helpers such as <code>vela__chan_dispatch__*</code> and <code>vela__chan_wait_and_receive__*</code> tailored to each carried type, avoiding runtime boxing or dynamic type dispatch.</li>
       </ul>
       <div class="note">
-        <strong>Concurrency Optimization Roadmap:</strong> Benchmarking 100k token hops in <a href="benchmarks.html#root-causes">Benchmarks</a> highlighted that locking the global channel table and parking OS pthreads via <code>pthread_cond_wait()</code> costs ~482 ms vs Go's 29.2 ms. Tracks <strong>C1&ndash;C4</strong> in <a href="benchmarks.html#improvements">Benchmarks</a> outline lock-free handle slots, Vyukov ring buffers with adaptive spin-wait, user-space M:N fiber swaps, and direct <code>sudog</code> stack handoff.
+        <strong>Concurrency Optimization Roadmap:</strong> Benchmarking 100k token hops in <a href="benchmarks.html#root-causes">Benchmarks</a> highlighted that locking the global channel table and parking OS pthreads via <code>pthread_cond_wait()</code> costs ~539 ms vs Go's 34.0 ms. Tracks <strong>C1&ndash;C4</strong> in <a href="benchmarks.html#improvements">Benchmarks</a> outline lock-free handle slots, Vyukov ring buffers with adaptive spin-wait, user-space M:N fiber swaps, and direct <code>sudog</code> stack handoff.
       </div>
     </section>
   </main>

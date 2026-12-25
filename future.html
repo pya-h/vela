@@ -492,7 +492,7 @@
         </div>
         <div class="card" id="perf-roadmap">
           <h3>Loop Hoisting, Lock-Free Channels &amp; Benchmark Simulator <span class="badge b-idea">Active Roadmap</span></h3>
-          <p>Explore live projections for 12 concrete compiler and runtime optimizations (<code>L1&ndash;L3</code> hardware <code>sqrt</code> &amp; AVX2 loop-header hoisting, <code>C1&ndash;C4</code> lock-free channels &amp; M:N fibers, <code>W1&ndash;W3</code> <code>SO_REUSEPORT</code> &amp; <code>epoll</code> web reactors, and <code>M1&ndash;M2</code> SwissTables &amp; stack slabs) in the interactive <a href="benchmarks.html#simulator">Benchmarks &amp; Optimization Simulator</a>.</p>
+          <p>Explore live projections for 16 concrete compiler and runtime optimizations (<code>L1&ndash;L4</code> hardware <code>sqrt</code>, loop-header hoisting &amp; while-loop proofs, <code>C1&ndash;C4</code> lock-free channels &amp; M:N fibers, <code>W1&ndash;W3</code> <code>SO_REUSEPORT</code> &amp; <code>epoll</code> web reactors, <code>M1&ndash;M4</code> order-preserving compact maps, growth reclamation &amp; update fusion, and <code>S1</code> SafeBlock fast paths) in the interactive <a href="benchmarks.html#simulator">Benchmarks &amp; Optimization Simulator</a>.</p>
         </div>
       </div>
     </section>
@@ -545,8 +545,9 @@
             <li>LLVM IR backend (optional direct optimization bypassing C compiler intermediate files).</li>
             <li>WebAssembly compilation target (WASM + WASI) for sandboxed edge and browser execution.</li>
             <li>Bare-metal / minimal-runtime embedded target.</li>
-            <li>SIMD auto-vectorization loop pre-headers and hardware <code>sqrt</code> lowering (Tracks L1&ndash;L3).</li>
+            <li>SIMD auto-vectorization loop pre-headers, while-loop proofs, and hardware <code>sqrt</code> lowering (Tracks L1&ndash;L4).</li>
             <li>Lock-free bounded channel rings and M:N fiber scheduler (Tracks C1&ndash;C4).</li>
+            <li>Order-preserving compact/reclaimable maps and SafeBlock fast paths (Tracks M1&ndash;M4, S1).</li>
           </ul>
         </div>
       </div>
@@ -594,9 +595,9 @@
           </p>
         </div>
         <div class="card" id="safeblocks-proposal">
-          <h3>Scoped Automatic Locking (<a href="safeblocks.html">SafeBlocks / <code>safe</code></a>) <span class="badge b-idea">Finalized Spec</span></h3>
+          <h3>Scoped Automatic Locking (<a href="safeblocks.html">SafeBlocks / <code>safe</code></a>) <span class="badge b-done">Shipped</span></h3>
           <p>
-            Finalized two-tier design pairing opt-in <code>safe</code> state with implicit <code>&amp;{ ... }</code> and explicit <code>&amp;[...] { ... }</code> scopes, address-sorted RwLock acquisition, split high-safety errors and performance warnings, <code>safe region r</code> soundness, and Plan B <code>after &lt;ms&gt;</code> timeout recovery. See <a href="safeblocks.html">SafeBlocks</a> (and the <a href="safeblocks-archive.html">Design Archive</a> for rejected syntax/keyword explorations).
+            Shipped two-tier design pairing opt-in <code>safe</code> state with implicit <code>&amp;{ ... }</code> and explicit <code>&amp;[...] { ... }</code> scopes, address-sorted RwLock acquisition, split high-safety errors and performance warnings, <code>safe region r</code> soundness, and Plan B <code>after &lt;ms&gt;</code> timeout recovery. See <a href="safeblocks.html">SafeBlocks</a> (and the <a href="safeblocks-archive.html">Design Archive</a> for rejected syntax/keyword explorations).
           </p>
         </div>
       </div>

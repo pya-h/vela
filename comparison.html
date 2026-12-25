@@ -455,15 +455,15 @@
       </p>
       <p>
         Rust and C can still edge ahead in some micro-benchmarks because they offer finer control over
-        aliasing and layout, while Go excels at user-space goroutine channel ping-pong. See the full 9-workload suite and optimization simulator in <a href="benchmarks.html">Benchmarks &amp; Roadmap</a>.
+        aliasing and layout, while Go excels at user-space goroutine channel ping-pong. See the full 10-workload suite and optimization simulator in <a href="benchmarks.html">Benchmarks &amp; Roadmap</a>.
       </p>
       <div class="note">
-        <strong>Measured Benchmark Snapshot (9 Workloads, 5 Runs &times; 2 Warmups):</strong>
+        <strong>Measured Benchmark Snapshot (10 Workloads, 5 Runs &times; 2 Warmups):</strong>
         <ul>
-          <li><strong>Memory Lifecycles (<code>02_binary_trees</code>):</strong> Vela <strong>93.6 ms (7.7 MB RSS)</strong> beats Go GC (<code>803.7 ms</code>, 8.59x slower) and un-arenad C <code>malloc</code>/<code>free</code> (<code>265.7 ms</code>, 2.84x slower).</li>
-          <li><strong>Tight Scalar Math (<code>01_mandelbrot</code>):</strong> Vela <strong>175.2 ms</strong> leads C (<code>190.4 ms</code>), Go (<code>191.0 ms</code>), Rust (<code>197.8 ms</code>), and Zig (<code>201.1 ms</code>).</li>
-          <li><strong>HTTP Server (<code>07_web_server</code>):</strong> <code>std/web</code> hits <strong>37,450 req/s at 2.2 MB RSS</strong> (beating Go <code>29,017 req/s</code> at 14.6 MB RSS) with <strong>14&ndash;158 KB</strong> stripped binaries.</li>
-          <li><strong>Where Vela is actively closing gaps:</strong> Token Ring channel hops (<code>482.4 ms</code> OS pthreads &rarr; targeting user-space M:N fibers) and vector math loops (<code>N-Body</code>/<code>Matmul</code> via <code>sqrt</code> lowering &amp; loop bounds hoisting). See <a href="benchmarks.html">Benchmarks</a>.</li>
+          <li><strong>Memory Lifecycles (<code>02_binary_trees</code>):</strong> Vela <strong>126.2 ms (7.7 MB RSS)</strong> beats Go GC (<code>554.1 ms</code>, 4.39x slower) and un-arenad C <code>malloc</code>/<code>free</code> (<code>295.7 ms</code>, 2.34x slower).</li>
+          <li><strong>Tight Scalar Math (<code>01_mandelbrot</code>):</strong> Vela <strong>250.2 ms</strong> stays close to Rust (<code>251.5 ms</code>), Zig (<code>249.6 ms</code>), and Go (<code>256.7 ms</code>), while C leads at <code>159.9 ms</code>.</li>
+          <li><strong>HTTP Server (<code>07_web_server</code>):</strong> <code>std/web</code> hits <strong>35,861 req/s at 3.3 MB RSS</strong> (beating Go <code>20,653 req/s</code> at 14.2 MB RSS) with <strong>14&ndash;222 KB</strong> stripped binaries.</li>
+          <li><strong>Where Vela is actively closing gaps:</strong> Token Ring channel hops (<code>539.0 ms</code> OS pthreads &rarr; targeting user-space M:N fibers) and vector math loops (<code>N-Body</code>/<code>Matmul</code> via <code>sqrt</code> lowering &amp; loop bounds hoisting). See <a href="benchmarks.html">Benchmarks</a>.</li>
         </ul>
       </div>
     </section>

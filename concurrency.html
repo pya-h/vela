@@ -416,7 +416,7 @@
         <ul>
           <li><strong>Locks trade data races for deadlocks and torn invariants:</strong> Manual mutexes make it easy to lock in inconsistent orders (deadlock), forget a lock on one code path (data race), or release a lock mid-update (half-broken state). Vela prefers isolating mutable state inside an <strong>Actor</strong> where concurrency is impossible inside message handlers.</li>
           <li><strong>Protecting closures and regions would bloat the type system:</strong> Allowing arbitrary closures to run concurrently with shared variables or pointers would require Rust-style <code>Send</code> / <code>Sync</code> marker traits and cross-thread borrow lifetimes on every signature and region. Keeping multithreading scoped to <code>actor</code> mailboxes and <code>own T</code> transfers eliminates shared aliasing without complicated lifetime annotations.</li>
-          <li><strong>Finalized scoped alternative (<a href="safeblocks.html">SafeBlocks</a>):</strong> For fine-grained shared state alongside actors and channels, Vela's finalized SafeBlock design pairs opt-in <code>safe</code> state with two-tier <code>&amp;{ ... }</code> / explicit <code>&amp;[...] { ... }</code> scopes, address-sorted entry locks, split safety-error/performance-warning diagnostics, and Plan B <code>after &lt;ms&gt;</code> timeout recovery (see <a href="safeblocks-archive.html">Design Archive</a> for explored alternatives).</li>
+          <li><strong>Scoped shared-memory alternative (<a href="safeblocks.html">SafeBlocks</a>):</strong> For fine-grained shared state alongside actors and channels, Vela ships SafeBlocks pairing opt-in <code>safe</code> state with two-tier <code>&amp;{ ... }</code> / explicit <code>&amp;[...] { ... }</code> scopes, address-sorted entry locks, split safety-error/performance-warning diagnostics, and Plan B <code>after &lt;ms&gt;</code> timeout recovery (see <a href="safeblocks-archive.html">Design Archive</a> for explored alternatives).</li>
         </ul>
       </div>
 
@@ -549,7 +549,7 @@
       </table>
 
       <div class="note">
-        <strong>Runtime Performance Roadmap (<code>benchmarks.html</code>):</strong> Today's channel &amp; scheduler implementation runs on OS <code>pthread</code>s with mutex/condvar signaling (<code>482.4 ms</code> vs Go's <code>29.2 ms</code> on 100k token hops). See <a href="benchmarks.html#improvements">Benchmarks Track A (C1&ndash;C4)</a> for our 3-phase upgrade to lock-free handle tables, Vyukov atomic ring buffers, user-space M:N fibers, and direct <code>sudog</code> stack handoff.
+        <strong>Runtime Performance Roadmap (<code>benchmarks.html</code>):</strong> Today's channel &amp; scheduler implementation runs on OS <code>pthread</code>s with mutex/condvar signaling (<code>539.0 ms</code> vs Go's <code>34.0 ms</code> on 100k token hops). See <a href="benchmarks.html#improvements">Benchmarks Track A (C1&ndash;C4)</a> for our 3-phase upgrade to lock-free handle tables, Vyukov atomic ring buffers, user-space M:N fibers, and direct <code>sudog</code> stack handoff.
       </div>
 
       <div class="note">

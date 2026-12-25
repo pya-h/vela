@@ -322,9 +322,9 @@
       Finalized specification for zero-ceremony shared-memory concurrency in Vela: opt-in <code>safe</code> state, two-tier <code>&amp;{ ... }</code> / <code>&amp;[...] { ... }</code> lock scopes, split compile-time diagnostics, and deadlock-free C11 execution.
     </p>
     <div style="margin-top: 1.15rem;">
-      <span class="badge b-green">Finalized Design Spec</span>
+      <span class="badge b-green">Shipped &amp; Verified</span>
       <span class="badge b-blue">Two-Tier &amp;{ } / &amp;[ ] { }</span>
-      <span class="badge b-amber">Awaiting Implementation</span>
+      <span class="badge b-green">Strict ISO C11</span>
     </div>
     <div class="toc-pills">
       <a href="#idea">1. Core Idea &amp; <code>safe</code></a>
@@ -338,7 +338,7 @@
 
   <main>
     <div class="note">
-      <strong>Specification Status:</strong> This document defines the finalized design for Vela's <strong>SafeBlocks</strong> (planned for implementation; see <code>.stuff/safeblock-tasks.md</code> for the 9-phase roadmap). Today, Vela handles concurrency via isolated <a href="actors.html">Actors</a>, <a href="channels.html"><code>Chan[own T]</code> channels</a>, and structured <a href="commitment.html"><code>rush</code> commitments</a> (see <a href="concurrency.html">Concurrency &amp; Boundaries</a>).<br>
+      <strong>Status:</strong> SafeBlocks are <strong>shipped and verified</strong> across the compiler, C11 runtime, IDE/LSP, test suite, example (<code>examples/actors_and_events/safeblocks.vela</code>), and Benchmark #10 (<code>benchmarks/10_safeblock</code>). SafeBlocks complement Vela's isolated <a href="actors.html">Actors</a>, <a href="channels.html"><code>Chan[own T]</code> channels</a>, and structured <a href="commitment.html"><code>rush</code> commitments</a> (see <a href="concurrency.html">Concurrency &amp; Boundaries</a>).<br>
       <strong>Design Archive:</strong> Historical explorations of alternative keywords (<code>shared</code>, <code>guarded</code>, <code>lockable</code>, <code>synced</code>, <code>sync</code>) and unselected syntaxes (<code>{ ... }</code>, <code>&lt;&lt; ... &gt;&gt;</code>, <code>&amp;x =&gt; { ... }</code>, <code>lock</code>, <code>sync ... fi</code>) are preserved in <a href="safeblocks-archive.html"><strong>SafeBlock Design Archive</strong></a>.
     </div>
 
@@ -357,7 +357,7 @@
       <h3>Why <code>safe</code> (and Not <code>shared</code>)?</h3>
       <ul>
         <li><strong>Matches Vela's vocabulary:</strong> <code>safe</code> is 4 letters (just like <code>flex</code>, <code>bind</code>, <code>hold</code>, <code>read</code>, <code>task</code>, <code>when</code>, <code>rush</code>), reads as a natural English adjective, and pairs 1-to-1 with <strong>SafeBlock</strong>.</li>
-        <li><strong>Zero collision with existing Vela code:</strong> <code>safe</code> has zero identifier uses across <code>std/</code>, <code>examples/</code>, <code>benchmarks/</code>, and documentation programs (only two dummy helper functions named <code>safe</code> in unit tests need renaming when <code>Token::Safe</code> is reserved).</li>
+        <li><strong>Zero collision with existing Vela code:</strong> <code>safe</code> has zero identifier uses across <code>std/</code>, <code>examples/</code>, <code>benchmarks/</code>, and documentation programs (two dummy helper functions named <code>safe</code> in unit tests were renamed when <code>Token::Safe</code> was added).</li>
         <li><strong>Preserves <code>shared</code> on shapes cleanly:</strong> In Vela today (<a href="index.html#shared">Guide: Shared fields</a>), <code>shared</code> on a shape means &ldquo;one plain static global owned by the shape, with zero mutex.&rdquo; Keeping <code>shared</code> strictly for shape-wide statics ensures zero breakage for single-threaded code, while composing cleanly as <strong><code>shared safe flex</code></strong> when a shape-wide field is also thread-synchronized.</li>
         <li><strong>No dummy re-binding inside blocks:</strong> Inside a SafeBlock, you read and mutate <code>safe</code> variables directly (<code>total += scaled</code>, <code>total++</code>, <code>show(hits)</code>) without writing redundant <code>flex&amp; t = &amp;total</code> aliases. Local aliases remain optional when convenient.</li>
       </ul>
@@ -376,11 +376,11 @@
             <tr>
               <td><strong>Local Variable</strong></td>
               <td><code>safe flex hits = 0</code><br><code>safe bind cache := ["a": 1]</code><br><code>safe hold slot = ...</code></td>
-              <td>Attaches an inline <code>vela__rt__safelock_t</code> header to the binding. Note: <code>safe fixed</code> is diagnosed cleanly at compile time because <code>fixed</code> values are already immutable and race-free without locks.</td>
+              <td>Attaches an inline <code>vela__rt__safelock_t</code> header to the binding. Dynamic containers like <code>safe bind cache := ["a": 1]</code> require a <code>safe region r default</code> in scope. Note: <code>safe fixed</code> is diagnosed cleanly at compile time because <code>fixed</code> values are already immutable and race-free without locks.</td>
             </tr>
             <tr>
               <td><strong>Shape-Wide Field</strong></td>
-              <td><code>shared safe flex count: int = 0</code><br><code>priv shared safe flex last: int = 0</code></td>
+              <td><code>shared safe flex count: int = 0</code><br><code>shared safe read version: int = 1</code><br><code>shared safe bind tags: [text: int]@r</code><br><code>priv shared safe flex last: int = 0</code></td>
               <td>Combines shape-wide static storage (<code>shared</code>) with thread synchronization (<code>safe</code>). Allowed inside concurrent <code>rush</code> tasks (unlike plain <code>shared flex</code>, which remains single-threaded).</td>
             </tr>
             <tr>
@@ -495,7 +495,7 @@
               <td><strong>Dynamic / computed lock targets</strong> (<code>buckets[i]</code>, <code>m[k]</code>, <code>p^</code>)</td>
               <td>Tier 1 <code>&amp;{ ... }</code></td>
               <td>Evaluation-order paradox (cannot safely compute which address to lock after locks are supposed to be held) and risk of silently locking the entire container.</td>
-              <td>Force Tier 2: <em>&ldquo;cannot lock dynamic target <code>buckets[i]</code> in implicit <code>&amp;{ ... }</code>; bind it explicitly with <code>&amp;[flex&amp; slot = &amp;buckets[i]] { ... }</code>&rdquo;</em></td>
+              <td>Force Tier 2: <em>&ldquo;cannot lock dynamic target <code>'buckets[i]'</code> in implicit <code>'&amp;{ ... }'</code>; evaluate and bind it explicitly with <code>'&amp;[flex&amp; slot = &amp;buckets[i]] { ... }'</code>&rdquo;</em></td>
             </tr>
             <tr>
               <td><strong>Hidden <code>shared safe</code> globals via helper calls</strong></td>
@@ -507,7 +507,7 @@
               <td><strong>Unlisted <code>safe</code> access or mutating <code>fixed&amp;</code></strong></td>
               <td>Tier 2 <code>&amp;[...]</code></td>
               <td>Breaks the explicit lock contract or silently escalates a parallel read lock into an exclusive write lock.</td>
-              <td><em>&ldquo;<code>x</code> is not locked by this <code>&amp;[...]</code> header&rdquo;</em> / <em>&ldquo;cannot mutate <code>fixed&amp;</code> target <code>x</code>&rdquo;</em>.</td>
+              <td><em>&ldquo;<code>'x'</code> is not locked by this <code>'&amp;[...]'</code> header; add it to <code>'&amp;[...]'</code>&rdquo;</em> / <em>&ldquo;cannot mutate read-only <code>'fixed&amp;'</code> target <code>'x'</code> in <code>'&amp;[...]'</code>&rdquo;</em>.</td>
             </tr>
             <tr>
               <td><strong>Accessing <code>safe</code> state outside a SafeBlock</strong></td>
@@ -671,7 +671,7 @@
               <td><strong>Latency &amp; Throughput</strong></td>
               <td>
                 <ul>
-                  <li><strong>Uncontended lock ~15&ndash;30 ns</strong> vs. ~480 ns for a pthread condvar channel/actor hop (see <a href="benchmarks.html">Benchmarks</a>) &mdash; over <strong>15&times; lower latency</strong> for shared counters, telemetry, and lookup registries.</li>
+                  <li><strong>Measured throughput (<code>benchmarks/10_safeblock</code>):</strong> 500,000 concurrent ops (80% parallel reads, 20% address-sorted transfers) across 256 sharded <code>[safe Account#256]</code> stripes complete in <strong>28.6 ms</strong> median (2.1 MB RSS, 30.2 KB binary) &mdash; within <strong>1.18&times;</strong> of raw C <code>pthread_rwlock_t</code> (24.2 ms) and <strong>1.13&times;</strong> of Zig (25.4 ms), vs. ~539 ms for 100k pthread condvar channel hops (see <a href="benchmarks.html">Benchmarks</a>).</li>
                   <li><strong>Linear multi-core read scaling:</strong> Read-only <code>fixed&amp;</code> locks allow simultaneous readers across all cores.</li>
                   <li><strong>Sharded parallelism:</strong> <code>[safe Account#256]</code> + Tier 2 <code>&amp;[flex&amp; slot = &amp;ledger[i]]</code> lets independent stripes execute concurrently with near-zero contention.</li>
                 </ul>
@@ -757,9 +757,9 @@
     }
 <span class="keyword">fi</span>
 
-<span class="keyword">task</span> update_rate(<span class="keyword">safe bind&amp;</span> rates: [text: float]@r, key: text, val: float)
-    &amp;[<span class="keyword">flex&amp;</span> m = &amp;rates] {
-        m[key.copy()] = val             <span class="comment">; write lock also covers 'safe region r' growth</span>
+<span class="keyword">task</span> update_rate(<span class="keyword">safe bind&amp;</span> rates: [text: float]@r, r: region, key: text, val: float)
+    &amp;[<span class="keyword">bind&amp;</span> m = &amp;rates] {
+        m[key.copy() <span class="keyword">at</span> r] = val        <span class="comment">; write lock also covers 'safe region r' growth</span>
     }
 <span class="keyword">fi</span></code></pre>
 
@@ -784,12 +784,12 @@
 
       <h3>Scenario 6: Compiler Diagnostics &amp; TOCTOU Invariant</h3>
 <pre><code><span class="comment">; 1. HARD ERROR (high-safety): dynamic index inside implicit '&amp;{ ... }'</span>
-&amp;{ buckets[idx]++ }                     <span class="comment">; error: use '&amp;[flex&amp; slot = &amp;buckets[idx]] { ... }'</span>
+&amp;{ buckets[idx]++ }                     <span class="comment">; error: cannot lock dynamic target 'buckets[idx]' in implicit '&amp;{ ... }'; evaluate and bind it explicitly with '&amp;[flex&amp; slot = &amp;buckets[idx]] { ... }'</span>
 
 <span class="comment">; 2. WARNING (performance): conditional write escalates read lock to write lock</span>
 &amp;{
     <span class="keyword">when</span> rare_reset
-        hits = <span class="number">0</span>                        <span class="comment">; warning: whole block takes exclusive write lock</span>
+        hits = <span class="number">0</span>                        <span class="comment">; warning: 'hits' is mutated only inside a conditional branch, so this '&amp;{ ... }' acquires an exclusive write lock on 'hits' for the whole block</span>
     <span class="keyword">fi</span>
     show(hits)
 }
@@ -840,7 +840,7 @@
         </table>
       </div>
       <div class="note">
-        <strong>Next Step:</strong> Review the complete 9-phase engineering plan (including lexer, parser, module, type-checker, diagnostic engine, C11 runtime, IDE/LSP, dynamic tests, example, and Benchmark #10 <code>10_safeblock</code>) in <code>.stuff/safeblock-tasks.md</code> before starting implementation.
+        <strong>Implementation Status:</strong> All 9 phases (lexer, parser, modules, type-checker, diagnostics, C11 runtime, IDE/LSP, dynamic test suite, end-to-end example <code>examples/actors_and_events/safeblocks.vela</code>, and cross-language Benchmark #10 <code>benchmarks/10_safeblock</code>) are shipped and verified.
       </div>
     </section>
   </main>

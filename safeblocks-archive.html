@@ -339,7 +339,7 @@
               <td><strong><code>safe</code></strong> <span class="badge b-green">Selected Winner</span></td>
               <td><code>safe flex hits = 0</code><br><code>safe&amp; total: int</code><br><code>shared safe flex count = 0</code></td>
               <td>4 letters (matches <code>flex</code>, <code>bind</code>, <code>hold</code>, <code>read</code>, <code>rush</code>), natural English adjective, pairs 1-to-1 with <strong>SafeBlock</strong>, zero collisions in <code>std/</code>, <code>examples/</code>, <code>benchmarks/</code>, or doc programs.</td>
-              <td><strong>Adopted.</strong> Only 2 dummy helper functions named <code>safe</code> in <code>tests/run/task_values.vela</code> and <code>tests/fail/task_value_error_ignored.vela</code> need renaming when <code>Token::Safe</code> is added.</td>
+              <td><strong>Adopted.</strong> Two dummy helper functions named <code>safe</code> in <code>tests/run/task_values.vela</code> and <code>tests/fail/task_value_error_ignored.vela</code> were renamed when <code>Token::Safe</code> was added.</td>
             </tr>
             <tr>
               <td><strong><code>shared</code></strong> (reused)</td>
@@ -430,7 +430,7 @@
           <span class="badge b-red">Rejected (Grammar Collisions)</span>
         </h3>
         <p>
-          Single and double angle brackets were explored in early notes (<code>.stuff/MY-NOTES.md</code>) for ultra-short one-liners such as <code>&lt; show(x) &gt;</code> or <code>&lt;&lt; show(x) &gt;&gt;</code>:
+          Single and double angle brackets were explored in early design notes for ultra-short one-liners such as <code>&lt; show(x) &gt;</code> or <code>&lt;&lt; show(x) &gt;&gt;</code>:
         </p>
 <pre><code><span class="comment">; Early note idea — breaks on comparisons, generics, and shifts!</span>
 &lt;&lt;
