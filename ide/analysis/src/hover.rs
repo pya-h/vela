@@ -227,14 +227,14 @@ const KEYWORD_DOCS: &[(&str, &str, &str)] = &[
         "Waits simultaneously on multiple channel operations (receive 'case msg <<- ch', closed 'case none <<- ch', send 'case value ->> ch', and timeout 'case after ms'). Adding 'otherwise' makes 'select' non-blocking (usable inside actor handlers).",
     ),
     (
+        "after",
+        "case after ms ... | &{ after ms ... } | &[..., after ms] { ... }",
+        "Specifies a millisecond timeout in a 'select' arm or a bounded lock wait in a SafeBlock ('LockError.TimedOut' when contended past the deadline).",
+    ),
+    (
         "otherwise",
         "otherwise",
         "Non-blocking fallback arm in a 'select' block, run immediately when no channel arm is ready (or when all monitored channels are closed).",
-    ),
-    (
-        "after",
-        "case after ms",
-        "Timeout arm in a 'select' block that fires if no channel operation becomes ready within ms milliseconds.",
     ),
     (
         "rush",
@@ -738,6 +738,10 @@ fn describe(k: &Knowledge, id: usize) -> Option<(String, String)> {
             Some("bind&") => (
                 format!("bind& {}", typed(&symbol.name)),
                 "A reference to a place whose contents may change, but which is never assigned as a whole.".to_string(),
+            ),
+            Some("hold") => (
+                format!("hold {}", typed(&symbol.name)),
+                "A variable that may be reassigned as a whole, while its contents remain read-only.".to_string(),
             ),
             Some("fixed&") => (
                 format!("fixed& {}", typed(&symbol.name)),

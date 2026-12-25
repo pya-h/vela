@@ -570,7 +570,44 @@ impl<'a> Knowledge<'a> {
         if self.token(open) != Some(&Token::LBrace) {
             return None;
         }
-        match self.expression_type(open.checked_sub(1)?, depth)? {
+        let subject_end = open.checked_sub(1)?;
+        if self.token(subject_end) == Some(&Token::RBrace) {
+            let mut d = 0usize;
+            for q in (0..=subject_end).rev() {
+                match self.token(q) {
+                    Some(Token::RBrace) => d += 1,
+                    Some(Token::LBrace) => {
+                        d -= 1;
+                        if d == 0 {
+                            if q.checked_sub(1).and_then(|b| self.token(b)) == Some(&Token::Amp) {
+                                return Some(Type::named(vela::ast::LOCK_ERROR));
+                            }
+                            if q.checked_sub(1).and_then(|b| self.token(b)) == Some(&Token::RBracket) {
+                                let mut bd = 0usize;
+                                for k in (0..q).rev() {
+                                    match self.token(k) {
+                                        Some(Token::RBracket) => bd += 1,
+                                        Some(Token::LBracket) => {
+                                            bd -= 1;
+                                            if bd == 0 {
+                                                if k.checked_sub(1).and_then(|b| self.token(b)) == Some(&Token::Amp) {
+                                                    return Some(Type::named(vela::ast::LOCK_ERROR));
+                                                }
+                                                break;
+                                            }
+                                        }
+                                        _ => {}
+                                    }
+                                }
+                            }
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        match self.expression_type(subject_end, depth)? {
             Type::Or(_, error) => Some(*error),
             _ => None,
         }
@@ -1397,7 +1434,7 @@ impl<'a> Knowledge<'a> {
 fn named_types(ty: &Type) -> Vec<String> {
     match ty {
         Type::Named(name, _) => vec![name.clone()],
-        Type::Ptr(inner, _) | Type::Maybe(inner) | Type::Array(inner, _) | Type::Slice(inner, _) => named_types(inner),
+        Type::Ptr(inner, _) | Type::Maybe(inner) | Type::Safe(inner) | Type::Array(inner, _) | Type::Slice(inner, _) => named_types(inner),
         Type::Or(value, error) => named_types(value).into_iter().chain(named_types(error)).collect(),
         _ => Vec::new(),
     }
@@ -1407,7 +1444,7 @@ fn holds_pointers(ty: &Type, regional: &HashSet<String>) -> bool {
     match ty {
         Type::Ptr(..) | Type::Slice(..) | Type::Map(..) => true,
         Type::Named(name, _) => regional.contains(name),
-        Type::Maybe(inner) | Type::Array(inner, _) => holds_pointers(inner, regional),
+        Type::Maybe(inner) | Type::Safe(inner) | Type::Array(inner, _) => holds_pointers(inner, regional),
         Type::Or(value, error) => holds_pointers(value, regional) || holds_pointers(error, regional),
         _ => false,
     }
@@ -1417,7 +1454,7 @@ fn holds_text(ty: &Type, textual: &HashSet<String>) -> bool {
     match ty {
         Type::Text(_) => true,
         Type::Named(name, _) => textual.contains(name),
-        Type::Maybe(inner) | Type::Array(inner, _) => holds_text(inner, textual),
+        Type::Maybe(inner) | Type::Safe(inner) | Type::Array(inner, _) => holds_text(inner, textual),
         Type::Or(value, error) => holds_text(value, textual) || holds_text(error, textual),
         _ => false,
     }
@@ -1563,6 +1600,18 @@ fn task_value_type_beside(detail: &str, kept: Option<&str>) -> Option<Type> {
 }
 
 fn place_word(text: &str) -> Option<(Passing, &str)> {
+    if let Some(rest) = text.strip_prefix("safe") {
+        let rest_trim = rest.trim_start();
+        if let Some(r) = rest_trim.strip_prefix('&') {
+            return Some((Passing::SafeFlexRef, r));
+        }
+        if let Some(r) = rest_trim.strip_prefix("fixed").and_then(|s| s.strip_prefix('&')) {
+            return Some((Passing::SafeFixedRef, r));
+        }
+        if let Some(r) = rest_trim.strip_prefix("bind").and_then(|s| s.strip_prefix('&')) {
+            return Some((Passing::SafeBindRef, r));
+        }
+    }
     let after = |word: &str| text.strip_prefix(word)?.strip_prefix('&');
     after("flex")
         .map(|rest| (Passing::FlexRef, rest))
@@ -1725,6 +1774,7 @@ fn given_no_regions(ty: &Type) -> Type {
         Type::Map(key, value, region) => Type::Map(Box::new(given_no_regions(key)), Box::new(given_no_regions(value)), region.clone()),
         Type::Array(inner, count) => Type::Array(Box::new(given_no_regions(inner)), *count),
         Type::Maybe(inner) => Type::Maybe(Box::new(given_no_regions(inner))),
+        Type::Safe(inner) => Type::Safe(Box::new(given_no_regions(inner))),
         Type::Tuple(items) => Type::Tuple(items.iter().map(given_no_regions).collect()),
         other => other.clone(),
     }
@@ -1735,6 +1785,7 @@ fn parse_prefixed_type(text: &str, depth: usize) -> Option<Type> {
         Ptr,
         Maybe,
         Own,
+        Safe,
     }
     // Cap prefix nesting depth to match compiler limits.
     let mut text = text.trim();
@@ -1748,6 +1799,9 @@ fn parse_prefixed_type(text: &str, depth: usize) -> Option<Type> {
             text = inner.trim_start();
         } else if let Some(inner) = text.strip_prefix("own ") {
             prefixes.push(Prefix::Own);
+            text = inner.trim_start();
+        } else if let Some(inner) = text.strip_prefix("safe ") {
+            prefixes.push(Prefix::Safe);
             text = inner.trim_start();
         } else {
             break;
@@ -1807,6 +1861,7 @@ fn parse_prefixed_type(text: &str, depth: usize) -> Option<Type> {
             Prefix::Ptr => Type::Ptr(Box::new(ty), None),
             Prefix::Maybe => Type::Maybe(Box::new(ty)),
             Prefix::Own => Type::Own(Box::new(ty)),
+            Prefix::Safe => Type::Safe(Box::new(ty)),
         };
     }
     Some(ty)

@@ -2,7 +2,7 @@
 task write_entries(safe bind& m: [text: int]@r, r: region, start: int, count: int)
     each i in 0..count
         fixed k = "k{start + i}" at r
-        &[flex& map = &m] {
+        &[bind& map = &m] {
             map[k] = start + i
         }
     fi

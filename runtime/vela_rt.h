@@ -749,25 +749,41 @@ typedef struct vela__rt__safelock {
     _Atomic bool poisoned;
 } vela__rt__safelock_t;
 
-#define VELA__RT__SAFELOCK_INIT { PTHREAD_RWLOCK_INITIALIZER, false }
-
 typedef struct vela__rt__safelock_req {
     vela__rt__safelock_t* lock;
     bool write;
     bool acquired;
+    bool is_region;
 } vela__rt__safelock_req_t;
 
+typedef struct vela__rt__held_entry {
+    vela__rt__safelock_t* lock;
+    bool write;
+    bool is_region;
+} vela__rt__held_entry_t;
+
 typedef struct vela__rt__held_locks {
-    vela__rt__safelock_t** items;
+    vela__rt__held_entry_t* items;
     size_t len;
     size_t cap;
-    vela__rt__safelock_t* inline_buf[16];
+    vela__rt__held_entry_t inline_buf[16];
 } vela__rt__held_locks_t;
+
+static pthread_once_t vela__rt__held_locks_once = PTHREAD_ONCE_INIT;
+static pthread_key_t vela__rt__held_locks_key;
+
+static inline void vela__rt__held_locks_free(void* ptr) {
+    free(ptr);
+}
+
+static inline void vela__rt__held_locks_init_key(void) {
+    (void)pthread_key_create(&vela__rt__held_locks_key, vela__rt__held_locks_free);
+}
 
 static inline bool vela__rt__commit_is_cancelled(void);
 
 static inline vela__rt__held_locks_t* vela__rt__held_locks(void) {
-    static _Thread_local vela__rt__held_locks_t held = { NULL, 0, 0, { NULL } };
+    static _Thread_local vela__rt__held_locks_t held = { NULL, 0, 0, { { NULL, false, false } } };
     if (held.items == NULL) {
         held.items = held.inline_buf;
         held.cap = sizeof(held.inline_buf) / sizeof(held.inline_buf[0]);
@@ -775,47 +791,72 @@ static inline vela__rt__held_locks_t* vela__rt__held_locks(void) {
     return &held;
 }
 
-static inline bool vela__rt__thread_holds_lock(vela__rt__safelock_t* lk) {
+static inline bool vela__rt__thread_lock_state(
+    vela__rt__safelock_t* lk,
+    bool* held_write,
+    bool* held_region
+) {
     vela__rt__held_locks_t* h = vela__rt__held_locks();
+    bool found = false;
+    bool any_write = false;
+    bool any_region = false;
     for (size_t i = 0; i < h->len; i++) {
-        if (h->items[i] == lk) {
-            return true;
+        if (h->items[i].lock == lk) {
+            found = true;
+            if (h->items[i].write) {
+                any_write = true;
+            }
+            if (h->items[i].is_region) {
+                any_region = true;
+            }
         }
     }
-    return false;
+    if (held_write != NULL) {
+        *held_write = any_write;
+    }
+    if (held_region != NULL) {
+        *held_region = any_region;
+    }
+    return found;
 }
 
-static inline void vela__rt__thread_push_lock(vela__rt__safelock_t* lk) {
+static inline void vela__rt__thread_push_lock(vela__rt__safelock_t* lk, bool write, bool is_region) {
     vela__rt__held_locks_t* h = vela__rt__held_locks();
     if (h->len == h->cap) {
         size_t new_cap = h->cap * 2;
         if (h->items == h->inline_buf) {
-            vela__rt__safelock_t** buf = malloc(new_cap * sizeof(vela__rt__safelock_t*));
+            vela__rt__held_entry_t* buf = malloc(new_cap * sizeof(vela__rt__held_entry_t));
             if (buf == NULL) {
                 fflush(stdout);
                 fputs("vela: out of memory tracking held locks\n", stderr);
                 abort();
             }
-            memcpy(buf, h->inline_buf, h->len * sizeof(vela__rt__safelock_t*));
+            memcpy(buf, h->inline_buf, h->len * sizeof(vela__rt__held_entry_t));
             h->items = buf;
+            (void)pthread_once(&vela__rt__held_locks_once, vela__rt__held_locks_init_key);
+            (void)pthread_setspecific(vela__rt__held_locks_key, buf);
         } else {
-            vela__rt__safelock_t** buf = realloc(h->items, new_cap * sizeof(vela__rt__safelock_t*));
+            vela__rt__held_entry_t* buf = realloc(h->items, new_cap * sizeof(vela__rt__held_entry_t));
             if (buf == NULL) {
                 fflush(stdout);
                 fputs("vela: out of memory tracking held locks\n", stderr);
                 abort();
             }
             h->items = buf;
+            (void)pthread_setspecific(vela__rt__held_locks_key, buf);
         }
         h->cap = new_cap;
     }
-    h->items[h->len++] = lk;
+    h->items[h->len].lock = lk;
+    h->items[h->len].write = write;
+    h->items[h->len].is_region = is_region;
+    h->len++;
 }
 
 static inline void vela__rt__thread_remove_lock(vela__rt__safelock_t* lk) {
     vela__rt__held_locks_t* h = vela__rt__held_locks();
     for (size_t i = h->len; i > 0; i--) {
-        if (h->items[i - 1] == lk) {
+        if (h->items[i - 1].lock == lk) {
             h->items[i - 1] = h->items[--h->len];
             return;
         }
@@ -922,6 +963,9 @@ static inline vela__rt__lock_err_t vela__rt__safeblock_enter(
             if (reqs[i].write) {
                 reqs[unique - 1].write = true;
             }
+            if (reqs[i].is_region) {
+                reqs[unique - 1].is_region = true;
+            }
         } else {
             reqs[unique++] = reqs[i];
         }
@@ -930,13 +974,19 @@ static inline vela__rt__lock_err_t vela__rt__safeblock_enter(
         reqs[i].lock = NULL;
         reqs[i].write = false;
         reqs[i].acquired = false;
+        reqs[i].is_region = false;
+    }
+
+    int64_t clamped_ms = timeout_ms;
+    if (clamped_ms > INT64_C(31536000000)) {
+        clamped_ms = INT64_C(31536000000);
     }
 
     struct timespec deadline;
-    if (has_timeout && timeout_ms > 0) {
+    if (has_timeout && clamped_ms > 0) {
         clock_gettime(CLOCK_REALTIME, &deadline);
-        int64_t add_sec = timeout_ms / 1000;
-        int64_t add_nsec = (timeout_ms % 1000) * INT64_C(1000000);
+        int64_t add_sec = clamped_ms / 1000;
+        int64_t add_nsec = (clamped_ms % 1000) * INT64_C(1000000);
         deadline.tv_sec += (time_t)add_sec;
         deadline.tv_nsec += (long)add_nsec;
         if (deadline.tv_nsec >= 1000000000L) {
@@ -955,23 +1005,34 @@ static inline vela__rt__lock_err_t vela__rt__safeblock_enter(
             vela__rt__safeblock_leave(reqs, i);
             return VELA__RT__LOCK_POISONED;
         }
-        if (vela__rt__thread_holds_lock(lk)) {
-            vela__rt__safeblock_leave(reqs, i);
-            return VELA__RT__LOCK_POISONED;
+        bool held_write = false;
+        bool held_region = false;
+        if (vela__rt__thread_lock_state(lk, &held_write, &held_region)) {
+            if (reqs[i].is_region && held_region) {
+                continue;
+            }
+            if (held_write || reqs[i].write) {
+                vela__rt__safeblock_leave(reqs, i);
+                return VELA__RT__LOCK_POISONED;
+            }
         }
         int rc;
-        if (has_timeout && timeout_ms <= 0) {
+        if (has_timeout && clamped_ms <= 0) {
             rc = reqs[i].write ? pthread_rwlock_trywrlock(&lk->rw) : pthread_rwlock_tryrdlock(&lk->rw);
-        } else if (has_timeout && check_cancel) {
+        } else if (check_cancel) {
             for (;;) {
                 if (vela__rt__commit_is_cancelled()) {
                     vela__rt__safeblock_leave(reqs, i);
                     return VELA__RT__LOCK_CANCELLED;
                 }
+                if (atomic_load_explicit(&lk->poisoned, memory_order_acquire)) {
+                    vela__rt__safeblock_leave(reqs, i);
+                    return VELA__RT__LOCK_POISONED;
+                }
                 struct timespec now;
                 clock_gettime(CLOCK_REALTIME, &now);
-                if (now.tv_sec > deadline.tv_sec
-                    || (now.tv_sec == deadline.tv_sec && now.tv_nsec >= deadline.tv_nsec)) {
+                if (has_timeout && (now.tv_sec > deadline.tv_sec
+                    || (now.tv_sec == deadline.tv_sec && now.tv_nsec >= deadline.tv_nsec))) {
                     rc = ETIMEDOUT;
                     break;
                 }
@@ -981,8 +1042,8 @@ static inline vela__rt__lock_err_t vela__rt__safeblock_enter(
                     step.tv_sec += 1;
                     step.tv_nsec -= 1000000000L;
                 }
-                if (step.tv_sec > deadline.tv_sec
-                    || (step.tv_sec == deadline.tv_sec && step.tv_nsec > deadline.tv_nsec)) {
+                if (has_timeout && (step.tv_sec > deadline.tv_sec
+                    || (step.tv_sec == deadline.tv_sec && step.tv_nsec > deadline.tv_nsec))) {
                     step = deadline;
                 }
                 rc = vela__rt__rwlock_timedlock(&lk->rw, reqs[i].write, &step);
@@ -1002,7 +1063,7 @@ static inline vela__rt__lock_err_t vela__rt__safeblock_enter(
             }
             return VELA__RT__LOCK_POISONED;
         }
-        vela__rt__thread_push_lock(lk);
+        vela__rt__thread_push_lock(lk, reqs[i].write, reqs[i].is_region);
         reqs[i].acquired = true;
     }
     return VELA__RT__LOCK_OK;

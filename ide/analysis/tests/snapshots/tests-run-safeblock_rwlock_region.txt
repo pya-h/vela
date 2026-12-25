@@ -6,8 +6,8 @@
     | keyword:each  variable:i  keyword:in  number:0  operator:..  parameter:count
   4 |         fixed k = "k{start + i}" at r
     | keyword:fixed  variable:k  operator:=  string:"k{  parameter:start  operator:+  variable:i  string:}"  keyword:at  region:r
-  5 |         &[flex& map = &m] {
-    | operator:&  punctuation:[  keyword:flex  keyword:&  variable:map  operator:=  operator:&  parameter:m  punctuation:]  punctuation:{
+  5 |         &[bind& map = &m] {
+    | operator:&  punctuation:[  keyword:bind  keyword:&  variable:map  operator:=  operator:&  parameter:m  punctuation:]  punctuation:{
   6 |             map[k] = start + i
     | variable:map  punctuation:[  variable:k  punctuation:]  operator:=  parameter:start  operator:+  variable:i
   7 |         }

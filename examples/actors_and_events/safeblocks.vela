@@ -1,15 +1,32 @@
 ; SafeBlocks: Two-tier automatic mutex & rwlock synchronization.
 ; - Tier 1 (&{ ... }) automatically infers, sorts, and acquires locks across safe values.
-; - Tier 2 (&[...] { ... }) explicitly binds read (fixed&) or write (flex&) stripes for peak scaling.
+; - Tier 2 (&[...] { ... }) explicitly binds read (fixed&) or write (flex&/bind&) stripes.
+; - Shape-wide shared safe fields, safe region r maps, nested SafeBlocks, and safe hold.
 ; - Bounded waits (after <ms>) integrate with Plan B { failure err ... } error handling.
+
+include std/web { sleep_ms }
 
 shape Account
     id: int
     balance: int
 fi
 
-; Tier 1: compiler infers locks for from & to, sorts them by address (deadlock-free),
-; deduplicates self-transfers, and releases them on every exit path including early <-.
+shape Metrics
+    shared safe flex total_ops: int = 0
+    shared safe read schema_ver: int = 2
+
+    shared bump_version()
+        &{ Metrics.schema_ver += 1 }
+    fi
+fi
+
+shape Config
+    timeout_ms: int
+    retries: int
+fi
+
+; 1. Tier 1: compiler infers locks for from & to, sorts them by address (deadlock-free),
+;    deduplicates self-transfers, and releases them on every exit path including early <-.
 task transfer(safe& from: Account, safe& to: Account, amount: int) -> bool
     &{
         when from.balance < amount
@@ -21,21 +38,53 @@ task transfer(safe& from: Account, safe& to: Account, amount: int) -> bool
     }
 fi
 
-; Tier 2: explicit per-stripe write lock on a single bucket in [safe int#8].
+; 2. Tier 2: explicit per-stripe write lock on a single bucket in [safe int#8].
 task bump_stripe(safe& buckets: [safe int#8], idx: int, delta: int)
     &[flex& slot = &buckets[idx]] {
         slot += delta
     }
 fi
 
-; Tier 2: explicit concurrent read lock on a shared lookup table.
+; 3. Concurrent safe fixed& read scaling (both Tier 2 and Tier 1 inferred read).
 task lookup_rate(safe fixed& rates: [int#4], tier: int) -> int
     &[fixed& view = &rates] {
         <- view[tier]
     }
 fi
 
-; Bounded wait with Plan B LockError recovery.
+task read_counter(safe fixed& counter: int) -> int
+    &{ <- counter }
+fi
+
+; 4. Shape-wide shared safe fields updated across concurrent rush workers.
+task record_ops(rounds: int)
+    each i in 0..rounds
+        &{ Metrics.total_ops++ }
+    fi
+fi
+
+; 5. Synchronized safe region r with concurrent writers (safe bind&) & readers (safe fixed&).
+task put_score(safe bind& scores: [text: int]@r, r: region, key: text, val: int)
+    &[bind& m = &scores] {
+        m[key.copy() at r] = val
+    }
+fi
+
+task get_score(safe fixed& scores: [text: int]@r, key: text) -> int
+    &[fixed& view = &scores] {
+        <- view[#key] { 0 }
+    }
+fi
+
+; 6. Bounded wait with Plan B LockError recovery (handles real contention & uncontended success).
+task hold_write_lock(safe& counter: int, locked_ch: Chan[int], hold_ms: int)
+    &[flex& counter] {
+        1 ->> locked_ch
+        sleep_ms(hold_ms)
+        counter += 10
+    }
+fi
+
 task try_increment(safe& counter: int, wait_ms: int) -> bool
     fixed ok: bool = &[flex& counter, after wait_ms] {
         counter++
@@ -110,16 +159,52 @@ task main()
     fi
     show("stripe total conserved: ", stripe_total)
 
-    ; 3. Tier 2 concurrent read lookup
+    ; 3. Concurrent safe fixed& read scaling (Tier 2 & Tier 1)
     safe flex rates: [int#4] = [10, 25, 40, 55]
     fixed r1 = rush lookup_rate(&rates, 1)
     fixed r2 = rush lookup_rate(&rates, 2)
     fixed r3 = rush lookup_rate(&rates, 3)
     show("rate sum: ", (<<- r1) + (<<- r2) + (<<- r3))
 
-    ; 4. Bounded wait with Plan B LockError handling
+    ; 4. Shape-wide shared safe flex & shared safe read fields
+    fixed m1 = rush record_ops(40)
+    fixed m2 = rush record_ops(60)
+    <<- m1
+    <<- m2
+    Metrics.bump_version()
+    show("shared ops: ", &{ Metrics.total_ops })
+    show("shared schema ver: ", &{ Metrics.schema_ver })
+
+    ; 5. Synchronized safe region r + safe bind dynamic map
+    safe region r default
+    safe bind scores: [text: int]@r = new [text: int](["alpha": 10]) at r
+    put_score(&scores, r, "beta", 20)
+    put_score(&scores, r, "gamma", 30)
+    fixed g1 = rush get_score(&scores, "alpha")
+    fixed g2 = rush get_score(&scores, "beta")
+    fixed g3 = rush get_score(&scores, "gamma")
+    show("map score sum: ", (<<- g1) + (<<- g2) + (<<- g3))
+
+    ; 6. Real contention timeout via channel handshake + uncontended success
+    fixed locked_ch = chan_new<int>(1)
+    fixed holder = rush hold_write_lock(&counter, locked_ch, 120)
+    <<- locked_ch
+    fixed timed_out = not try_increment(&counter, 15)
+    <<- holder
     fixed bumped = try_increment(&counter, 50)
-    fixed final_count = &{ counter }
+    show("contended timeout hit: ", timed_out)
     show("bounded increment ok: ", bumped)
-    show("final counter: ", final_count)
+    show("final counter: ", read_counter(&counter))
+
+    ; 7. Nested SafeBlocks on distinct locks + safe hold whole-value reassignment
+    safe hold cfg = Config { timeout_ms: 50, retries: 1 }
+    safe flex bonus: int = 5
+    &[flex& c = &cfg] {
+        c = Config { timeout_ms: 100, retries: 3 }
+        &[flex& b = &bonus] {
+            b += c.retries
+        }
+    }
+    show("cfg retries: ", &{ cfg.retries })
+    show("bonus: ", &{ bonus })
 fi

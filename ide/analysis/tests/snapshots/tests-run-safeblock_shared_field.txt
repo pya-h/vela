@@ -1,56 +1,82 @@
-  1 | ; Shape shared safe flex fields accessed safely across concurrent rush workers.
-    | comment:; Shape shared safe flex fields accessed safely across concurrent rush workers.
+  1 | ; Shape shared safe flex, read, and bind fields across concurrent rush workers.
+    | comment:; Shape shared safe flex, read, and bind fields across concurrent rush workers.
   2 | shape Counter
     | keyword:shape  type:Counter
   3 |     shared safe flex total: int = 0
     | keyword:shared  keyword:safe  keyword:flex  field:total  punctuation::  type-builtin:int  operator:=  number:0
-  4 |     priv shared safe flex secret: int = 0
+  4 |     shared safe read version: int = 1
+    | keyword:shared  keyword:safe  keyword:read  field:version  punctuation::  type-builtin:int  operator:=  number:1
+  5 |     shared safe bind tags: [int#4] = [1, 2, 3, 4]
+    | keyword:shared  keyword:safe  keyword:bind  field:tags  punctuation::  punctuation:[  type-builtin:int  punctuation:#  number:4  punctuation:]  operator:=  punctuation:[  number:1  punctuation:,  number:2  punctuation:,  number:3  punctuation:,  number:4  punctuation:]
+  6 |     priv shared safe flex secret: int = 0
     | keyword:priv  keyword:shared  keyword:safe  keyword:flex  field:secret  punctuation::  type-builtin:int  operator:=  number:0
-  6 |     shared bump_secret(delta: int)
+  8 |     shared bump_secret(delta: int)
     | keyword:shared  method:bump_secret  punctuation:(  parameter:delta  punctuation::  type-builtin:int  punctuation:)
-  7 |         &{ Counter.secret += delta }
+  9 |         &{ Counter.secret += delta }
     | operator:&  punctuation:{  type:Counter  punctuation:.  field:secret  operator:+=  parameter:delta  punctuation:}
-  8 |     fi
+ 10 |     fi
     | keyword:fi
- 10 |     shared get_secret() -> int
+ 12 |     shared bump_version()
+    | keyword:shared  method:bump_version  punctuation:(  punctuation:)
+ 13 |         &{ Counter.version += 1 }
+    | operator:&  punctuation:{  type:Counter  punctuation:.  field:version  operator:+=  number:1  punctuation:}
+ 14 |     fi
+    | keyword:fi
+ 16 |     shared get_secret() -> int
     | keyword:shared  method:get_secret  punctuation:(  punctuation:)  operator:->  type-builtin:int
- 11 |         &{ <- Counter.secret }
+ 17 |         &{ <- Counter.secret }
     | operator:&  punctuation:{  keyword:<-  type:Counter  punctuation:.  field:secret  punctuation:}
- 12 |     fi
+ 18 |     fi
     | keyword:fi
- 13 | fi
+ 19 | fi
     | keyword:fi
- 15 | task bump_total(n: int)
+ 21 | task bump_total(n: int)
     | keyword:task  task:bump_total  punctuation:(  parameter:n  punctuation::  type-builtin:int  punctuation:)
- 16 |     each i in 0..n
+ 22 |     each i in 0..n
     | keyword:each  variable:i  keyword:in  number:0  operator:..  parameter:n
- 17 |         &{ Counter.total++ }
+ 23 |         &{ Counter.total++ }
     | operator:&  punctuation:{  type:Counter  punctuation:.  field:total  operator:++  punctuation:}
- 18 |         Counter.bump_secret(2)
+ 24 |         Counter.bump_secret(2)
     | type:Counter  punctuation:.  method:bump_secret  punctuation:(  number:2  punctuation:)
- 19 |     fi
+ 25 |     fi
     | keyword:fi
- 20 | fi
+ 26 | fi
     | keyword:fi
- 22 | task main()
+ 28 | task main()
     | keyword:task  task:main  punctuation:(  punctuation:)
- 23 |     fixed r1 = rush bump_total(100)
+ 29 |     fixed r1 = rush bump_total(100)
     | keyword:fixed  variable:r1  operator:=  keyword:rush  task:bump_total  punctuation:(  number:100  punctuation:)
- 24 |     fixed r2 = rush bump_total(100)
+ 30 |     fixed r2 = rush bump_total(100)
     | keyword:fixed  variable:r2  operator:=  keyword:rush  task:bump_total  punctuation:(  number:100  punctuation:)
- 25 |     fixed r3 = rush bump_total(100)
+ 31 |     fixed r3 = rush bump_total(100)
     | keyword:fixed  variable:r3  operator:=  keyword:rush  task:bump_total  punctuation:(  number:100  punctuation:)
- 26 |     <<- r1
+ 32 |     <<- r1
     | operator:<<-  variable:r1
- 27 |     <<- r2
+ 33 |     <<- r2
     | operator:<<-  variable:r2
- 28 |     <<- r3
+ 34 |     <<- r3
     | operator:<<-  variable:r3
- 29 |     fixed total = &{ Counter.total }
+ 35 |     Counter.bump_version()
+    | type:Counter  punctuation:.  method:bump_version  punctuation:(  punctuation:)
+ 36 |     &[bind& t = &Counter.tags] {
+    | operator:&  punctuation:[  keyword:bind  keyword:&  variable:t  operator:=  operator:&  type:Counter  punctuation:.  field:tags  punctuation:]  punctuation:{
+ 37 |         t[0] = 7
+    | variable:t  punctuation:[  number:0  punctuation:]  operator:=  number:7
+ 38 |     }
+    | punctuation:}
+ 39 |     fixed total = &{ Counter.total }
     | keyword:fixed  variable:total  operator:=  operator:&  punctuation:{  type:Counter  punctuation:.  field:total  punctuation:}
- 30 |     show(total)
+ 40 |     fixed ver = &{ Counter.version }
+    | keyword:fixed  variable:ver  operator:=  operator:&  punctuation:{  type:Counter  punctuation:.  field:version  punctuation:}
+ 41 |     fixed tag_val = &{ Counter.tags[0] }
+    | keyword:fixed  variable:tag_val  operator:=  operator:&  punctuation:{  type:Counter  punctuation:.  field:tags  punctuation:[  number:0  punctuation:]  punctuation:}
+ 42 |     show(total)
     | builtin-fn:show  punctuation:(  variable:total  punctuation:)
- 31 |     show(Counter.get_secret())
+ 43 |     show(Counter.get_secret())
     | builtin-fn:show  punctuation:(  type:Counter  punctuation:.  method:get_secret  punctuation:(  punctuation:)  punctuation:)
- 32 | fi
+ 44 |     show(ver)
+    | builtin-fn:show  punctuation:(  variable:ver  punctuation:)
+ 45 |     show(tag_val)
+    | builtin-fn:show  punctuation:(  variable:tag_val  punctuation:)
+ 46 | fi
     | keyword:fi

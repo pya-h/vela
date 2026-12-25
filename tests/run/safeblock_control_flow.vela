@@ -1,0 +1,121 @@
+; Control flow exits, nested SafeBlocks, nested read locks, nested safe region allocs,
+; Tier 2 alias scoping & shorthand, duplicate dynamic target aliasing, safe bind slice .add(),
+; safe hold shape reassignment, and generic task type (safe fixed& int) -> nothing.
+shape Pair
+    a: int
+    b: int
+fi
+
+task apply_reader(f: (safe fixed& int) -> int, safe fixed& x: int) -> int
+    <- f(&x)
+fi
+
+task read_int(safe fixed& x: int) -> int
+    &[fixed& x] {
+        <- x
+    }
+fi
+
+task nested_read(safe fixed& x: int) -> int
+    &[fixed& x] {
+        <- read_int(&x)
+    }
+fi
+
+task maybe_fail(safe& x: int, fail_now: bool) -> int ~ text
+    &{
+        x += 10
+        when fail_now
+            <- fail "boom"
+        fi
+        <- x
+    }
+fi
+
+task helper_fallible(fail_now: bool) -> int ~ text
+    when fail_now
+        <- fail "boom"
+    fi
+    <- 5
+fi
+
+task propagate_err(safe& x: int, fail_now: bool) -> int ~ text
+    &{
+        fixed v = helper_fallible(fail_now)!
+        x += v
+        <- x
+    }
+fi
+
+task main()
+    safe flex counter: int = 0
+    ; break and continue inside SafeBlock release locks cleanly
+    outer => each i in 0..10
+        &{
+            when i == 2
+                continue
+            fi
+            when i == 5
+                break outer
+            fi
+            counter += i
+        }
+    fi
+    show(&{ counter })
+
+    ; Early fail and ! propagation release locks cleanly
+    fixed e1 = maybe_fail(&counter, true) { failure _ -1 }
+    fixed e2 = propagate_err(&counter, true) { failure _ -2 }
+    fixed v1 = &{ counter }
+    show(e1)
+    show(e2)
+    show(v1)
+
+    ; Nested read locks on the same target succeed
+    show(nested_read(&counter))
+
+    ; Nested SafeBlocks with safe region allocations
+    safe region r default
+    safe flex xs = new [int]() at r
+    safe flex ys = new [int]() at r
+    &{
+        xs.add(10)
+        &{
+            ys.add(20)
+        }
+    }
+    show(&{ xs[0] + ys[0] })
+
+    ; Duplicate dynamic target aliasing deduplicates cleanly
+    safe flex buckets: [safe int#4] = [1, 2, 3, 4]
+    &[flex& a = &buckets[1], flex& b = &buckets[1]] {
+        a += 5
+        b += 10
+    }
+    show(&[fixed& s = &buckets[1]] { s })
+
+    ; Tier 2 alias name reused outside SafeBlock (verifies C3 save/restore fix)
+    &[flex& slot = &buckets[0]] {
+        slot += 9
+    }
+    flex slot = 42
+    slot += 1
+    show(slot)
+    show(&[fixed& s0 = &buckets[0]] { s0 })
+
+    ; Tier 2 shorthand forms & safe hold shape reassignment
+    safe hold p = Pair { a: 1, b: 2 }
+    &[flex& p] {
+        p = Pair { a: 3, b: 4 }
+    }
+    &[&p] {
+        show(p.a + p.b)
+    }
+    &[flex& xs] {
+        xs.add(30)
+    }
+    show(&[fixed& xs] { xs.len })
+
+    ; Generic call with (safe fixed& int) -> int task type
+    show(apply_reader(read_int, &counter))
+fi

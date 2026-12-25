@@ -1,0 +1,8 @@
+; error: 5:18: cannot take a 'flex&' lock on 'bind' binding 'xs'; use 'bind&' or 'fixed&' instead
+task main()
+    safe region r default
+    safe bind xs = new [int]() at r
+    &[flex& a = &xs] {
+        a.add(1)
+    }
+fi

@@ -2117,6 +2117,22 @@ impl Checker {
                 self.check_fields(&mut a.fields)?;
                 for handler in &mut a.handlers {
                     self.check_fields(&mut handler.params)?;
+                    for param in &a.fields {
+                        if param.passing.is_safe() {
+                            return err(
+                                param.span,
+                                "actors communicate by isolated messages and cannot take 'safe&' reference parameters",
+                            );
+                        }
+                    }
+                    for param in &handler.params {
+                        if param.passing.is_safe() {
+                            return err(
+                                param.span,
+                                "actors communicate by isolated messages and cannot take 'safe&' reference parameters",
+                            );
+                        }
+                    }
                     let module = std::mem::replace(&mut self.current_module, module_of(&a.name).to_string());
                     self.in_actor = Some(a.name.clone());
                     self.in_pattern_default = false;
@@ -4065,10 +4081,11 @@ impl Checker {
                 continue;
             }
             let ty = self.resolve_type(&param.ty, param.ty_span, TypePlace::Header)?;
-            // Mutable-capture closures cannot be copied, so they require `flex&`.
-            // A shape holding one may also be given to read, 'fixed& c', since nothing calls its lambda there.
-            let place_ok = param.passing == Passing::FlexRef
-                || (param.passing == Passing::FixedRef && !held_lambda(&ty));
+            // Mutable-capture closures cannot be copied, so they require `flex&` / `safe&`.
+            // A shape holding one may also be given to read, 'fixed& c' / 'safe fixed& c', since nothing calls its lambda there.
+            let place_ok = matches!(param.passing, Passing::FlexRef | Passing::SafeFlexRef)
+                || (matches!(param.passing, Passing::FixedRef | Passing::SafeFixedRef)
+                    && !held_lambda(&ty));
             if held_value(&ty, &self.held_types) && !place_ok && param.name != THIS {
                 return err(
                     param.span,
@@ -4309,6 +4326,9 @@ impl Checker {
             Taken::Flex | Taken::Bind if !self.twofold(ty) => Taken::Value,
             Taken::Place(Passing::BindRef) if !self.bind_has_contents(ty) => {
                 Taken::Place(Passing::FixedRef)
+            }
+            Taken::Place(Passing::SafeBindRef) if !self.bind_has_contents(ty) => {
+                Taken::Place(Passing::SafeFixedRef)
             }
             how => how.clone(),
         }
@@ -4790,6 +4810,12 @@ impl Checker {
                     return err(
                         self.place(span, "nothing"),
                         "a map can't hold 'nothing', which has no value",
+                    );
+                }
+                if matches!(value.as_ref(), Type::Safe(_)) || contains_safe_type(value) {
+                    return err(
+                        span,
+                        "cannot store 'safe' elements inside a map because map resizing relocates entries and live locks; wrap the whole map as 'safe bind m: [K: V]@r' or use '[safe T#N]' / '[safe T]@r'",
                     );
                 }
                 self.check_type(key, span)?;
@@ -5673,10 +5699,6 @@ impl Checker {
     #[inline(never)]
     fn check_safe_block(&mut self, sb: &mut SafeBlockExpr, span: Span) -> Result<Type> {
         let has_timeout = sb.timeout_ms.is_some();
-        if let Some(ms) = &mut sb.timeout_ms {
-            let ms_ty = self.check_expr(ms)?;
-            self.expect_type(&ms_ty, &Type::Int, ms.span)?;
-        }
 
         let frame_id = self.safe_block_next_id;
         self.safe_block_next_id = self.safe_block_next_id.saturating_add(1);
@@ -5703,13 +5725,22 @@ impl Checker {
                     self.in_safe_header = prev_header;
                     let _ = place_ty?;
 
-                    let (key, inner_ty, _dynamic) = self.check_safe_place_expr(
+                    let (key, inner_ty, dynamic, effective_mode) = self.check_safe_place_expr(
                         &target.place,
-                        want_write,
+                        target.mode,
                         true,
                         index,
                         "safeblock target",
                     )?;
+                    if dynamic && target.name.is_none() {
+                        return err(
+                            target.span,
+                            format!(
+                                "dynamic target '{0}' in '&[...]' must bind an alias, e.g. '&[flex& slot = &{0}]'",
+                                self.written_text(&target.place)
+                            ),
+                        );
+                    }
                     self.note_safe_param_place(&target.place, want_write);
                     let alias_name = if let Some((alias, alias_span)) = &target.name {
                         if !seen_aliases.insert(alias.clone()) {
@@ -5718,16 +5749,11 @@ impl Checker {
                                 format!("'{}' is already bound in this '&[...]' header", alias),
                             );
                         }
-                        let bind_mode = match target.mode {
-                            Passing::FlexRef => Mode::Flex,
-                            Passing::BindRef => Mode::Bind,
-                            _ => Mode::Fixed,
-                        };
                         aliases.push((
                             alias.clone(),
                             *alias_span,
                             inner_ty.clone(),
-                            bind_mode,
+                            effective_mode,
                             SafeAliasInfo {
                                 frame_id,
                                 mode,
@@ -5770,6 +5796,11 @@ impl Checker {
             }
         };
 
+        if let Some(ms) = &mut sb.timeout_ms {
+            let ms_ty = self.check_expr(ms)?;
+            self.expect_type(&ms_ty, &Type::Int, ms.span)?;
+        }
+
         self.safe_blocks.push(SafeBlockFrame {
             id: frame_id,
             implicit,
@@ -5800,6 +5831,16 @@ impl Checker {
                     let ty = self.check_expr(expr)?;
                     if ty != Type::Nothing && !ty.unknown() {
                         self.check_safe_escape(expr, expr.span, "returning from a SafeBlock")?;
+                    }
+                    Ok(ty)
+                } else if gives_value(last) {
+                    let ty = self.check_branching_value(last)?.unwrap_or(Type::Nothing);
+                    if ty != Type::Nothing && !ty.unknown() {
+                        let mut given = Vec::new();
+                        last_values(std::slice::from_ref(last), &mut given);
+                        for expr in given {
+                            self.check_safe_escape(expr, expr.span, "returning from a SafeBlock")?;
+                        }
                     }
                     Ok(ty)
                 } else {
@@ -5856,6 +5897,14 @@ impl Checker {
         }
 
         if has_timeout {
+            if matches!(body_ty, Type::Or(..))
+                || matches!(&body_ty, Type::Named(n, None) if n == LOCK_ERROR)
+            {
+                return err(
+                    span,
+                    "a SafeBlock with 'after' adds '~ LockError', so handle inner errors inside the block first",
+                );
+            }
             Ok(Type::Or(
                 Box::new(body_ty),
                 Box::new(Type::Named(LOCK_ERROR.to_string(), None)),
@@ -5867,7 +5916,7 @@ impl Checker {
 
     fn check_element_type(&self, inner: &Type, span: Span) -> Result<()> {
         if let Type::Safe(safe_inner) = inner {
-            if matches!(safe_inner.as_ref(), Type::Safe(_)) {
+            if matches!(safe_inner.as_ref(), Type::Safe(_)) || contains_safe_type(safe_inner) {
                 return err(span, "cannot nest 'safe' inside 'safe'");
             }
             if contains_commitment(safe_inner) {
@@ -5923,11 +5972,11 @@ impl Checker {
                     ),
                 );
             }
-            let same_frame = self
+            let enclosing_frame = self
                 .safe_blocks
-                .get(frame_idx)
-                .is_some_and(|f| f.id == alias.frame_id);
-            if same_frame {
+                .iter()
+                .any(|f| f.id == alias.frame_id);
+            if enclosing_frame {
                 return Ok(());
             }
         }
@@ -6211,11 +6260,16 @@ impl Checker {
     fn check_safe_place_expr(
         &self,
         place: &Expr,
-        want_write: bool,
+        requested: Passing,
         _for_header: bool,
         target_index: usize,
         label: &str,
-    ) -> Result<(LockKey, Type, bool)> {
+    ) -> Result<(LockKey, Type, bool, Mode)> {
+        let want_write = matches!(
+            requested,
+            Passing::FlexRef | Passing::BindRef | Passing::SafeFlexRef | Passing::SafeBindRef
+        );
+        let wants_flex = matches!(requested, Passing::FlexRef | Passing::SafeFlexRef);
         let place_ty = place.ty.clone().unwrap_or(Type::Unknown);
         match &place.kind {
             ExprKind::Var(name) => {
@@ -6240,12 +6294,7 @@ impl Checker {
                         ),
                     );
                 }
-                if want_write
-                    && (info.passing == Passing::SafeFixedRef
-                        || (!info.mode.can_change_contents(self.bind_has_contents(&info.ty))
-                            && info.mode != Mode::Flex
-                            && info.mode != Mode::Bind))
-                {
+                if want_write && (info.passing == Passing::SafeFixedRef || info.mode == Mode::Fixed) {
                     return err(
                         place.span,
                         format!(
@@ -6254,11 +6303,32 @@ impl Checker {
                         ),
                     );
                 }
+                if wants_flex && (info.passing == Passing::SafeBindRef || info.mode == Mode::Bind) {
+                    return err(
+                        place.span,
+                        format!(
+                            "cannot take a 'flex&' lock on 'bind' binding '{}'; use 'bind&' or 'fixed&' instead",
+                            name
+                        ),
+                    );
+                }
+                let effective_mode = if !want_write {
+                    Mode::Fixed
+                } else if info.mode == Mode::Hold {
+                    Mode::Hold
+                } else if matches!(requested, Passing::BindRef | Passing::SafeBindRef)
+                    || info.mode == Mode::Bind
+                    || info.passing == Passing::SafeBindRef
+                {
+                    Mode::Bind
+                } else {
+                    Mode::Flex
+                };
                 let inner = match &info.ty {
                     Type::Safe(t) => (**t).clone(),
                     other => other.clone(),
                 };
-                Ok((LockKey::Var(name.clone()), inner, false))
+                Ok((LockKey::Var(name.clone()), inner, false, effective_mode))
             }
             ExprKind::Shared { shape, field } => {
                 let member = self
@@ -6298,11 +6368,28 @@ impl Checker {
                         ),
                     );
                 }
+                if wants_flex && member.field.passing == Passing::BindRef {
+                    return err(
+                        place.span,
+                        format!(
+                            "cannot take a 'flex&' lock on 'bind' binding '{}.{}'; use 'bind&' or 'fixed&' instead",
+                            unqualified(shape),
+                            field
+                        ),
+                    );
+                }
+                let effective_mode = if !want_write {
+                    Mode::Fixed
+                } else if member.field.passing == Passing::BindRef {
+                    Mode::Bind
+                } else {
+                    Mode::Flex
+                };
                 let inner = match &member.field.ty {
                     Type::Safe(t) => (**t).clone(),
                     other => other.clone(),
                 };
-                Ok((LockKey::Shared(shape.clone(), field.clone()), inner, false))
+                Ok((LockKey::Shared(shape.clone(), field.clone()), inner, false, effective_mode))
             }
             ExprKind::Index(base, _) => {
                 if matches!(base.ty.as_ref(), Some(Type::Slice(..) | Type::Map(..)))
@@ -6316,6 +6403,15 @@ impl Checker {
                             "cannot index 'safe' dynamic container '{0}' before locking it; lock '{1}' first or hold '[safe T]' in a non-'safe' slice/array",
                             self.written_text(place),
                             base_text
+                        ),
+                    );
+                }
+                if want_write && self.safe_container_is_read_only(base) {
+                    return err(
+                        place.span,
+                        format!(
+                            "cannot take a mutable lock on element of read-only 'safe' container '{}'; use 'fixed&' instead",
+                            self.written_text(base)
                         ),
                     );
                 }
@@ -6343,9 +6439,39 @@ impl Checker {
                     Type::Safe(t) => *t,
                     other => other,
                 };
-                Ok((LockKey::Explicit(target_index), inner, true))
+                let effective_mode = if !want_write {
+                    Mode::Fixed
+                } else if matches!(requested, Passing::BindRef | Passing::SafeBindRef) {
+                    Mode::Bind
+                } else {
+                    Mode::Flex
+                };
+                Ok((LockKey::Explicit(target_index), inner, true, effective_mode))
             }
             ExprKind::Field(base, _) | ExprKind::Deref(base) => {
+                if matches!(place.kind, ExprKind::Deref(_))
+                    && self.expr_root_is_safe(base)
+                    && !self.safe_root_is_locked(base)
+                {
+                    let base_text = self.written_text(base);
+                    return err(
+                        place.span,
+                        format!(
+                            "cannot dereference 'safe' pointer '{0}' before locking it; lock '{1}' first",
+                            self.written_text(place),
+                            base_text
+                        ),
+                    );
+                }
+                if want_write && self.safe_container_is_read_only(base) {
+                    return err(
+                        place.span,
+                        format!(
+                            "cannot take a mutable lock through read-only 'safe' binding '{}'; use 'fixed&' instead",
+                            self.written_text(base)
+                        ),
+                    );
+                }
                 let elem_is_safe = matches!(&place_ty, Type::Safe(_));
                 if !elem_is_safe {
                     if self.expr_root_is_safe(base) {
@@ -6370,7 +6496,14 @@ impl Checker {
                     Type::Safe(t) => *t,
                     other => other,
                 };
-                Ok((LockKey::Explicit(target_index), inner, true))
+                let effective_mode = if !want_write {
+                    Mode::Fixed
+                } else if matches!(requested, Passing::BindRef | Passing::SafeBindRef) {
+                    Mode::Bind
+                } else {
+                    Mode::Flex
+                };
+                Ok((LockKey::Explicit(target_index), inner, true, effective_mode))
             }
             _ => err(
                 place.span,
@@ -6382,11 +6515,32 @@ impl Checker {
         }
     }
 
+    fn safe_container_is_read_only(&self, base: &Expr) -> bool {
+        match &base.kind {
+            ExprKind::Var(name) => self.lookup(name).is_some_and(|info| {
+                matches!(info.passing, Passing::SafeFixedRef | Passing::FixedRef)
+                    || info.mode == Mode::Fixed
+                    || info.safe_target.as_ref().is_some_and(|a| a.mode == LockMode::Read)
+            }),
+            ExprKind::Shared { shape, field } => self
+                .shapes
+                .get(shape)
+                .and_then(|s| s.shared.iter().find(|m| m.field.name == *field))
+                .is_some_and(|m| {
+                    !m.changes() || (m.field.read && self.current_shape.as_deref() != Some(shape))
+                }),
+            ExprKind::Field(inner, _) | ExprKind::Index(inner, _) | ExprKind::Deref(inner) => {
+                self.safe_container_is_read_only(inner)
+            }
+            _ => false,
+        }
+    }
+
     fn expr_root_is_safe(&self, expr: &Expr) -> bool {
         match &expr.kind {
             ExprKind::Var(name) => self
                 .lookup(name)
-                .is_some_and(|info| info.safe && info.ty != Type::Region),
+                .is_some_and(|info| (info.safe || info.derived_from_safe) && info.ty != Type::Region),
             ExprKind::Shared { shape, field } => self
                 .shapes
                 .get(shape)
@@ -6400,14 +6554,11 @@ impl Checker {
     }
 
     fn check_safe_container_regions(&self, ty: &Type, span: Span) -> Result<()> {
-        let is_dynamic_container = matches!(
-            ty,
-            Type::Slice(..) | Type::Map(..) | Type::Ptr(..)
-        ) || holds_pointers(ty, &self.regional);
-        if !is_dynamic_container {
+        let regions = ty.regions();
+        if regions.is_empty() {
             return Ok(());
         }
-        for region in ty.regions() {
+        for region in regions {
             if region == ANY_REGION {
                 continue;
             }
@@ -6461,24 +6612,49 @@ impl Checker {
             })
         };
         match &expr.kind {
-            ExprKind::Copy { region, .. } => region
-                .as_deref()
-                .is_some_and(|r| self.lookup(r).is_some_and(|info| info.ty == Type::Region && info.safe)),
+            ExprKind::Copy { value, region, .. } => {
+                self.expr_derives_from_safe(value)
+                    && region
+                        .as_deref()
+                        .is_some_and(|r| self.lookup(r).is_some_and(|info| info.ty == Type::Region && info.safe))
+            }
             ExprKind::Ref(inner) => self.expr_root_is_safe(inner),
             ExprKind::Index(base, idx)
                 if matches!(idx.kind, ExprKind::Range(..)) && self.expr_root_is_safe(base) =>
             {
                 true
             }
-            ExprKind::Field(base, _) | ExprKind::Index(base, _) if self.expr_root_is_safe(base) => {
+            ExprKind::Field(base, _) | ExprKind::Index(base, _) | ExprKind::Lookup(base, _)
+                if self.expr_root_is_safe(base) =>
+            {
                 holds_ref(expr.ty.as_ref())
+            }
+            ExprKind::Deref(base) => {
+                self.expr_root_is_safe(base) && holds_ref(expr.ty.as_ref())
             }
             ExprKind::Var(name) => {
                 self.lookup(name)
                     .is_some_and(|info| (info.safe || info.derived_from_safe) && info.ty != Type::Region)
                     && holds_ref(expr.ty.as_ref())
             }
-            ExprKind::Wrap(inner) | ExprKind::Widen(inner) => self.expr_derives_from_safe(inner),
+            ExprKind::Wrap(inner)
+            | ExprKind::Widen(inner)
+            | ExprKind::Try(inner)
+            | ExprKind::MapOp { map: inner, .. } => self.expr_derives_from_safe(inner),
+            ExprKind::ErrPipe { value, step, .. } => {
+                self.expr_derives_from_safe(value) || self.expr_derives_from_safe(step)
+            }
+            ExprKind::StructInit { fields, .. } => {
+                fields.iter().any(|f| self.expr_derives_from_safe(&f.value))
+            }
+            ExprKind::Tuple(items) | ExprKind::Array(items) => {
+                items.iter().any(|e| self.expr_derives_from_safe(e))
+            }
+            ExprKind::Repeat { value, .. } => self.expr_derives_from_safe(value),
+            ExprKind::Construct { args, .. } => {
+                args.iter().any(|e| self.expr_derives_from_safe(e))
+            }
+            ExprKind::New { value, .. } => self.expr_derives_from_safe(value),
             ExprKind::PlanB { value, body, .. } => {
                 self.expr_derives_from_safe(value)
                     || body.last().is_some_and(|s| matches!(&s.kind, StmtKind::Expr(e) if self.expr_derives_from_safe(e)))
@@ -6486,6 +6662,16 @@ impl Checker {
             ExprKind::Choice(stmt) => {
                 let mut given = Vec::new();
                 last_values(std::slice::from_ref(stmt.as_ref()), &mut given);
+                given.into_iter().any(|e| self.expr_derives_from_safe(e))
+            }
+            ExprKind::LoopValue(vl) => {
+                let mut given = Vec::new();
+                last_values(std::slice::from_ref(&vl.stmt), &mut given);
+                given.into_iter().any(|e| self.expr_derives_from_safe(e))
+            }
+            ExprKind::SafeBlock(sb) => {
+                let mut given = Vec::new();
+                last_values(&sb.body, &mut given);
                 given.into_iter().any(|e| self.expr_derives_from_safe(e))
             }
             _ => false,
@@ -6515,7 +6701,11 @@ impl Checker {
     }
 
     fn note_safe_param_place(&mut self, place: &Expr, write: bool) {
-        if let ExprKind::Var(name) = &place.kind
+        let mut cur = place;
+        while let ExprKind::Field(base, _) | ExprKind::Index(base, _) | ExprKind::Deref(base) = &cur.kind {
+            cur = base;
+        }
+        if let ExprKind::Var(name) = &cur.kind
             && self
                 .lookup(name)
                 .is_some_and(|info| info.param && info.passing == Passing::SafeFlexRef)
@@ -6618,7 +6808,10 @@ impl Checker {
     fn warn_safeblock_loops_and_io(&mut self, block: &[Stmt]) {
         for stmt in block {
             match &stmt.kind {
-                StmtKind::Loop(_, body, finally) => {
+                StmtKind::Loop(cond, body, finally) => {
+                    for part in cond.parts() {
+                        self.warn_safeblock_io_expr(&part.value);
+                    }
                     self.warnings.push(Error::at(
                         stmt.span,
                         "loop inside implicit '&{ ... }' holds locks across every iteration; narrow the SafeBlock inside the loop or use explicit '&[...]'",
@@ -6629,6 +6822,11 @@ impl Checker {
                     }
                 }
                 StmtKind::Parted(parted) => {
+                    if let Some(cond) = &parted.cond {
+                        for part in cond.parts() {
+                            self.warn_safeblock_io_expr(&part.value);
+                        }
+                    }
                     self.warnings.push(Error::at(
                         stmt.span,
                         "loop inside implicit '&{ ... }' holds locks across every iteration; narrow the SafeBlock inside the loop or use explicit '&[...]'",
@@ -6683,9 +6881,18 @@ impl Checker {
                 }
                 StmtKind::Expr(e) => self.warn_safeblock_io_expr(e),
                 StmtKind::Binding { init: values, .. }
-                | StmtKind::Assign(_, values)
                 | StmtKind::Send(values)
                 | StmtKind::SetResults(_, values) => {
+                    for e in values {
+                        self.warn_safeblock_io_expr(e);
+                    }
+                }
+                StmtKind::Assign(targets, values) => {
+                    for target in targets {
+                        if let Target::Place(e) = target {
+                            self.warn_safeblock_io_expr(e);
+                        }
+                    }
                     for e in values {
                         self.warn_safeblock_io_expr(e);
                     }
@@ -6716,6 +6923,15 @@ impl Checker {
             match &e.kind {
                 // Nested SafeBlocks and closures run their own diagnostics.
                 ExprKind::SafeBlock(_) | ExprKind::Closure { .. } => return false,
+                ExprKind::Choice(stmt) => {
+                    self.warn_safeblock_loops_and_io(std::slice::from_ref(stmt.as_ref()));
+                    return false;
+                }
+                ExprKind::PlanB { value, body, .. } => {
+                    self.warn_safeblock_io_expr(value);
+                    self.warn_safeblock_loops_and_io(body);
+                    return false;
+                }
                 ExprKind::LoopValue(vl) => {
                     warnings.push((
                         vl.stmt.span,
@@ -6779,12 +6995,15 @@ impl Checker {
             visit_block(&t.body, &mut |e| {
                 match &e.kind {
                     ExprKind::ChanRecv(_) if suspend.is_none() => suspend = Some("<<-"),
+                    ExprKind::Choice(stmt) if suspend.is_none() => {
+                        suspend = stmt_direct_suspend(stmt);
+                    }
                     ExprKind::Call { name, .. } => {
                         calls.push(name.clone());
                         if suspend.is_none()
                             && matches!(
                                 name.as_str(),
-                                "wait_and_receive" | "recv" | "wait_and_recieve" | "receive" | "wait"
+                                "wait_and_receive" | "recv" | "wait_and_recieve" | "wait"
                             )
                         {
                             suspend = Some("wait_and_receive");
@@ -6792,6 +7011,9 @@ impl Checker {
                     }
                     ExprKind::Closure { lambda, .. } => {
                         calls.push(lambda.clone());
+                    }
+                    ExprKind::TaskValue(name) => {
+                        calls.push(name.clone());
                     }
                     ExprKind::Shared { shape, field } => {
                         let is_safe = self
@@ -6916,7 +7138,31 @@ impl Checker {
                         ),
                     );
                 }
-            } else if let Some((shape_part, field_name)) = raw.rsplit_once('.') {
+                if let Some((shape_part, other_field)) = raw.rsplit_once('.')
+                    && !shape_part.is_empty()
+                {
+                    let qualified = self.in_module(shape_part);
+                    let other_safe = self
+                        .shapes
+                        .get(shape_part)
+                        .or_else(|| self.shapes.get(&qualified))
+                        .and_then(|s| s.shared.iter().find(|m| m.field.name == other_field))
+                        .is_some_and(|m| m.safe);
+                    if other_safe {
+                        return err(
+                            event.span,
+                            format!(
+                                "cannot attach synchronous 'event' hook to 'shared safe' field '{}.{}' in v1; use channels or actors for concurrent pub-sub",
+                                unqualified(shape_part),
+                                other_field
+                            ),
+                        );
+                    }
+                }
+            } else if let Some((shape_part, field_name)) = raw.rsplit_once('.')
+                && (self.shapes.contains_key(shape_part)
+                    || self.shapes.contains_key(&self.in_module(shape_part)))
+            {
                 let qualified = self.in_module(shape_part);
                 let is_shared_safe = self
                     .shapes
@@ -8666,6 +8912,20 @@ impl Checker {
                     }
                     if *safe {
                         self.check_safe_container_regions(&ty, at)?;
+                        if let Type::Named(shape, _) = &ty
+                            && self
+                                .events
+                                .values()
+                                .any(|ev| ev.auto && ev.owner.as_deref() == Some(shape.as_str()))
+                        {
+                            return err(
+                                at,
+                                format!(
+                                    "cannot declare 'safe' binding of shape '{}' because it has automatic synchronous 'event' hooks; use channels or actors for concurrent pub-sub",
+                                    unqualified(shape)
+                                ),
+                            );
+                        }
                     }
                     match &ty {
                         Type::Array(elem, _)
@@ -8807,6 +9067,15 @@ impl Checker {
                     };
                     let place = match place {
                         TargetType::Tuple(parts, at) => {
+                            if !self.safe_blocks.is_empty()
+                                && let Some(value) = if forwarded {
+                                    values.first()
+                                } else {
+                                    values.get(i)
+                                }
+                            {
+                                self.check_safe_escape(value, value.span, "assigning to an outer binding")?;
+                            }
                             self.unpack_target(&parts, at, &actual, value_span)?;
                             continue;
                         }
@@ -8838,18 +9107,30 @@ impl Checker {
                     } {
                         if let Type::Array(inner, _) = &expected
                             && matches!(inner.as_ref(), Type::Safe(_))
-                            && !matches!(value.kind, ExprKind::Array(_) | ExprKind::Repeat { .. })
                         {
                             return err(
                                 value.span,
-                                "cannot copy '[safe T#N]' by value because each element owns a live lock; pass it by reference ('safe&', 'fixed&', 'flex&') or take a slice",
+                                "cannot overwrite '[safe T#N]' by value because each element owns a live lock; mutate elements inside '&[flex& slot = &arr[i]] { ... }'",
                             );
                         }
-                        if !self.safe_blocks.is_empty()
-                            && let Some(Target::Place(target_expr)) = targets.get(i)
-                            && self.is_outer_non_safe_target(target_expr)
-                        {
-                            self.check_safe_escape(value, value.span, "assigning to an outer binding")?;
+                        if !self.safe_blocks.is_empty() {
+                            if let Some(Target::Place(target_expr)) = targets.get(i)
+                                && self.is_outer_non_safe_target(target_expr)
+                            {
+                                self.check_safe_escape(value, value.span, "assigning to an outer binding")?;
+                            } else if self.expr_derives_from_safe(value)
+                                && let Some(Target::Place(Expr {
+                                    kind: ExprKind::Var(target_name),
+                                    ..
+                                })) = targets.get(i)
+                            {
+                                for scope in self.scopes.iter_mut().rev() {
+                                    if let Some(info) = scope.names.get_mut(target_name) {
+                                        info.derived_from_safe = true;
+                                        break;
+                                    }
+                                }
+                            }
                         }
                         self.hand_as(value, &expected, to);
                     }
@@ -9200,6 +9481,12 @@ impl Checker {
                         );
                     }
                     self.coerce(e, &ret)?;
+                    if contains_safe_type(&ret) {
+                        return err(
+                            e.span,
+                            "cannot return a value containing 'safe' elements by value because each element owns a live lock",
+                        );
+                    }
                     if !self.safe_blocks.is_empty() {
                         self.check_safe_escape(e, e.span, "returning from a task")?;
                     }
@@ -9646,11 +9933,29 @@ impl Checker {
                 e.span,
                 "'rush' starts a task and returns its Commitment handle; keep it in a variable (e.g. 'fixed c = rush ...')",
             ),
-            ExprKind::SafeBlock(_) if matches!(e.ty, Some(Type::Or(..))) => err(
-                e.span,
-                "the LockError this SafeBlock may fail with is ignored; handle it with a plan B '{ failure err ... }'",
-            ),
-            ExprKind::SafeBlock(_) => Ok(()),
+            ExprKind::SafeBlock(_) if matches!(e.ty, Some(Type::Or(..))) => {
+                if matches!(&e.ty, Some(Type::Or(_, err_ty)) if matches!(err_ty.as_ref(), Type::Named(n, None) if n == LOCK_ERROR))
+                {
+                    err(
+                        e.span,
+                        "the LockError this SafeBlock may fail with is ignored; handle it with a plan B '{ failure err ... }'",
+                    )
+                } else {
+                    let ty = e.ty.clone().unwrap_or(Type::Unknown);
+                    err(e.span, dropped_error(&ty))
+                }
+            }
+            ExprKind::SafeBlock(sb) => {
+                if let Some(last) = sb.body.last()
+                    && matches!(&last.kind, StmtKind::Expr(inner) if matches!(inner.kind, ExprKind::Doing(_)))
+                {
+                    return err(
+                        last.span,
+                        "'rush' starts a task and returns its Commitment handle; keep it in a variable (e.g. 'fixed c = rush ...')",
+                    );
+                }
+                Ok(())
+            }
             ExprKind::Call { name, .. }
                 if matches!(name.as_str(), "then" | "recover")
                     && matches!(&e.ty, Some(Type::Commitment(inner)) if matches!(inner.as_ref(), Type::Or(..))) =>
@@ -9673,6 +9978,7 @@ impl Checker {
                         ExprKind::Call { .. }
                             | ExprKind::Scan { .. }
                             | ExprKind::MethodCall { .. }
+                            | ExprKind::SafeBlock(_)
                             | ExprKind::LoopValue(_)
                     ) =>
             {
@@ -10917,7 +11223,7 @@ impl Checker {
                 param.name == *name && !param.needs.iter().any(|(need, _)| *need == Need::Frozen)
             }),
             Type::Applied(applied) => applied.types.iter().any(|ty| self.may_hold(ty, lambdas)),
-            Type::Maybe(inner) | Type::Array(inner, _) | Type::Fail(inner) => {
+            Type::Maybe(inner) | Type::Array(inner, _) | Type::Fail(inner) | Type::Safe(inner) => {
                 self.may_hold(inner, lambdas)
             }
             Type::Or(value, error) => {
@@ -14101,7 +14407,7 @@ impl Checker {
 
     fn str_methods(&self, ty: &Type, seen: &mut Vec<String>, found: &mut Vec<String>) {
         match ty {
-            Type::Maybe(inner) | Type::Array(inner, _) | Type::Slice(inner, _) => {
+            Type::Maybe(inner) | Type::Array(inner, _) | Type::Slice(inner, _) | Type::Safe(inner) => {
                 self.str_methods(inner, seen, found)
             }
             Type::Map(key, value, _) => {
@@ -14538,7 +14844,7 @@ impl Checker {
                 ),
             );
         };
-        if info.safe && info.ty != Type::Region {
+        if (info.safe || info.derived_from_safe) && info.ty != Type::Region {
             return err(
                 place.span,
                 format!(
@@ -14662,7 +14968,7 @@ impl Checker {
             && kept
                 .outer
                 .iter()
-                .any(|(n, info)| n == name && info.safe)
+                .any(|(n, info)| n == name && (info.safe || info.derived_from_safe))
         {
             return err(
                 span,
@@ -15450,7 +15756,7 @@ impl Checker {
 
     #[inline(never)]
     fn note_safeblock_call(&mut self, name: &str, span: Span) {
-        if let Some(frame) = self.safe_blocks.last() {
+        for frame in &self.safe_blocks {
             self.pending_safeblock_calls.push(PendingSafeBlockCall {
                 callee: name.to_string(),
                 span,
@@ -15768,6 +16074,9 @@ impl Checker {
                     format!("'{}' takes a channel or actor as its first argument, got {}", name, got)
                 })?;
                 let item_ty = self.check_expr(arg1)?;
+                if !self.safe_blocks.is_empty() {
+                    self.check_safe_escape(arg1, arg1.span, "sending on a channel")?;
+                }
                 // A payload holding a sender's regional memory (text@r, a shape with
                 // text, a slice) would dangle for the receiver once that region
                 // closes; only lasting data (or an owned lasting value) may cross.
@@ -15776,6 +16085,15 @@ impl Checker {
             }
         }
         if (name == WAIT_AND_RECEIVE || name == "recv" || name == "wait_and_recieve" || name == "wait") && !self.tasks.contains_key(name) {
+            if !self.safe_blocks.is_empty() {
+                return err(
+                    span,
+                    format!(
+                        "cannot call blocking '{}' inside a SafeBlock; suspending while holding locks can stall the worker pool",
+                        name
+                    ),
+                );
+            }
             if args.len() != 1 {
                 return err(
                     span,
@@ -18177,6 +18495,12 @@ impl Checker {
             );
         }
         let info = self.lookup_or_err(&name, inner.span)?;
+        if info.safe || contains_safe_type(&info.ty) {
+            return err(
+                span,
+                format!("cannot move 'safe' value '{}' with 'own' because it owns a live lock", name),
+            );
+        }
         if info.passing.is_ref() {
             return err(
                 span,
@@ -18715,7 +19039,7 @@ impl Checker {
         let made = self.region_or_default(region.as_ref(), region_span, || {
             format!("'{0}' makes a slice, so it names the region it goes in, as in 'm.{0} at r' or 'm.{0}@r'; 'each k in m.{0}' goes through them without one", word)
         })?;
-        self.visible_region(&made, region_span, true)?;
+        self.allocating_region(&made, region_span)?;
         *region = Some(made.clone());
         // Slices from `m.keys`/`m.values` share element/text lifetimes with the map's own region.
         if let Some(held) = item
@@ -18765,7 +19089,9 @@ impl Checker {
         if let Type::Map(key, value, _) = base_ty {
             let prev_hdr = std::mem::replace(&mut self.in_safe_header, false);
             let prev_ref = std::mem::replace(&mut self.taking_safe_ref, false);
+            let prev_write = std::mem::replace(&mut self.safe_write, false);
             let key_res = self.check_key(key, index);
+            self.safe_write = prev_write;
             self.in_safe_header = prev_hdr;
             self.taking_safe_ref = prev_ref;
             key_res?;
@@ -18775,7 +19101,9 @@ impl Checker {
         }
         let prev_hdr = std::mem::replace(&mut self.in_safe_header, false);
         let prev_ref = std::mem::replace(&mut self.taking_safe_ref, false);
+        let prev_write = std::mem::replace(&mut self.safe_write, false);
         let idx_res = self.check_expr(index);
+        self.safe_write = prev_write;
         self.in_safe_header = prev_hdr;
         self.taking_safe_ref = prev_ref;
         let ty = idx_res?;
@@ -18902,7 +19230,9 @@ impl Checker {
         let ExprKind::Range(from, to, step, inclusive) = &mut index.kind else {
             let prev_hdr = std::mem::replace(&mut self.in_safe_header, false);
             let prev_ref = std::mem::replace(&mut self.taking_safe_ref, false);
+            let prev_write = std::mem::replace(&mut self.safe_write, false);
             let idx_res = self.check_expr(index);
+            self.safe_write = prev_write;
             self.in_safe_header = prev_hdr;
             self.taking_safe_ref = prev_ref;
             let ty = idx_res?;
@@ -19154,13 +19484,11 @@ impl Checker {
         }
         let (item, region) = match &ty {
             Type::Slice(item, region) => {
-                if matches!(item.as_ref(), Type::Safe(_))
-                    && matches!(op, EditOp::Add | EditOp::Del)
-                {
+                if matches!(item.as_ref(), Type::Safe(_)) {
                     return err(
                         span,
                         format!(
-                            "cannot resize '[safe T]' slice with '{}' because element locks must remain at fixed addresses; allocate all stripes up front with 'new [{}]([init#count]) at r'",
+                            "cannot resize or copy '[safe T]' slice with '{}' because element locks must remain at fixed addresses; allocate all stripes up front with 'new [{}]([init#count]) at r'",
                             word, item
                         ),
                     );
@@ -19238,6 +19566,9 @@ impl Checker {
         let Some(value) = value else { return Ok(item) };
         self.check_expr(value)?;
         self.coerce(value, &item)?;
+        if !self.safe_blocks.is_empty() && self.is_outer_non_safe_target(items) {
+            self.check_safe_escape(value, value.span, "adding to an outer slice")?;
+        }
         self.hand(value, HandedTo::Place(self.value_text(items)));
         match region.as_deref() {
             Some(region) if region != ANY_REGION => match self.lookup(region) {
@@ -19328,7 +19659,7 @@ impl Checker {
                     "'scan' keeps the line it reads in a region, so it names one, as in 'scan(\"Name: \") at r' or 'scan(\"Name: \")@r'".to_string()
                 })?;
                 *region = Some(keeps.clone());
-                self.visible_region(&keeps, region_span, true)?;
+                self.allocating_region(&keeps, region_span)?;
                 Ok(Type::Maybe(Box::new(Type::Text(Some(keeps)))))
             }
             Some(number) if region.is_some() => err(
@@ -19708,6 +20039,12 @@ impl Checker {
             let Some(item_ty) = slice_item else {
                 return err(region_span, "no slice parts in join");
             };
+            if matches!(item_ty, Type::Safe(_)) || contains_safe_type(&item_ty) {
+                return err(
+                    region_span,
+                    "cannot join '[safe T]' slices because element locks cannot be shallow-copied",
+                );
+            }
             for part in parts.iter_mut() {
                 let Some(ty) = part.ty.as_ref() else {
                     continue;
@@ -20152,9 +20489,15 @@ impl Checker {
         let found = self.check_expr(value);
         let mut value_ty = self.or_unknown(found);
         if error.is_some()
-            && !matches!(value_ty, Type::Or(..))
             && let ExprKind::SafeBlock(sb) = &mut value.kind
+            && sb.timeout_ms.is_none()
         {
+            if matches!(value_ty, Type::Or(..)) {
+                return err(
+                    value.span,
+                    "a SafeBlock caught with '{ failure err ... }' adds '~ LockError', so handle inner errors inside the block first",
+                );
+            }
             sb.fallible = true;
             let or_ty = Type::Or(
                 Box::new(value_ty),
@@ -20686,6 +21029,12 @@ impl Checker {
         }
         if op == BinaryOp::Add {
             if let (Type::Array(item1, n), Type::Array(item2, m)) = (&lt, &rt) {
+                if matches!(item1.as_ref(), Type::Safe(_)) || contains_safe_type(item1) {
+                    return err(
+                        span,
+                        "cannot join '[safe T#N]' arrays because element locks cannot be shallow-copied",
+                    );
+                }
                 if item1.without_regions() != item2.without_regions() {
                     return err(
                         span,
@@ -20767,6 +21116,12 @@ impl Checker {
         }
         if op == BinaryOp::Mul {
             if let Type::Array(item, m) = &lt {
+                if matches!(item.as_ref(), Type::Safe(_)) || contains_safe_type(item) {
+                    return err(
+                        span,
+                        "cannot repeat '[safe T#N]' arrays because element locks cannot be shallow-copied",
+                    );
+                }
                 let Some(n) = constant_int(r) else {
                     return err(
                         r.span,
@@ -20789,6 +21144,12 @@ impl Checker {
                 return Ok(res_ty);
             }
             if let Type::Array(item, m) = &rt {
+                if matches!(item.as_ref(), Type::Safe(_)) || contains_safe_type(item) {
+                    return err(
+                        span,
+                        "cannot repeat '[safe T#N]' arrays because element locks cannot be shallow-copied",
+                    );
+                }
                 let Some(n) = constant_int(l) else {
                     return err(
                         l.span,
@@ -21964,7 +22325,7 @@ impl Checker {
             if !self.safe_blocks.is_empty()
                 && matches!(
                     name.as_str(),
-                    "wait_and_receive" | "recv" | "wait_and_recieve" | "receive"
+                    "wait_and_receive" | "recv" | "wait_and_recieve"
                 )
             {
                 return err(
@@ -21993,7 +22354,7 @@ impl Checker {
                 "poll" | "cancel" | "wait" | "wait_and_receive" | "receive" | "then" | "recover"
             ) {
                 if !self.safe_blocks.is_empty()
-                    && matches!(name.as_str(), "wait" | "wait_and_receive" | "receive")
+                    && matches!(name.as_str(), "wait" | "wait_and_receive")
                 {
                     return err(
                         span,
@@ -22633,10 +22994,13 @@ impl Checker {
                 if info.refers.is_some() {
                     return refuse(format!("it needs a place that can change, and '{0}' only reads the place it names; a reference that changes it is written 'flex& {0} = &…'", name));
                 }
-                if info.param && info.passing == Passing::FixedRef {
+                if info.param && matches!(info.passing, Passing::FixedRef | Passing::SafeFixedRef) {
                     return refuse(format!(
-                        "it needs a place that can change, and '{0}' is a 'fixed&' parameter, which only reads the caller's place; write 'flex& {0}: {1}' to change it",
-                        name, info.ty
+                        "it needs a place that can change, and '{0}' is a '{2}' parameter, which only reads the caller's place; write '{3} {0}: {1}' to change it",
+                        name,
+                        info.ty,
+                        info.passing.word(),
+                        if info.passing.is_safe() { "safe&" } else { "flex&" }
                     ));
                 }
                 if info.param {
@@ -23263,24 +23627,31 @@ impl Checker {
         args: &mut [Expr],
         info: &TaskInfo,
     ) -> Result<Type> {
-        let given = self.written_types(span, task, written, info)?;
-        let regions = self
-            .kept_call
-            .take()
-            .map(|region| (region.clone(), region))
-            .into_iter()
-            .collect();
-        let mut found = Box::new(CallTypes {
-            given,
-            shown: HashMap::new(),
-            regions,
-            taken: HashMap::new(),
-            untold: false,
-        });
-        // Argument checking and settling live in separate helpers to keep recursive call stack frames small.
-        let mut info = Box::new(info.clone());
-        self.check_args_of(task, args, &mut info, &mut found)?;
-        self.settle_call_args(span, task, written, args, &info, *found)
+        let prev_hdr = std::mem::replace(&mut self.in_safe_header, false);
+        let prev_ref = std::mem::replace(&mut self.taking_safe_ref, false);
+        let res = (|| -> Result<Type> {
+            let given = self.written_types(span, task, written, info)?;
+            let regions = self
+                .kept_call
+                .take()
+                .map(|region| (region.clone(), region))
+                .into_iter()
+                .collect();
+            let mut found = Box::new(CallTypes {
+                given,
+                shown: HashMap::new(),
+                regions,
+                taken: HashMap::new(),
+                untold: false,
+            });
+            // Argument checking and settling live in separate helpers to keep recursive call stack frames small.
+            let mut info = Box::new(info.clone());
+            self.check_args_of(task, args, &mut info, &mut found)?;
+            self.settle_call_args(span, task, written, args, &info, *found)
+        })();
+        self.in_safe_header = prev_hdr;
+        self.taking_safe_ref = prev_ref;
+        res
     }
 
     fn note_group_taken(
@@ -23852,7 +24223,7 @@ impl Checker {
                     && !actual.unknown()
                     && !expected.unknown()
                 {
-                    let reads = *passing == Passing::FixedRef;
+                    let reads = matches!(*passing, Passing::FixedRef | Passing::SafeFixedRef);
                     if actual.without_regions() == expected.without_regions() && !reads {
                         return err(
                             arg.span,
@@ -24019,9 +24390,22 @@ impl Checker {
                 ),
             );
         };
+        let is_safe_place = self.expr_root_is_safe(place);
+        let has_contents_guess = place.ty.as_ref().is_some_and(|t| self.bind_has_contents(t));
+        let prev_write = if is_safe_place {
+            Some(std::mem::replace(
+                &mut self.safe_write,
+                mode.can_change_contents(has_contents_guess || true),
+            ))
+        } else {
+            None
+        };
         self.calling = matches!(place.kind, ExprKind::Var(_));
         let ty = self.check_expr(place);
         self.calling = false;
+        if let Some(prev) = prev_write {
+            self.safe_write = prev;
+        }
         let ty = ty?;
         let has_contents = self.bind_has_contents(&ty);
         let changing = mode.can_change_contents(has_contents);
@@ -24080,12 +24464,28 @@ impl Checker {
             }
         }
         self.define(&name, ty, mode, at)?;
+        let active_frame_id = self.safe_blocks.last().map(|f| f.id);
+        let derived_safe = self.expr_root_is_safe(place);
         if let Some(info) = self
             .scopes
             .last_mut()
             .and_then(|scope| scope.names.get_mut(&name))
         {
             info.refers = Some(path);
+            if derived_safe {
+                info.derived_from_safe = true;
+                if let Some(frame_id) = active_frame_id {
+                    info.safe = true;
+                    info.safe_target = Some(SafeAliasInfo {
+                        frame_id,
+                        mode: if changing {
+                            LockMode::Write
+                        } else {
+                            LockMode::Read
+                        },
+                    });
+                }
+            }
         }
         Ok(())
     }
@@ -24337,8 +24737,25 @@ impl Checker {
         self.calling = false;
         self.taking_safe_ref = prev;
         let _ = ty?;
-        let (_key, inner_ty, _dynamic) =
-            self.check_safe_place_expr(place, want_write, false, 0, param)?;
+        let (key, inner_ty, _dynamic, _mode) =
+            self.check_safe_place_expr(place, passing, false, 0, param)?;
+        if want_write
+            && let Some(frame) = self.safe_blocks.last()
+            && !frame.implicit
+            && frame
+                .explicit_targets
+                .iter()
+                .any(|t| t.key == key && t.mode == LockMode::Read)
+        {
+            return err(
+                place.span,
+                format!(
+                    "cannot pass read-only 'fixed&' target '{}' to mutable 'safe&' parameter '{}'",
+                    self.written_text(place),
+                    param
+                ),
+            );
+        }
         self.note_safe_param_place(place, want_write);
         arg.ty = Some(inner_ty.clone());
         Ok(inner_ty)
@@ -24483,11 +24900,17 @@ impl Checker {
                 if info.refers.is_some() {
                     return refuse(format!("it needs a place that can change, and '{}' is a 'fixed&', which only reads the place it names", name));
                 }
-                if info.param && info.passing == Passing::FixedRef {
-                    let want = if bind_taker { "bind&" } else { "flex&" };
+                if info.param && matches!(info.passing, Passing::FixedRef | Passing::SafeFixedRef) {
+                    let want = if info.passing.is_safe() {
+                        if bind_taker { "safe bind&" } else { "safe&" }
+                    } else if bind_taker {
+                        "bind&"
+                    } else {
+                        "flex&"
+                    };
                     return refuse(format!(
-                        "it needs a place that can change, and '{0}' is a 'fixed&' parameter, which only reads the caller's place; to pass it on to be changed, write '{2} {0}: {1}'",
-                        name, info.ty, want
+                        "it needs a place that can change, and '{0}' is a '{2}' parameter, which only reads the caller's place; to pass it on to be changed, write '{3} {0}: {1}'",
+                        name, info.ty, info.passing.word(), want
                     ));
                 }
                 if info.param {
@@ -25611,7 +26034,7 @@ struct CallTypes {
 
 fn unmarked_place(arg: &Expr, passing: Passing, callee: &str, param: &str) -> Error {
     if matches!(arg.kind, ExprKind::Piped(_)) {
-        let does = if passing == Passing::FixedRef {
+        let does = if matches!(passing, Passing::FixedRef | Passing::SafeFixedRef) {
             "reads"
         } else {
             "changes"
@@ -25625,13 +26048,13 @@ fn unmarked_place(arg: &Expr, passing: Passing, callee: &str, param: &str) -> Er
         );
     }
     let message = match (place_path(arg), passing) {
-        (Some(path), Passing::FixedRef) => format!(
+        (Some(path), Passing::FixedRef | Passing::SafeFixedRef) => format!(
             "{} reads '{}' where the caller keeps it, so the call marks that place with '&', as in '&{}'",
             callee,
             param,
             path_text(&path)
         ),
-        (None, Passing::FixedRef) => {
+        (None, Passing::FixedRef | Passing::SafeFixedRef) => {
             format!(
                 "{} reads '{}' where the caller keeps it, so it takes a place marked with '&', as in '&a', and this is a value made here; a parameter written '{}: …' takes a copy",
                 callee, param, param
@@ -30733,10 +31156,11 @@ fn param_hint_for(name: &str, info: &VarInfo, shares: bool) -> String {
     if !info.param || name == THIS {
         return String::new();
     }
-    if info.passing == Passing::FixedRef {
+    if matches!(info.passing, Passing::FixedRef | Passing::SafeFixedRef) {
+        let want = if info.passing.is_safe() { "safe&" } else { "flex&" };
         return format!(
-            "; '{0}' is a 'fixed&' parameter, which only reads the caller's place, and one that changes it is written 'flex& {0}: {1}'",
-            name, info.ty
+            "; '{0}' is a '{2}' parameter, which only reads the caller's place, and one that changes it is written '{3} {0}: {1}'",
+            name, info.ty, info.passing.word(), want
         );
     }
     let own = match &info.ty {
@@ -31280,6 +31704,17 @@ fn stmt_direct_suspend(stmt: &Stmt) -> Option<&'static str> {
             kind: ExprKind::SafeBlock(sb),
             ..
         }) => sb.body.iter().find_map(stmt_direct_suspend),
+        StmtKind::Expr(Expr {
+            kind: ExprKind::Choice(inner),
+            ..
+        }) => stmt_direct_suspend(inner),
+        StmtKind::Binding { init: values, .. }
+        | StmtKind::Assign(_, values)
+        | StmtKind::Send(values)
+        | StmtKind::SetResults(_, values) => values.iter().find_map(|e| match &e.kind {
+            ExprKind::Choice(inner) => stmt_direct_suspend(inner),
+            _ => None,
+        }),
         _ => None,
     }
 }

@@ -1,0 +1,9 @@
+; error: 2:14: actors communicate by isolated messages and cannot take 'safe&' reference parameters
+actor Worker(safe& x: int)
+    on ping()
+        &{ x++ }
+    fi
+fi
+
+task main()
+fi

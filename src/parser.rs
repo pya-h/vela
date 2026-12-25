@@ -3215,7 +3215,7 @@ impl Parser {
         if self.check(Token::When) {
             return Err(Error::at(self.peek_span(), "a 'loop' takes its condition directly, without 'when'"));
         }
-        if matches!(self.peek(), Token::Flex | Token::Fixed | Token::Bind) {
+        if matches!(self.peek(), Token::Flex | Token::Fixed | Token::Bind | Token::Safe) {
             return Err(Error::at(
                 self.peek_span(),
                 "a loop declares names of its own in its start, which '||' ends before its condition, as in 'loop flex i = 0 || i < 10 || i++'",
@@ -3346,7 +3346,7 @@ impl Parser {
         let start = parts.next().unwrap_or_default();
         let cond = parts.next().unwrap_or_default();
         let step = parts.next().unwrap_or_default();
-        let mut declaring: Option<Mode> = None;
+        let mut declaring: Option<(Mode, bool)> = None;
         let mut started = Vec::new();
         let items = start.len();
         for (n, (first, last)) in start.into_iter().enumerate() {
@@ -3362,12 +3362,25 @@ impl Parser {
                     } else {
                         Mode::Flex
                     };
-                    declaring = Some(mode);
+                    declaring = Some((mode, false));
                     self.parse_binding(mode, false)?
+                }
+                Token::Safe => {
+                    let safe_span = self.peek_span();
+                    let next_mode = match self.tokens.get(self.pos + 1) {
+                        Some(Token::Flex) => Some(Mode::Flex),
+                        Some(Token::Bind) => Some(Mode::Bind),
+                        Some(Token::Hold) => Some(Mode::Hold),
+                        _ => None,
+                    };
+                    if let Some(mode) = next_mode {
+                        declaring = Some((mode, true));
+                    }
+                    self.parse_safe_stmt(safe_span)?
                 }
                 Token::Newline => return Err(Error::at(self.peek_span(), "an item of a loop's start is missing between two ','s")),
                 _ => match declaring {
-                    Some(mode) => self.parse_binding_names(mode, false, false, self.peek_span())?,
+                    Some((mode, safe)) => self.parse_binding_names(mode, false, safe, self.peek_span())?,
                     None => self.parse_stmt()?,
                 },
             };
@@ -3377,7 +3390,7 @@ impl Parser {
             // `loop a || b`: a start that only gives a value is a condition,
             // and `||` was meant as 'or'.
             if let StmtKind::Expr(e) = &item.kind
-                && !matches!(e.kind, ExprKind::Call { .. } | ExprKind::MethodCall { .. } | ExprKind::Invoke { .. } | ExprKind::PlanB { .. } | ExprKind::Pipe(_) | ExprKind::Try(_) | ExprKind::ErrPipe { .. })
+                && !matches!(e.kind, ExprKind::Call { .. } | ExprKind::MethodCall { .. } | ExprKind::Invoke { .. } | ExprKind::PlanB { .. } | ExprKind::SafeBlock(_) | ExprKind::Pipe(_) | ExprKind::Try(_) | ExprKind::ErrPipe { .. })
             {
                 let bar = if n + 1 == items { last } else { first };
                 return Err(Error::at(
@@ -5503,7 +5516,7 @@ impl Parser {
                 Some(Token::LParen) => grouped += 1,
                 Some(Token::RParen) if grouped == 0 => return None,
                 Some(Token::RParen) => grouped -= 1,
-                Some(Token::Amp) if grouped > 0 => {}
+                Some(Token::Amp | Token::Fixed | Token::Bind | Token::Flex) if grouped > 0 => {}
                 Some(token) if token.writes_type() => {}
                 _ => return None,
             }
@@ -5631,6 +5644,10 @@ impl Parser {
                 | Token::True
                 | Token::False
                 | Token::None
+                | Token::When
+                | Token::Match
+                | Token::Not
+                | Token::Tilde
                 | Token::Ident(_),
             ) => true,
             Some(Token::LParen) => space_after,
@@ -5706,7 +5723,7 @@ impl Parser {
             if self.check(Token::RBracket) {
                 break;
             }
-            if self.at_safe_after() {
+            if matches!(self.peek(), Token::Ident(word) if word == "after") {
                 let after_span = self.peek_span();
                 if timeout_ms.is_some() {
                     return Err(Error::at(
@@ -6250,7 +6267,7 @@ fn why_means(narrower: Need, wider: Need) -> String {
 fn keeps_no_region(ty: &Type) -> bool {
     match ty {
         Type::Tuple(_) | Type::Array(..) => true,
-        Type::Maybe(inner) | Type::Fail(inner) => keeps_no_region(inner),
+        Type::Maybe(inner) | Type::Fail(inner) | Type::Safe(inner) => keeps_no_region(inner),
         Type::Or(value, error) => keeps_no_region(value) || keeps_no_region(error),
         _ => false,
     }
@@ -6259,7 +6276,7 @@ fn keeps_no_region(ty: &Type) -> bool {
 fn mentions_region(ty: &Type) -> bool {
     match ty {
         Type::Region => true,
-        Type::Ptr(inner, _) | Type::Maybe(inner) | Type::Array(inner, _) | Type::Slice(inner, _) => mentions_region(inner),
+        Type::Ptr(inner, _) | Type::Maybe(inner) | Type::Safe(inner) | Type::Array(inner, _) | Type::Slice(inner, _) => mentions_region(inner),
         Type::Map(key, value, _) => mentions_region(key) || mentions_region(value),
         Type::Tuple(items) => items.iter().any(mentions_region),
         _ => false,
@@ -6569,7 +6586,7 @@ pub fn types_close(tokens: &impl LineTokens, p: usize) -> Option<usize> {
                 return opens.then_some(q);
             }
             Some(Token::Shr) => depth -= 2,
-            Some(Token::Amp) if grouped > 0 => {}
+            Some(Token::Amp | Token::Fixed | Token::Bind | Token::Flex) if grouped > 0 => {}
             Some(token) if token.writes_type() => {}
             _ => return None,
         }

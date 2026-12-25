@@ -3,5 +3,11 @@ overdraw blocked: true
 bank total conserved: 1000
 stripe total conserved: 800
 rate sum: 120
+shared ops: 100
+shared schema ver: 3
+map score sum: 60
+contended timeout hit: true
 bounded increment ok: true
-final counter: 1
+final counter: 11
+cfg retries: 3
+bonus: 8

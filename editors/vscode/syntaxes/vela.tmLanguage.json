@@ -142,7 +142,7 @@
         },
         {
           "name": "keyword.other.modifier.vela",
-          "match": "\\b(priv|shared|own|type|new|region|at|default|alters)\\b"
+          "match": "\\b(priv|shared|own|type|new|region|at|default|alters|read)\\b"
         },
         {
           "name": "keyword.operator.logical.vela",

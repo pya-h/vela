@@ -314,6 +314,50 @@ fn a_program_loads_each_module_once_through_its_loader() {
 }
 
 #[test]
+fn a_program_imports_shared_safe_and_safe_ref_across_modules() {
+    let main = "\
+include state
+
+task main()
+    safe flex local: int = 10
+    fixed a = rush state.bump(&local, 5)
+    fixed b = rush state.bump(&local, 7)
+    <<- a
+    <<- b
+    show(&{ local })
+    show(&{ state.Ledger.total })
+fi
+";
+    let files = [(
+        "app/state.vela",
+        "\
+shape Ledger
+    shared safe flex total: int = 0
+fi
+
+task bump(safe& x: int, delta: int)
+    &{
+        x += delta
+    }
+    &{
+        Ledger.total += delta
+    }
+fi
+",
+    )];
+    let asked = std::cell::RefCell::new(Vec::new());
+    let (c, _) = driver::generate_c_program(
+        Path::new("app/main.vela"),
+        main,
+        &mut memory_loader(&files, &asked),
+        true,
+    )
+    .unwrap();
+    assert!(c.contains("vela__rt__safeblock_enter"), "{}", c);
+    assert!(c.contains("vela__rt__safelock_init"), "{}", c);
+}
+
+#[test]
 fn a_warning_in_a_module_names_the_file_of_the_use_that_gave_its_types() {
     let main = "include compare\n\nshape P\n    x: int\nfi\n\ntask main()\n    fixed p = P { x: 1 }\n    show(compare.same(p, p))\nfi\n";
     let files = [("app/compare.vela", "task same<T: same>(a: T, b: T) -> bool\n    <- a == b\nfi\n")];

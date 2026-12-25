@@ -1,0 +1,8 @@
+; error: 6:13: cannot call blocking 'wait_and_receive' inside a SafeBlock; suspending while holding locks can stall the worker pool
+task main()
+    fixed ch = chan_new<int>(1)
+    safe flex x: int = 0
+    &{
+        x = wait_and_receive(ch)
+    }
+fi

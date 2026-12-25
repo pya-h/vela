@@ -57,7 +57,7 @@ const KEYWORD: i32 = 0;
 const LOOP_PARTS_SNIPPET: &str = "loop flex ${i} = ${start} || ${condition} || ${step}\n\t${}\nfi";
 
 const STATEMENT_KEYWORDS: &[&str] = &[
-    "assert", "fixed", "flex", "when", "loop", "endless", "each", "block", "match", "select", "region", "actor",
+    "assert", "fixed", "flex", "safe", "when", "loop", "endless", "each", "block", "match", "select", "region", "actor",
 ];
 const VALUE_KEYWORDS: &[&str] = &[
     "true", "false", "none", "not", "new", "fail", "match", "when", "select", "spawn", "rush",
@@ -286,7 +286,7 @@ pub(crate) fn complete(
             .checked_sub(1)
             .and_then(|q| exact.type_ending_at(q))
             .map(|ty| match ty {
-                Type::Own(inner) => *inner,
+                Type::Own(inner) | Type::Safe(inner) => *inner,
                 other => other,
             });
         let members = |slice: bool, through_pointer: bool| {
@@ -745,17 +745,38 @@ pub(crate) fn complete(
     if matches!(prev_token, Some(Token::Break | Token::Continue)) {
         return (loop_name_items(&k, byte), word_start, byte);
     }
-    if prev_token == Some(&Token::Safe) {
-        return (
-            vec![
-                keyword("flex"),
-                keyword("bind"),
-                keyword("hold"),
-                keyword("region"),
-            ],
-            word_start,
-            byte,
-        );
+    if let (Some(q), Some(Token::Safe)) = (prev, prev_token) {
+        let before_safe = q.checked_sub(1).and_then(|b| k.token(b));
+        if before_safe == Some(&Token::Shared) {
+            return (
+                vec![keyword("flex"), keyword("bind"), keyword("read")],
+                word_start,
+                byte,
+            );
+        }
+        if matches!(before_safe, Some(Token::LParen | Token::Comma))
+            && matches!(k.token(k.line_start(q)), Some(Token::Task))
+        {
+            return (
+                vec![keyword("fixed&"), keyword("bind&")],
+                word_start,
+                byte,
+            );
+        }
+        if before_safe == Some(&Token::LBracket) {
+            // Fall through to type completion for `[safe <cursor>`.
+        } else {
+            return (
+                vec![
+                    keyword("flex"),
+                    keyword("bind"),
+                    keyword("hold"),
+                    keyword("region"),
+                ],
+                word_start,
+                byte,
+            );
+        }
     }
     if prev_token == Some(&Token::Amp)
         && matches!(
@@ -1084,7 +1105,8 @@ fn names_region_after(k: &Knowledge, q: usize) -> bool {
                 | Token::Hash
                 | Token::Int(_)
                 | Token::Caret
-                | Token::Maybe,
+                | Token::Maybe
+                | Token::Safe,
             ) => {}
             _ => return false,
         }
@@ -1192,7 +1214,7 @@ fn in_binding_names(k: &Knowledge, q: usize) -> bool {
     let line = k.line_start(q);
     matches!(
         k.token(line),
-        Some(Token::Fixed | Token::Flex | Token::Bind)
+        Some(Token::Fixed | Token::Flex | Token::Bind | Token::Hold | Token::Safe)
     ) && !(line..q).any(|p| k.token(p) == Some(&Token::Assign))
         && type_paren(k, q).is_none()
 }
@@ -1224,7 +1246,7 @@ fn starts_type(k: &Knowledge, q: usize) -> bool {
     while p > 0
         && matches!(
             k.token(p - 1),
-            Some(Token::Caret | Token::Maybe | Token::LBracket)
+            Some(Token::Caret | Token::Maybe | Token::Safe | Token::LBracket)
         )
     {
         p -= 1;
@@ -1589,7 +1611,12 @@ fn open_blocks_at(k: &Knowledge, byte: usize) -> Vec<(Block, usize)> {
                 }
             }
             Some(Token::Newline) => inline_braces = 0,
-            Some(Token::LBrace) if opens_block_of_lines(k, q) => blocks.push((Block::PlanB, q)),
+            Some(Token::LBrace)
+                if opens_block_of_lines(k, q)
+                    && q.checked_sub(1).and_then(|b| k.token(b)) != Some(&Token::Amp) =>
+            {
+                blocks.push((Block::PlanB, q))
+            }
             Some(Token::LBrace) => inline_braces += 1,
             Some(Token::RBrace) if inline_braces > 0 => inline_braces -= 1,
             // Closing a Plan B closes any unclosed blocks inside it.

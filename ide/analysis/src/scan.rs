@@ -1802,6 +1802,7 @@ enum ScopeKind {
 enum Brace {
     Literal(Option<String>),
     PlanB,
+    SafeBlock,
 }
 
 struct Classifier<'a> {
@@ -1855,7 +1856,6 @@ impl<'a> Classifier<'a> {
         let intro = match tokens.token(prev) {
             Some(Token::Fixed) => "safe fixed&",
             Some(Token::Bind) => "safe bind&",
-            Some(Token::Flex) => "safe&",
             _ => return None,
         };
         (tokens.token(p.checked_sub(3)?) == Some(&Token::Safe)).then_some(intro)
@@ -1955,8 +1955,8 @@ impl<'a> Classifier<'a> {
                     type_parens = 0;
                     type_angles = 0;
                     needs_word = false;
-                    // Shape literals are single-line, whereas Plan B blocks span lines.
-                    braces.retain(|brace| *brace == Brace::PlanB);
+                    // Shape literals are single-line, whereas Plan B and SafeBlock blocks span lines.
+                    braces.retain(|brace| matches!(*brace, Brace::PlanB | Brace::SafeBlock));
                 }
                 Token::Eof => {}
                 Token::Int(_) if p > 0 && tokens.token(p - 1) == Some(&Token::Dot) => {
@@ -2088,14 +2088,21 @@ impl<'a> Classifier<'a> {
                                 tokens.before(p)
                             ),
                             (Some(Token::Amp), Some(Token::LBrace | Token::LBracket))
-                        ) || (tokens.before(p) == Some(&Token::Comma)
-                            && (0..p).rev().find_map(|q| match tokens.token(q) {
-                                Some(Token::LBracket) => {
-                                    Some(q.checked_sub(1).and_then(|b| tokens.token(b)) == Some(&Token::Amp))
-                                }
-                                Some(Token::RBracket | Token::Newline) => Some(false),
-                                _ => None,
-                            }) == Some(true))) =>
+                        ) || (0..p).rev().find_map(|q| match tokens.token(q) {
+                            Some(Token::LBrace)
+                                if q.checked_sub(1).and_then(|b| tokens.token(b)) == Some(&Token::Amp) =>
+                            {
+                                let first_in_body = (q + 1..p).all(|k| tokens.token(k) == Some(&Token::Newline));
+                                Some(first_in_body)
+                            }
+                            Some(Token::LBracket)
+                                if q.checked_sub(1).and_then(|b| tokens.token(b)) == Some(&Token::Amp) =>
+                            {
+                                Some(matches!(tokens.before(p), Some(Token::LBracket | Token::Comma)))
+                            }
+                            Some(Token::RBrace | Token::RBracket) => Some(false),
+                            _ => None,
+                        }) == Some(true)) =>
                 {
                     self.push(range, TokenClass::Keyword, None);
                 }
@@ -2218,11 +2225,28 @@ impl<'a> Classifier<'a> {
                 }
                 Token::LBrace => {
                     self.push(range, TokenClass::Punctuation, None);
-                    let literal = matches!(tokens.token(p + 1), Some(Token::RBrace))
-                        || (tokens.ident(p + 1).is_some()
-                            && tokens.token(p + 2) == Some(&Token::Colon));
+                    let is_implicit_safe = tokens.before(p) == Some(&Token::Amp);
+                    let is_explicit_safe = !is_implicit_safe
+                        && tokens.before(p) == Some(&Token::RBracket)
+                        && (0..p).rev().find_map(|q| match tokens.token(q) {
+                            Some(Token::LBracket) => {
+                                Some(q.checked_sub(1).and_then(|b| tokens.token(b)) == Some(&Token::Amp))
+                            }
+                            Some(Token::LBrace | Token::RBrace | Token::Task | Token::Fi) => Some(false),
+                            _ => None,
+                        }) == Some(true);
+                    let literal = !is_implicit_safe
+                        && !is_explicit_safe
+                        && (matches!(tokens.token(p + 1), Some(Token::RBrace))
+                            || (tokens.ident(p + 1).is_some()
+                                && tokens.token(p + 2) == Some(&Token::Colon)));
                     if in_pattern {
                         braces.push(Brace::Literal(None));
+                    } else if is_implicit_safe || is_explicit_safe {
+                        braces.push(Brace::SafeBlock);
+                        if is_implicit_safe {
+                            self.open(ScopeKind::PlanB);
+                        }
                     } else if literal {
                         braces.push(Brace::Literal(tokens.literal_shape(p).map(str::to_string)));
                     } else {
@@ -2233,7 +2257,7 @@ impl<'a> Classifier<'a> {
                 }
                 Token::RBrace => {
                     self.push(range, TokenClass::Punctuation, None);
-                    if braces.pop() == Some(Brace::PlanB)
+                    if matches!(braces.pop(), Some(Brace::PlanB | Brace::SafeBlock))
                         && self
                             .scopes
                             .last()
@@ -2241,6 +2265,10 @@ impl<'a> Classifier<'a> {
                     {
                         self.close_scope(at);
                     }
+                }
+                Token::LBracket if tokens.before(p) == Some(&Token::Amp) => {
+                    self.push(range, TokenClass::Punctuation, None);
+                    self.open(ScopeKind::PlanB);
                 }
                 Token::LBracket if was_type => {
                     self.push(range, TokenClass::Punctuation, None);
@@ -2509,13 +2537,47 @@ impl<'a> Classifier<'a> {
                                     Some(Token::LParen | Token::Comma)
                                 ) => {}
                         Token::Safe => {}
-                        Token::Hold if tokens.before(p) == Some(&Token::Safe) => {
-                            declaring = Some("safe hold");
-                            declaring_list = Some("safe hold");
+                        Token::Hold => {
+                            let intro = if tokens.before(p) == Some(&Token::Safe) {
+                                "safe hold"
+                            } else {
+                                "hold"
+                            };
+                            declaring = Some(intro);
+                            declaring_list = Some(intro);
                         }
                         Token::Fixed | Token::Flex | Token::Bind => {
+                            let in_safe_targets = {
+                                let mut depth = 0usize;
+                                (0..p).rev().find_map(|q| match tokens.token(q) {
+                                    Some(Token::RBracket) => {
+                                        depth += 1;
+                                        None
+                                    }
+                                    Some(Token::LBracket) if depth > 0 => {
+                                        depth -= 1;
+                                        None
+                                    }
+                                    Some(Token::LBracket) => {
+                                        Some(q.checked_sub(1).and_then(|b| tokens.token(b)) == Some(&Token::Amp))
+                                    }
+                                    Some(Token::LBrace | Token::RBrace | Token::Task | Token::Fi) => Some(false),
+                                    _ => None,
+                                }) == Some(true)
+                            };
                             let reference = tokens.token(p + 1) == Some(&Token::Amp);
-                            if tokens.before(p) == Some(&Token::Safe) {
+                            if in_safe_targets && reference {
+                                let is_alias = tokens.ident(p + 2).is_some()
+                                    && tokens.token(p + 3) == Some(&Token::Assign);
+                                if is_alias {
+                                    let intro = match keyword {
+                                        Token::Fixed => "fixed&",
+                                        Token::Bind => "bind&",
+                                        _ => "flex&",
+                                    };
+                                    declaring = Some(intro);
+                                }
+                            } else if tokens.before(p) == Some(&Token::Safe) {
                                 if in_task_header
                                     && p.checked_sub(2)
                                         .and_then(|q| tokens.token(q))
@@ -3241,7 +3303,45 @@ impl<'a> Classifier<'a> {
             }
             _ => None,
         };
-        let from = joined
+        let safe_header_end = if matches!(intro, Some("flex&" | "bind&" | "fixed&")) {
+            let mut depth = 0usize;
+            let in_header = (0..p).rev().find_map(|q| match tokens.token(q) {
+                Some(Token::RBracket) => {
+                    depth += 1;
+                    None
+                }
+                Some(Token::LBracket) if depth > 0 => {
+                    depth -= 1;
+                    None
+                }
+                Some(Token::LBracket) => {
+                    Some(q.checked_sub(1).and_then(|b| tokens.token(b)) == Some(&Token::Amp))
+                }
+                Some(Token::LBrace | Token::RBrace | Token::Task | Token::Fi) => Some(false),
+                _ => None,
+            }) == Some(true);
+            if in_header {
+                let mut d = 0usize;
+                (p..tokens.len()).find(|&q| match tokens.token(q) {
+                    Some(Token::LBracket) => {
+                        d += 1;
+                        false
+                    }
+                    Some(Token::RBracket) if d > 0 => {
+                        d -= 1;
+                        false
+                    }
+                    Some(Token::RBracket) => true,
+                    _ => false,
+                })
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let from = safe_header_end
+            .or(joined)
             .or(item_end)
             .map_or(line_end, |end| tokens.range(end).end);
         let visible = from..tokens.source.len();

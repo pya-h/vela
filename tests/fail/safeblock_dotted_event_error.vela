@@ -1,0 +1,11 @@
+; error: 8:5: cannot attach synchronous 'event' hook to 'safe' binding 'box' in v1; use channels or actors for concurrent pub-sub
+shape Box
+    val: int
+fi
+
+task main()
+    safe flex box = Box { val: 1 }
+    event changed on box.val
+        show("changed")
+    fi
+fi

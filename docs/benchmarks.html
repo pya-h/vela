@@ -921,11 +921,11 @@
         <div class="radar-panel">
           <div class="panel-title-row" style="margin-bottom:0.35rem;">
             <div>
-              <div class="panel-title">9-Dimension Profile Radar</div>
+              <div class="panel-title">10-Dimension Profile Radar</div>
               <div class="panel-sub">Outer edge = 100% fastest / smallest in category</div>
             </div>
           </div>
-          <svg id="exec-radar" viewBox="0 0 340 310" width="100%" style="max-width:340px;" aria-label="9-axis language profile radar"></svg>
+          <svg id="exec-radar" viewBox="0 0 340 310" width="100%" style="max-width:340px;" aria-label="10-axis language profile radar"></svg>
           <div class="radar-legend" id="exec-radar-legend"></div>
         </div>
 
@@ -1343,7 +1343,7 @@ double* vela__place__23 = &amp;(*vela__at__slice__float(
     <section id="simulator">
       <h2><span class="sec-num">5</span>Interactive Optimization Impact Simulator</h2>
       <p>
-        Toggle any combination of the 12 improvements below to watch projected runtimes, HTTP RPS, Peak RSS, and Vela's 9-axis radar polygon update live against our measured C, Rust, Go, and Zig baselines.
+        Toggle any combination of the 12 improvements below to watch projected runtimes, HTTP RPS, Peak RSS, and Vela's 10-axis radar polygon update live against our measured C, Rust, Go, and Zig baselines.
       </p>
       <div class="callout warn">
         <strong>Modeling Transparency:</strong> Baseline values (0 boxes selected) are exact 5-run measurements from <code>benchmarks/RESULTS.md</code>. Selecting fixes computes engineering projections based on eliminating each verified bottleneck (for instance, replacing <code>pow()</code>, hoisting inner traps for AVX2, or switching kernel futex waits for user-space fiber swaps).

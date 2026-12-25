@@ -519,7 +519,7 @@ impl Generator {
                 g.capacity
             ));
             for stmt in &g.stmts {
-                if let StmtKind::Binding { names, .. } = &stmt.kind {
+                if let StmtKind::Binding { names, safe, .. } = &stmt.kind {
                     for bound in names {
                         let ty = bound.ty.as_ref().ok_or_else(|| {
                             Error::internal_at(
@@ -527,7 +527,14 @@ impl Generator {
                                 format!("global variable '{}' has no type", bound.name),
                             )
                         })?;
-                        self.w.line(&format!("static {} {};", c_type(ty), c_ident(&bound.name)));
+                        if *safe {
+                            let wrap_ty = Type::Safe(Box::new(ty.clone()));
+                            self.w
+                                .line(&format!("static {} {};", c_type(&wrap_ty), c_ident(&bound.name)));
+                            self.safe_vars.insert(bound.name.clone());
+                        } else {
+                            self.w.line(&format!("static {} {};", c_type(ty), c_ident(&bound.name)));
+                        }
                     }
                 }
             }
@@ -599,10 +606,19 @@ impl Generator {
             }
             if let Some(Item::GlobalRegion(g)) = items.iter().find(|i| matches!(i, Item::GlobalRegion(_))) {
                 for stmt in &g.stmts {
-                    if let StmtKind::Binding { names, init, .. } = &stmt.kind {
+                    if let StmtKind::Binding { names, safe, init, .. } = &stmt.kind {
                         let values = self.gen_value_list(names.len(), init, stmt.span)?;
                         for (bound, value) in names.iter().zip(values) {
-                            self.w.line(&format!("{} = {};", c_ident(&bound.name), value));
+                            if *safe {
+                                self.w.line(&format!(
+                                    "vela__rt__safelock_init(&{}.lock);",
+                                    c_ident(&bound.name)
+                                ));
+                                self.w
+                                    .line(&format!("{}.value = {};", c_ident(&bound.name), value));
+                            } else {
+                                self.w.line(&format!("{} = {};", c_ident(&bound.name), value));
+                            }
                         }
                     }
                 }
@@ -708,10 +724,19 @@ impl Generator {
             }
             if let Some(Item::GlobalRegion(g)) = items.iter().find(|i| matches!(i, Item::GlobalRegion(_))) {
                 for stmt in &g.stmts {
-                    if let StmtKind::Binding { names, init, .. } = &stmt.kind {
+                    if let StmtKind::Binding { names, safe, init, .. } = &stmt.kind {
                         let values = self.gen_value_list(names.len(), init, stmt.span)?;
                         for (bound, value) in names.iter().zip(values) {
-                            self.w.line(&format!("{} = {};", c_ident(&bound.name), value));
+                            if *safe {
+                                self.w.line(&format!(
+                                    "vela__rt__safelock_init(&{}.lock);",
+                                    c_ident(&bound.name)
+                                ));
+                                self.w
+                                    .line(&format!("{}.value = {};", c_ident(&bound.name), value));
+                            } else {
+                                self.w.line(&format!("{} = {};", c_ident(&bound.name), value));
+                            }
                         }
                     }
                 }
@@ -976,6 +1001,10 @@ impl Generator {
         for field in &fields {
             let value = if field.ty == Type::Region {
                 c_ident(&field.name)
+            } else if field.passing.is_safe() {
+                let mut var = Expr::new(ExprKind::Var(field.name.clone()), e.span);
+                var.ty = field.ty.ptr_inner().cloned();
+                format!("({})({})", c_type(&field.ty), self.gen_safe_wrapper_ptr(&var)?)
             } else if field.passing.is_ref() {
                 let mut var = Expr::new(ExprKind::Var(field.name.clone()), e.span);
                 var.ty = field.ty.ptr_inner().cloned();
@@ -1155,6 +1184,11 @@ impl Generator {
         self.results.clear();
         self.pointers.clear();
         self.hidden.clear();
+        self.safe_vars.clear();
+        self.safe_regions.clear();
+        self.block_safe_vars.clear();
+        self.block_safe_arrays.clear();
+        self.safe_cleanups.clear();
         self.task = format!("{}__step", actor_name);
 
         self.w.open(&format!("static void {}__step(void* vela__raw_ctx)", actor_name));
@@ -1189,9 +1223,11 @@ impl Generator {
                 ));
                 self.w.line(&format!("(void){};", c_ident(&param.name)));
             }
+            self.enter_block_for(&handler.body);
             for stmt in &handler.body {
                 self.gen_stmt(stmt)?;
             }
+            self.leave_block(&handler.body);
             self.w.line("break;");
             self.w.close();
         }
@@ -1282,6 +1318,11 @@ impl Generator {
         self.block_vars.clear();
         self.block_events.clear();
         self.active_events.clear();
+        self.safe_vars.clear();
+        self.safe_regions.clear();
+        self.block_safe_vars.clear();
+        self.block_safe_arrays.clear();
+        self.safe_cleanups.clear();
         // An in-task event takes its captured locals by pointer: regions as
         // the pointer itself (they are arrays), everything else by address.
         for (i, (name, ty, read_only)) in e.captures.iter().enumerate() {
@@ -2137,7 +2178,7 @@ impl Generator {
         for slice in shallow {
             let (ctype, items) = (c_type(slice), c_type(item_type(slice)));
             self.w.open(&format!(
-                "static {0} {1}(vela__rt__region* r, {0} s)",
+                "VELA__RT__MAYBE_UNUSED static {0} {1}(vela__rt__region* r, {0} s)",
                 ctype,
                 item_helper("copy", slice)
             ));
@@ -2283,38 +2324,23 @@ impl Generator {
             let Type::Array(items, count) = array else {
                 continue;
             };
-            let ctype = c_type(array);
-            if let Type::Safe(inner) = items.as_ref() {
-                self.w.open(&format!(
-                    "static {0} {1}({2} value)",
-                    ctype,
-                    item_helper("fill", array),
-                    c_type(inner)
-                ));
-                self.w.line(&format!("{} array;", ctype));
-                self.w
-                    .open(&format!("for (int64_t i = 0; i < INT64_C({}); i++)", count));
-                self.w
-                    .line("vela__rt__safelock_init(&array.items[i].lock);");
-                self.w.line("array.items[i].value = value;");
-                self.w.close();
-                self.w.line("return array;");
-                self.w.close();
-            } else {
-                self.w.open(&format!(
-                    "static {0} {1}({2} value)",
-                    ctype,
-                    item_helper("fill", array),
-                    c_type(items)
-                ));
-                self.w.line(&format!("{} array;", ctype));
-                self.w
-                    .open(&format!("for (int64_t i = 0; i < INT64_C({}); i++)", count));
-                self.w.line("array.items[i] = value;");
-                self.w.close();
-                self.w.line("return array;");
-                self.w.close();
+            if matches!(items.as_ref(), Type::Safe(_)) {
+                continue;
             }
+            let ctype = c_type(array);
+            self.w.open(&format!(
+                "static {0} {1}({2} value)",
+                ctype,
+                item_helper("fill", array),
+                c_type(items)
+            ));
+            self.w.line(&format!("{} array;", ctype));
+            self.w
+                .open(&format!("for (int64_t i = 0; i < INT64_C({}); i++)", count));
+            self.w.line("array.items[i] = value;");
+            self.w.close();
+            self.w.line("return array;");
+            self.w.close();
         }
         for (l, r) in &used.array_concat {
             let Type::Array(items, n) = l else { continue };
@@ -2969,7 +2995,7 @@ impl Generator {
         match ty {
             Type::Text(_) | Type::Ptr(..) | Type::Slice(..) | Type::Map(..) => true,
             Type::Named(name, _) => self.copied_through.contains(name),
-            Type::Maybe(inner) | Type::Array(inner, _) => self.needs_fix(inner),
+            Type::Maybe(inner) | Type::Array(inner, _) | Type::Safe(inner) => self.needs_fix(inner),
             Type::Or(value, error) => self.needs_fix(value) || self.needs_fix(error),
             Type::Tuple(items) => items.iter().any(|item| self.needs_fix(item)),
             _ => false,
@@ -2981,6 +3007,7 @@ impl Generator {
             Type::Ptr(inner, _)
             | Type::Slice(inner, _)
             | Type::Maybe(inner)
+            | Type::Safe(inner)
             | Type::Array(inner, _) => vec![(**inner).clone()],
             Type::Or(value, error) | Type::Map(value, error, _) => {
                 vec![(**value).clone(), (**error).clone()]
@@ -4311,6 +4338,9 @@ impl Generator {
                     ));
                     self.w.line(&format!("(void){};", c_ident(&field.name)));
                     self.pointers.insert(field.name.clone());
+                    if field.passing.is_safe() {
+                        self.safe_vars.insert(field.name.clone());
+                    }
                 } else {
                     self.w.line(&format!(
                         "{0}* {1} = &vela__block->{1};",
@@ -5112,10 +5142,16 @@ impl Generator {
             self.active_events.remove(&key);
         }
         for name in &safe_vars {
-            self.safe_vars.remove(name);
+            let still_outer = self.block_safe_vars.iter().any(|v| v.contains(name));
+            if !still_outer {
+                self.safe_vars.remove(name);
+            }
         }
         for region in &declared {
-            self.safe_regions.remove(region);
+            let still_outer = self.regions.iter().any(|v| v.contains(region));
+            if !still_outer {
+                self.safe_regions.remove(region);
+            }
         }
         if matches!(
             block.last().map(|stmt| &stmt.kind),
@@ -5341,6 +5377,74 @@ impl Generator {
                 }
             }
             StmtKind::Binding { names, safe, init, .. } => {
+                // Initialize `[safe T#N]` elements in-place to avoid copying live `pthread_rwlock_t`s by value.
+                if let ([bound], [init_expr]) = (names.as_slice(), init.as_slice())
+                    && bound.parts.is_empty()
+                    && bound.name != DISCARD
+                    && let Some(ty @ Type::Array(elem, count)) = bound.ty.as_ref()
+                    && matches!(elem.as_ref(), Type::Safe(_))
+                    && matches!(&init_expr.kind, ExprKind::Array(_) | ExprKind::Repeat { .. })
+                {
+                    let cname = c_ident(&bound.name);
+                    let items_ref = if *safe {
+                        let wrap_ty = Type::Safe(Box::new(ty.clone()));
+                        self.w.line(&format!("{} {};", c_type(&wrap_ty), cname));
+                        self.w
+                            .line(&format!("vela__rt__safelock_init(&{}.lock);", cname));
+                        self.safe_vars.insert(bound.name.clone());
+                        if let Some(vars) = self.block_safe_vars.last_mut() {
+                            vars.push(bound.name.clone());
+                        }
+                        if let Some(arrs) = self.block_safe_arrays.last_mut() {
+                            arrs.push((bound.name.clone(), *count, true));
+                        }
+                        format!("{}.value.items", cname)
+                    } else {
+                        self.w.line(&format!("{} {};", c_type(ty), cname));
+                        if let Some(arrs) = self.block_safe_arrays.last_mut() {
+                            arrs.push((bound.name.clone(), *count, false));
+                        }
+                        format!("{}.items", cname)
+                    };
+                    match &init_expr.kind {
+                        ExprKind::Array(elems) => {
+                            let operands: Vec<&Expr> = elems.iter().collect();
+                            let given = self.gen_operands(&operands)?;
+                            for (i, val) in given.iter().enumerate() {
+                                self.w.line(&format!(
+                                    "vela__rt__safelock_init(&{}[{}].lock);",
+                                    items_ref, i
+                                ));
+                                self.w.line(&format!("{}[{}].value = {};", items_ref, i, val));
+                            }
+                        }
+                        ExprKind::Repeat { value: item, .. } => {
+                            let val = self.gen_expr(item)?;
+                            let val_tmp = self.fresh_temp("sfill");
+                            let inner_ty = match elem.as_ref() {
+                                Type::Safe(inner) => inner.as_ref(),
+                                other => other,
+                            };
+                            self.w
+                                .line(&format!("{} {} = {};", c_type(inner_ty), val_tmp, val));
+                            self.w.open(&format!(
+                                "for (int64_t vela__si = 0; vela__si < INT64_C({}); vela__si++)",
+                                count
+                            ));
+                            self.w.line(&format!(
+                                "vela__rt__safelock_init(&{}[vela__si].lock);",
+                                items_ref
+                            ));
+                            self.w.line(&format!(
+                                "{}[vela__si].value = {};",
+                                items_ref, val_tmp
+                            ));
+                            self.w.close();
+                        }
+                        _ => {}
+                    }
+                    return Ok(());
+                }
                 let values = self.gen_value_list(names.len(), init, stmt.span)?;
                 for (i, (bound, value)) in names.iter().zip(values).enumerate() {
                     let ty = bound.ty.as_ref().ok_or_else(|| {
@@ -5530,10 +5634,19 @@ impl Generator {
                             && let Some(shape) = self.made_shape(rhs)
                         {
                             let cname = c_ident(name);
+                            let target_place = if self.safe_vars.contains(name) {
+                                if self.pointers.contains(name) {
+                                    format!("{}->value", cname)
+                                } else {
+                                    format!("{}.value", cname)
+                                }
+                            } else {
+                                cname
+                            };
                             self.gen_init_hooks(
                                 &shape,
-                                &format!("&({})", cname),
-                                &format!("({})", cname),
+                                &format!("&({})", target_place),
+                                &format!("({})", target_place),
                             )?;
                         }
                     }
@@ -5867,8 +5980,18 @@ impl Generator {
                     if !expr.is_empty() {
                         self.w.line(&format!("{};", expr));
                     }
+                    for group in self.safe_cleanups.clone().iter().rev() {
+                        for (reqs, count) in group.iter().rev() {
+                            self.w.line(&format!(
+                                "vela__rt__safeblock_leave({}, {});",
+                                reqs, count
+                            ));
+                        }
+                    }
                     self.gen_task_hooks(false);
+                    let saved_cleanups = std::mem::take(&mut self.safe_cleanups);
                     self.free_all_regions();
+                    self.safe_cleanups = saved_cleanups;
                     self.w.line("return;");
                     return Ok(());
                 }
@@ -5884,8 +6007,18 @@ impl Generator {
                     let result = self.fresh_temp("result");
                     self.w
                         .line(&format!("{} {} = {};", c_type(&self.ret), result, expr));
+                    for group in self.safe_cleanups.clone().iter().rev() {
+                        for (reqs, count) in group.iter().rev() {
+                            self.w.line(&format!(
+                                "vela__rt__safeblock_leave({}, {});",
+                                reqs, count
+                            ));
+                        }
+                    }
                     self.gen_task_hooks(false);
+                    let saved_cleanups = std::mem::take(&mut self.safe_cleanups);
                     self.free_all_regions();
+                    self.safe_cleanups = saved_cleanups;
                     self.w.line(&format!("return {};", result));
                 }
             }
@@ -6856,6 +6989,13 @@ impl Generator {
     fn address_of(&mut self, e: &Expr) -> Result<String> {
         match &e.kind {
             ExprKind::Var(name) if self.hidden.contains(name) => Ok(c_ident(name)),
+            ExprKind::Var(name) if self.safe_vars.contains(name) => {
+                if self.pointers.contains(name) {
+                    Ok(format!("&{}->value", c_ident(name)))
+                } else {
+                    Ok(format!("&{}.value", c_ident(name)))
+                }
+            }
             ExprKind::Var(name) => match self.renames.get(name) {
                 Some((param, _)) => Ok(param.clone()),
                 None => Ok(format!("&{}", c_ident(name))),
@@ -7435,6 +7575,13 @@ impl Generator {
             return Ok(taken);
         }
         let place = match &items.kind {
+            ExprKind::Var(name) if self.safe_vars.contains(name) => {
+                if self.pointers.contains(name) {
+                    format!("&{}->value", c_ident(name))
+                } else {
+                    format!("&{}.value", c_ident(name))
+                }
+            }
             ExprKind::Var(name) if self.pointers.contains(name) => c_ident(name),
             ExprKind::Var(name) => match self.renames.get(name) {
                 Some((param, false)) => param.clone(),
@@ -7680,19 +7827,6 @@ impl Generator {
     fn gen_array(&mut self, e: &Expr, values: &[Expr]) -> Result<String> {
         let operands: Vec<&Expr> = values.iter().collect();
         let given = self.gen_operands(&operands)?;
-        if let Type::Array(elem, _) = e.ty()?
-            && matches!(elem.as_ref(), Type::Safe(_))
-        {
-            let arr = self.fresh_temp("sarr");
-            self.w.line(&format!("{} {};", c_type(e.ty()?), arr));
-            for (i, val) in given.iter().enumerate() {
-                self.w
-                    .line(&format!("vela__rt__safelock_init(&{}.items[{}].lock);", arr, i));
-                self.w
-                    .line(&format!("{}.items[{}].value = {};", arr, i, val));
-            }
-            return Ok(arr);
-        }
         Ok(format!(
             "(({}){{ .items = {{ {} }} }})",
             c_type(e.ty()?),
@@ -8889,7 +9023,14 @@ impl Generator {
             ExprKind::Index(base, index) => match base.ty.as_ref() {
                 Some(Type::Array(..)) => {
                     let arr = self.gen_place(base)?;
-                    let idx = self.gen_index(place, base, index, Some(arr))?;
+                    let arr_ptr = self.fresh_temp("sbase");
+                    self.w.line(&format!(
+                        "{}* {} = &({});",
+                        c_type(base.ty()?),
+                        arr_ptr,
+                        arr
+                    ));
+                    let idx = self.gen_index(place, base, index, Some(format!("(*{})", arr_ptr)))?;
                     Ok(format!("&({})", idx))
                 }
                 Some(Type::Slice(..)) | Some(Type::Map(..)) => {
@@ -8960,34 +9101,41 @@ impl Generator {
             } else {
                 "false"
             };
-            let lock_ptr = match &lock.target {
-                ResolvedLockTarget::Var { name, .. } => {
+            let (lock_ptr, is_region) = match &lock.target {
+                ResolvedLockTarget::Var { name, .. } => (
                     if self.pointers.contains(name) {
                         format!("&{}->lock", c_ident(name))
                     } else {
                         format!("&{}.lock", c_ident(name))
-                    }
+                    },
+                    "false",
+                ),
+                ResolvedLockTarget::Shared { shape, field, .. } => (
+                    format!("&{}.lock", shared_name(shape, field)),
+                    "false",
+                ),
+                ResolvedLockTarget::Region { name } => {
+                    (format!("{}->lock", c_ident(name)), "true")
                 }
-                ResolvedLockTarget::Shared { shape, field, .. } => {
-                    format!("&{}.lock", shared_name(shape, field))
-                }
-                ResolvedLockTarget::Region { name } => format!("{}->lock", c_ident(name)),
-                ResolvedLockTarget::ExplicitTarget { index, .. } => explicit_ptrs
-                    .iter()
-                    .find(|(idx, ..)| idx == index)
-                    .map(|(_, sw_var, ..)| format!("&{}->lock", sw_var))
-                    .ok_or_else(|| {
-                        Error::internal_at(e.span, "missing Tier 2 safeblock target pointer")
-                    })?,
+                ResolvedLockTarget::ExplicitTarget { index, .. } => (
+                    explicit_ptrs
+                        .iter()
+                        .find(|(idx, ..)| idx == index)
+                        .map(|(_, sw_var, ..)| format!("&{}->lock", sw_var))
+                        .ok_or_else(|| {
+                            Error::internal_at(e.span, "missing Tier 2 safeblock target pointer")
+                        })?,
+                    "false",
+                ),
             };
-            req_inits.push(format!("{{ {}, {}, false }}", lock_ptr, write));
+            req_inits.push(format!("{{ {}, {}, false, {} }}", lock_ptr, write, is_region));
         }
 
         let out_var = if out_ty == Type::Nothing {
             String::new()
         } else {
             let tmp = self.fresh_temp("sb");
-            self.w.line(&format!("{} {};", c_type(&out_ty), tmp));
+            self.w.line(&format!("{} {} = {{ 0 }};", c_type(&out_ty), tmp));
             tmp
         };
 
@@ -9052,14 +9200,17 @@ impl Generator {
         let mut saved_aliases: Vec<(String, bool, bool, bool)> = Vec::new();
         for (_, sw_var, mode, alias, inner_ty) in &explicit_ptrs {
             if let Some(name) = alias {
-                let was_ptr = self.pointers.insert(name.clone());
+                let was_ptr = self.pointers.contains(name);
+                let was_const = self.const_vars.contains(name);
+                let was_safe = self.safe_vars.contains(name);
+                self.pointers.insert(name.clone());
                 let read_only = *mode == LockMode::Read;
-                let was_const = if read_only {
-                    self.const_vars.insert(name.clone())
+                if read_only {
+                    self.const_vars.insert(name.clone());
                 } else {
-                    self.const_vars.remove(name)
-                };
-                let was_safe = self.safe_vars.remove(name);
+                    self.const_vars.remove(name);
+                }
+                self.safe_vars.remove(name);
                 saved_aliases.push((name.clone(), was_ptr, was_const, was_safe));
                 let const_kw = if read_only { " const" } else { "" };
                 self.w.line(&format!(
@@ -9076,15 +9227,45 @@ impl Generator {
         let body_res = (|| -> Result<()> {
             if body_ty != Type::Nothing
                 && let Some((last, rest)) = sb.body.split_last()
-                && let StmtKind::Expr(last_expr) = &last.kind
             {
-                self.gen_statements(rest, &sb.body)?;
-                let val = self.gen_expr(last_expr)?;
-                if fallible {
-                    self.w.line(&format!("{}.ok = true;", out_var));
-                    self.w.line(&format!("{}.value = {};", out_var, val));
+                if let StmtKind::Expr(last_expr) = &last.kind {
+                    self.gen_statements(rest, &sb.body)?;
+                    let val = self.gen_expr(last_expr)?;
+                    if fallible {
+                        self.w.line(&format!("{}.ok = true;", out_var));
+                        self.w.line(&format!("{}.value = {};", out_var, val));
+                    } else {
+                        self.w.line(&format!("{} = {};", out_var, val));
+                    }
+                } else if check::gives_value(last) {
+                    self.gen_statements(rest, &sb.body)?;
+                    let dest = if fallible {
+                        self.w.line(&format!("{}.ok = true;", out_var));
+                        format!("{}.value", out_var)
+                    } else {
+                        out_var.clone()
+                    };
+                    match &last.kind {
+                        StmtKind::When(arms, else_b) => {
+                            self.gen_when(arms, else_b.as_deref(), Some(&dest))?;
+                        }
+                        StmtKind::Match(subject, cases) => {
+                            self.gen_match(subject, cases, Some(&dest))?;
+                        }
+                        _ => {
+                            self.gen_stmt(last)?;
+                        }
+                    }
                 } else {
-                    self.w.line(&format!("{} = {};", out_var, val));
+                    self.gen_statements(&sb.body, &sb.body)?;
+                    if fallible
+                        && !matches!(
+                            last.kind,
+                            StmtKind::Send(_) | StmtKind::Break(..) | StmtKind::Continue(_)
+                        )
+                    {
+                        self.w.line(&format!("{}.ok = true;", out_var));
+                    }
                 }
             } else {
                 self.gen_statements(&sb.body, &sb.body)?;
@@ -9103,7 +9284,9 @@ impl Generator {
         self.leave_block(&sb.body);
         self.w.close();
         for (name, was_ptr, was_const, was_safe) in saved_aliases.into_iter().rev() {
-            if !was_ptr {
+            if was_ptr {
+                self.pointers.insert(name.clone());
+            } else {
                 self.pointers.remove(&name);
             }
             if was_const {
@@ -9113,6 +9296,8 @@ impl Generator {
             }
             if was_safe {
                 self.safe_vars.insert(name);
+            } else {
+                self.safe_vars.remove(&name);
             }
         }
         body_res?;
@@ -9631,8 +9816,18 @@ impl Generator {
         let err_tmp = self.fresh_temp("err");
         self.w
             .line(&format!("{} {} = {};", c_type(err_task), err_tmp, err_val));
+        for group in self.safe_cleanups.clone().iter().rev() {
+            for (reqs, count) in group.iter().rev() {
+                self.w.line(&format!(
+                    "vela__rt__safeblock_leave({}, {});",
+                    reqs, count
+                ));
+            }
+        }
         self.gen_task_hooks(false);
+        let saved_cleanups = std::mem::take(&mut self.safe_cleanups);
         self.free_all_regions();
+        self.safe_cleanups = saved_cleanups;
         self.w.line(&format!(
             "return (({}){{ .ok = false, .error = {} }});",
             c_type(&ret),
@@ -11239,7 +11434,14 @@ impl UsedTypes {
                 if self.task_words.contains(&type_word(ty)) {
                     return;
                 }
-                task.params.iter().for_each(|param| self.add(param));
+                for (i, param) in task.params.iter().enumerate() {
+                    self.add(param);
+                    if let Some(Taken::Place(p)) = task.taken.get(i)
+                        && p.is_safe()
+                    {
+                        self.add(&Type::Safe(Box::new(param.clone())));
+                    }
+                }
                 self.add(&task.ret);
                 if self.task_words.insert(type_word(ty)) {
                     self.tasks.push(ty.clone());
@@ -11362,7 +11564,7 @@ impl UsedTypes {
         match &ty {
             _ if ty.is_numeric() => return,
             Type::Char | Type::Bool | Type::Text(_) | Type::Ptr(..) | Type::Task(_) => return,
-            Type::Maybe(inner) | Type::Array(inner, _) | Type::Slice(inner, _) => {
+            Type::Maybe(inner) | Type::Safe(inner) | Type::Array(inner, _) | Type::Slice(inner, _) => {
                 self.note_write(inner)
             }
             Type::Map(key, value, _) => {
@@ -11389,7 +11591,7 @@ impl UsedTypes {
         let ty = ty.without_regions();
         match &ty {
             Type::Slice(..) => note(&mut self.same, &ty),
-            Type::Maybe(inner) => self.note_same(inner),
+            Type::Maybe(inner) | Type::Safe(inner) => self.note_same(inner),
             Type::Named(name, _) if self.kinds.contains(name) => {
                 if self.same.contains(&ty) {
                     return;
@@ -11410,7 +11612,7 @@ impl UsedTypes {
             Type::Char | Type::Bool | Type::Text(_) | Type::Ptr(..) | Type::Task(_) => {}
             Type::Maybe(inner) if matches!(inner.as_ref(), Type::Ptr(..)) => {}
             _ if self.similar.contains(&ty) => {}
-            Type::Maybe(inner) | Type::Array(inner, _) | Type::Slice(inner, _) => {
+            Type::Maybe(inner) | Type::Safe(inner) | Type::Array(inner, _) | Type::Slice(inner, _) => {
                 note(&mut self.similar, &ty);
                 self.note_similar(inner);
             }
@@ -11682,7 +11884,10 @@ impl UsedTypes {
                     }
                     ExprKind::Array(values) if values.is_empty() => {}
                     ExprKind::Array(_) => {
-                        note(&mut self.slice_copy, slice);
+                        if !matches!(slice, Type::Slice(elem, _) if matches!(elem.as_ref(), Type::Safe(_)))
+                        {
+                            note(&mut self.slice_copy, slice);
+                        }
                         self.expr(value);
                     }
                     _ => {
@@ -11770,7 +11975,9 @@ impl UsedTypes {
                 self.expr(index);
             }
             ExprKind::Repeat { value, count } => {
-                if let Some(array) = &e.ty {
+                if let Some(array) = &e.ty
+                    && !matches!(array, Type::Array(elem, _) if matches!(elem.as_ref(), Type::Safe(_)))
+                {
                     note(&mut self.array_fill, array);
                 }
                 self.expr(value);

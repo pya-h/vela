@@ -1,0 +1,20 @@
+; Dynamic [safe int]@r slice in safe region r initialized from array literal.
+task bump(flex& xs: [safe int]@r, idx: int, delta: int)
+    &[flex& slot = &xs[idx]] {
+        slot += delta
+    }
+fi
+
+task main()
+    safe region r default
+    flex xs = new [safe int]([10, 20, 30]) at r
+    bump(&xs, 0, 5)
+    bump(&xs, 2, -5)
+    flex total = 0
+    each i in 0..3
+        &[fixed& s = &xs[i]] {
+            total += s
+        }
+    fi
+    show(total)
+fi

@@ -1,4 +1,17 @@
-; Bounded wait with after <ms> and Plan B LockError handling on both tiers.
+; Bounded wait with after <ms> and Plan B LockError handling:
+; - Real contention hitting TimedOut on both Tier 1 and Tier 2 via channel handshake
+; - Uncontended success after lock release
+; - Same-thread self-reentrancy caught cleanly via Plan B Poisoned
+include std/web { sleep_ms }
+
+task hold_lock(safe& counter: int, ready: Chan[int], hold_ms: int)
+    &[flex& counter] {
+        1 ->> ready
+        sleep_ms(hold_ms)
+        counter += 10
+    }
+fi
+
 task try_bump_explicit(safe& counter: int, wait_ms: int) -> bool ~ LockError
     fixed ok: bool = &[flex& counter, after wait_ms] {
         counter++
@@ -16,8 +29,8 @@ task try_bump_explicit(safe& counter: int, wait_ms: int) -> bool ~ LockError
     <- ok
 fi
 
-task try_bump_implicit(safe& counter: int) -> bool
-    fixed ok: bool = &{ after 50
+task try_bump_implicit(safe& counter: int, wait_ms: int) -> bool
+    fixed ok: bool = &{ after wait_ms
         counter++
         true
     } { failure err
@@ -33,12 +46,55 @@ task try_bump_implicit(safe& counter: int) -> bool
     <- ok
 fi
 
+task inner_reenter(safe& counter: int) -> bool
+    fixed ok: bool = &[flex& counter] {
+        counter++
+        true
+    } { failure err
+        match err
+        case TimedOut
+            <- false
+        case Cancelled
+            <- false
+        case Poisoned
+            <- true
+        fi
+    }
+    <- ok
+fi
+
 task main()
     safe flex counter: int = 0
+
+    ; Deterministic Tier 2 contention timeout
+    fixed ch1 = chan_new<int>(1)
+    fixed h1 = rush hold_lock(&counter, ch1, 120)
+    <<- ch1
+    fixed t2_timeout = not try_bump_explicit(&counter, 15) { failure err false }
+    <<- h1
+
+    ; Deterministic Tier 1 contention timeout
+    fixed ch2 = chan_new<int>(1)
+    fixed h2 = rush hold_lock(&counter, ch2, 120)
+    <<- ch2
+    fixed t1_timeout = not try_bump_implicit(&counter, 15)
+    <<- h2
+
+    ; Uncontended success after release
     fixed a = try_bump_explicit(&counter, 50) { failure err false }
-    fixed b = try_bump_implicit(&counter)
+    fixed b = try_bump_implicit(&counter, 50)
+
+    ; Same-thread self-reentrancy caught gracefully via Plan B Poisoned
+    fixed caught_poison = &{
+        counter += 0
+        inner_reenter(&counter)
+    }
+
     fixed val = &{ counter }
+    show(t2_timeout)
+    show(t1_timeout)
     show(a)
     show(b)
+    show(caught_poison)
     show(val)
 fi

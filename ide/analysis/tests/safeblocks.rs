@@ -123,6 +123,110 @@ fn safeblock_completions() {
     for want in ["TimedOut", "Cancelled", "Poisoned"] {
         assert!(var_labels.contains(&want.to_string()), "missing {} in {:?}", want, var_labels);
     }
+
+    let shared_safe = "shape S\n    shared safe ";
+    let shared_safe_labels: Vec<String> = Analysis::new(shared_safe)
+        .complete(shared_safe.len())
+        .items
+        .into_iter()
+        .map(|i| i.label)
+        .collect();
+    for want in ["flex", "bind", "read"] {
+        assert!(
+            shared_safe_labels.contains(&want.to_string()),
+            "missing {} in {:?}",
+            want,
+            shared_safe_labels
+        );
+    }
+    assert!(!shared_safe_labels.contains(&"hold".to_string()));
+    assert!(!shared_safe_labels.contains(&"region".to_string()));
+
+    let safe_param = "task f(safe ";
+    let safe_param_labels: Vec<String> = Analysis::new(safe_param)
+        .complete(safe_param.len())
+        .items
+        .into_iter()
+        .map(|i| i.label)
+        .collect();
+    for want in ["fixed&", "bind&"] {
+        assert!(
+            safe_param_labels.contains(&want.to_string()),
+            "missing {} in {:?}",
+            want,
+            safe_param_labels
+        );
+    }
+
+    let safe_elem = "task f(xs: [safe ";
+    let safe_elem_labels: Vec<String> = Analysis::new(safe_elem)
+        .complete(safe_elem.len())
+        .items
+        .into_iter()
+        .map(|i| i.label)
+        .collect();
+    assert!(
+        !safe_elem_labels.contains(&"hold".to_string()),
+        "got {:?}",
+        safe_elem_labels
+    );
+    assert!(
+        !safe_elem_labels.contains(&"region".to_string()),
+        "got {:?}",
+        safe_elem_labels
+    );
+}
+
+#[test]
+fn safeblock_alias_scoping_and_shorthand() {
+    let alias_src = "\
+task f(safe& x: int)
+    &[flex& dst = &x] {
+        dst++
+    }
+    &[flex& x, after 25] {
+        x++
+    }
+fi
+";
+    let a = Analysis::new(alias_src);
+    let dst_use = alias_src.find("dst++").unwrap();
+    let dst_hover = a.hover(dst_use).unwrap();
+    assert!(
+        dst_hover.code.contains("int"),
+        "expected int hover for alias dst, got {:?}",
+        dst_hover
+    );
+    let x_short = alias_src.find("flex& x, after").unwrap() + "flex& ".len();
+    let x_hover = a.hover(x_short).unwrap();
+    assert!(
+        x_hover.code.contains("safe& x"),
+        "expected safe& x hover for shorthand target, got {:?}",
+        x_hover
+    );
+
+    let multiline = "\
+task f(safe& x: int)
+    &{
+        after 50
+        x++
+    } { failure err
+        match err
+        case TimedOut
+        case Cancelled
+        case Poisoned
+        fi
+    }
+fi
+";
+    let m = Analysis::new(multiline);
+    let after_pos = multiline.find("after 50").unwrap();
+    let after_tok = m
+        .tokens()
+        .into_iter()
+        .find(|t| t.from == after_pos)
+        .unwrap();
+    assert_eq!(after_tok.class, vela_analysis::TokenClass::Keyword);
 }
 
 #[test]

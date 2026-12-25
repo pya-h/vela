@@ -1,0 +1,5 @@
+; error: 4:15: cannot move 'safe' value 'x' with 'own' because it owns a live lock
+task main()
+    safe flex x: int = 0
+    fixed y = own x
+fi

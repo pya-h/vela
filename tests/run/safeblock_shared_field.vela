@@ -1,10 +1,16 @@
-; Shape shared safe flex fields accessed safely across concurrent rush workers.
+; Shape shared safe flex, read, and bind fields across concurrent rush workers.
 shape Counter
     shared safe flex total: int = 0
+    shared safe read version: int = 1
+    shared safe bind tags: [int#4] = [1, 2, 3, 4]
     priv shared safe flex secret: int = 0
 
     shared bump_secret(delta: int)
         &{ Counter.secret += delta }
+    fi
+
+    shared bump_version()
+        &{ Counter.version += 1 }
     fi
 
     shared get_secret() -> int
@@ -26,7 +32,15 @@ task main()
     <<- r1
     <<- r2
     <<- r3
+    Counter.bump_version()
+    &[bind& t = &Counter.tags] {
+        t[0] = 7
+    }
     fixed total = &{ Counter.total }
+    fixed ver = &{ Counter.version }
+    fixed tag_val = &{ Counter.tags[0] }
     show(total)
     show(Counter.get_secret())
+    show(ver)
+    show(tag_val)
 fi

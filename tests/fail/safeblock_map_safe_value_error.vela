@@ -1,0 +1,6 @@
+; error: 4:13: cannot store 'safe' elements inside a map because map resizing relocates entries and live locks; wrap the whole map as 'safe bind m: [K: V]@r' or use '[safe T#N]' / '[safe T]@r'
+task main()
+    safe region r default
+    flex m: [text: safe int]@r = new [text: safe int]() at r
+    show(m.len)
+fi

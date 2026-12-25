@@ -616,6 +616,15 @@ impl Checked {
                 if let SafeTier::Explicit(targets) = &sb.tier {
                     for target in targets {
                         self.expr(&target.place, kinds);
+                        if let Some((_, alias_span)) = &target.name
+                            && let Some(ty) = &target.place.ty
+                        {
+                            let inner_ty = match ty {
+                                Type::Safe(inner) => (**inner).clone(),
+                                other => other.clone(),
+                            };
+                            self.declare(*alias_span, inner_ty);
+                        }
                     }
                 }
                 if let Some(ms) = &sb.timeout_ms {

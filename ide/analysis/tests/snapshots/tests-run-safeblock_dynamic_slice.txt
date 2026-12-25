@@ -1,0 +1,38 @@
+  1 | ; Dynamic [safe int]@r slice in safe region r initialized from array literal.
+    | comment:; Dynamic [safe int]@r slice in safe region r initialized from array literal.
+  2 | task bump(flex& xs: [safe int]@r, idx: int, delta: int)
+    | keyword:task  task:bump  punctuation:(  keyword:flex  keyword:&  parameter:xs  punctuation::  punctuation:[  keyword:safe  type-builtin:int  punctuation:]  operator:@  region:r  punctuation:,  parameter:idx  punctuation::  type-builtin:int  punctuation:,  parameter:delta  punctuation::  type-builtin:int  punctuation:)
+  3 |     &[flex& slot = &xs[idx]] {
+    | operator:&  punctuation:[  keyword:flex  keyword:&  variable:slot  operator:=  operator:&  parameter:xs  punctuation:[  parameter:idx  punctuation:]  punctuation:]  punctuation:{
+  4 |         slot += delta
+    | variable:slot  operator:+=  parameter:delta
+  5 |     }
+    | punctuation:}
+  6 | fi
+    | keyword:fi
+  8 | task main()
+    | keyword:task  task:main  punctuation:(  punctuation:)
+  9 |     safe region r default
+    | keyword:safe  keyword:region  region:r  keyword:default
+ 10 |     flex xs = new [safe int]([10, 20, 30]) at r
+    | keyword:flex  variable:xs  operator:=  keyword:new  punctuation:[  keyword:safe  type-builtin:int  punctuation:]  punctuation:(  punctuation:[  number:10  punctuation:,  number:20  punctuation:,  number:30  punctuation:]  punctuation:)  keyword:at  region:r
+ 11 |     bump(&xs, 0, 5)
+    | task:bump  punctuation:(  operator:&  variable:xs  punctuation:,  number:0  punctuation:,  number:5  punctuation:)
+ 12 |     bump(&xs, 2, -5)
+    | task:bump  punctuation:(  operator:&  variable:xs  punctuation:,  number:2  punctuation:,  operator:-  number:5  punctuation:)
+ 13 |     flex total = 0
+    | keyword:flex  variable:total  operator:=  number:0
+ 14 |     each i in 0..3
+    | keyword:each  variable:i  keyword:in  number:0  operator:..  number:3
+ 15 |         &[fixed& s = &xs[i]] {
+    | operator:&  punctuation:[  keyword:fixed  keyword:&  variable:s  operator:=  operator:&  variable:xs  punctuation:[  variable:i  punctuation:]  punctuation:]  punctuation:{
+ 16 |             total += s
+    | variable:total  operator:+=  variable:s
+ 17 |         }
+    | punctuation:}
+ 18 |     fi
+    | keyword:fi
+ 19 |     show(total)
+    | builtin-fn:show  punctuation:(  variable:total  punctuation:)
+ 20 | fi
+    | keyword:fi

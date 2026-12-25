@@ -1,0 +1,6 @@
+; error: 4:15: cannot place mutable 'safe' container in non-safe region 'r'; declare 'safe region r' so concurrent allocations are synchronized
+task main()
+    region r default
+    safe flex s: text@r = "hi".copy() at r
+    &{ show(s) }
+fi

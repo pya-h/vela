@@ -1664,6 +1664,10 @@ fn expand_aliases(
                 .collect::<Result<_>>()?,
         ),
         Type::Task(t) => Type::Task(Box::new(task(t, stack, unplaced)?)),
+        Type::Chan(inner) => Type::Chan(Box::new(each(inner, stack, unplaced)?)),
+        Type::Commitment(inner) => Type::Commitment(Box::new(each(inner, stack, unplaced)?)),
+        Type::Own(inner) => Type::Own(Box::new(each(inner, stack, unplaced)?)),
+        Type::Actor(inner) => Type::Actor(Box::new(each(inner, stack, unplaced)?)),
         Type::Closure(closure) => Type::Closure(Box::new(ClosureType {
             task: task(&closure.task, stack, unplaced)?,
             region: closure.region.clone(),
@@ -2831,6 +2835,12 @@ impl Resolver<'_> {
                 region.clone(),
             ),
             Type::Task(t) => Type::Task(Box::new(task(t)?)),
+            Type::Chan(inner) => Type::Chan(Box::new(self.names_in(inner, span)?)),
+            Type::Commitment(inner) => Type::Commitment(Box::new(self.names_in(inner, span)?)),
+            Type::Own(inner) => Type::Own(Box::new(self.names_in(inner, span)?)),
+            Type::Actor(inner) => {
+                Type::Actor(Box::new(self.names_in(inner, span)?))
+            }
             Type::Closure(closure) => Type::Closure(Box::new(ClosureType {
                 task: task(&closure.task)?,
                 region: closure.region.clone(),
