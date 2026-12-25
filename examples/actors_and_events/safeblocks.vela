@@ -1,0 +1,125 @@
+; SafeBlocks: Two-tier automatic mutex & rwlock synchronization.
+; - Tier 1 (&{ ... }) automatically infers, sorts, and acquires locks across safe values.
+; - Tier 2 (&[...] { ... }) explicitly binds read (fixed&) or write (flex&) stripes for peak scaling.
+; - Bounded waits (after <ms>) integrate with Plan B { failure err ... } error handling.
+
+shape Account
+    id: int
+    balance: int
+fi
+
+; Tier 1: compiler infers locks for from & to, sorts them by address (deadlock-free),
+; deduplicates self-transfers, and releases them on every exit path including early <-.
+task transfer(safe& from: Account, safe& to: Account, amount: int) -> bool
+    &{
+        when from.balance < amount
+            <- false
+        fi
+        from.balance -= amount
+        to.balance += amount
+        <- true
+    }
+fi
+
+; Tier 2: explicit per-stripe write lock on a single bucket in [safe int#8].
+task bump_stripe(safe& buckets: [safe int#8], idx: int, delta: int)
+    &[flex& slot = &buckets[idx]] {
+        slot += delta
+    }
+fi
+
+; Tier 2: explicit concurrent read lock on a shared lookup table.
+task lookup_rate(safe fixed& rates: [int#4], tier: int) -> int
+    &[fixed& view = &rates] {
+        <- view[tier]
+    }
+fi
+
+; Bounded wait with Plan B LockError recovery.
+task try_increment(safe& counter: int, wait_ms: int) -> bool
+    fixed ok: bool = &[flex& counter, after wait_ms] {
+        counter++
+        true
+    } { failure err
+        match err
+        case TimedOut
+            <- false
+        case Cancelled
+            <- false
+        case Poisoned
+            <- false
+        fi
+    }
+    <- ok
+fi
+
+task worker_transfers(safe& a: Account, safe& b: Account, rounds: int)
+    each i in 0..rounds
+        transfer(&a, &b, 1)
+    fi
+fi
+
+task worker_stripes(safe& buckets: [safe int#8], seed: int)
+    flex idx = seed
+    each step in 0..50
+        fixed dst = (idx + 3) % 8
+        &[flex& src = &buckets[idx], flex& tgt = &buckets[dst]] {
+            src -= 1
+            tgt += 1
+        }
+        idx = (idx + 5) % 8
+    fi
+fi
+
+task main()
+    ; 1. Tier 1 counter + deadlock-free transfers (opposite order + self-transfer)
+    safe flex counter: int = 0
+    safe flex checking = Account { id: 1, balance: 500 }
+    safe flex savings = Account { id: 2, balance: 500 }
+
+    fixed self_ok = transfer(&checking, &checking, 50)
+    fixed overdraw = transfer(&checking, &savings, 9999)
+
+    fixed t1 = rush worker_transfers(&checking, &savings, 100)
+    fixed t2 = rush worker_transfers(&savings, &checking, 100)
+    <<- t1
+    <<- t2
+
+    fixed bank_total = &{ checking.balance + savings.balance }
+    show("self transfer ok: ", self_ok)
+    show("overdraw blocked: ", not overdraw)
+    show("bank total conserved: ", bank_total)
+
+    ; 2. Tier 2 sharded stripes [safe int#8]
+    safe flex buckets: [safe int#8] = [100, 100, 100, 100, 100, 100, 100, 100]
+    bump_stripe(&buckets, 0, 25)
+    bump_stripe(&buckets, 7, -25)
+
+    fixed s1 = rush worker_stripes(&buckets, 0)
+    fixed s2 = rush worker_stripes(&buckets, 1)
+    fixed s3 = rush worker_stripes(&buckets, 4)
+    <<- s1
+    <<- s2
+    <<- s3
+
+    flex stripe_total = 0
+    each i in 0..8
+        &[fixed& slot = &buckets[i]] {
+            stripe_total += slot
+        }
+    fi
+    show("stripe total conserved: ", stripe_total)
+
+    ; 3. Tier 2 concurrent read lookup
+    safe flex rates: [int#4] = [10, 25, 40, 55]
+    fixed r1 = rush lookup_rate(&rates, 1)
+    fixed r2 = rush lookup_rate(&rates, 2)
+    fixed r3 = rush lookup_rate(&rates, 3)
+    show("rate sum: ", (<<- r1) + (<<- r2) + (<<- r3))
+
+    ; 4. Bounded wait with Plan B LockError handling
+    fixed bumped = try_increment(&counter, 50)
+    fixed final_count = &{ counter }
+    show("bounded increment ok: ", bumped)
+    show("final counter: ", final_count)
+fi

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Vela Performance & Resource Benchmark Suite
-Compares Vela against C, Rust, Go, and Zig across 9 distinct runtime & web workloads.
+Compares Vela against C, Rust, Go, and Zig across 10 distinct runtime & web workloads.
 Generates both RESULTS.md and an interactive RESULTS.html web dashboard with live code previews.
 """
 
@@ -1773,6 +1773,124 @@ fi""",
     return (long)trace;
 }""",
     },
+    "10_safeblock": {
+        "go": """if srcIdx == dstIdx {
+	ledger[srcIdx].mu.Lock()
+	if ledger[srcIdx].balance >= amt {
+		ledger[srcIdx].txCount += 2
+	}
+	ledger[srcIdx].mu.Unlock()
+} else {
+	first, second := srcIdx, dstIdx
+	if second < first {
+		first, second = second, first
+	}
+	ledger[first].mu.Lock()
+	ledger[second].mu.Lock()
+	if ledger[srcIdx].balance >= amt {
+		ledger[srcIdx].balance -= amt
+		ledger[dstIdx].balance += amt
+		ledger[srcIdx].txCount++
+		ledger[dstIdx].txCount++
+	}
+	ledger[second].mu.Unlock()
+	ledger[first].mu.Unlock()
+}
+// Read path (80%):
+ledger[srcIdx].mu.RLock()
+checksum += ledger[srcIdx].balance
+ledger[srcIdx].mu.RUnlock()""",
+        "vela": """when op == 0
+    &[flex& src = &ledger[src_idx], flex& dst = &ledger[dst_idx]] {
+        when src.balance >= amt
+            src.balance -= amt
+            dst.balance += amt
+            src.tx_count += 1
+            dst.tx_count += 1
+        fi
+    }
+else
+    &[fixed& acc = &ledger[src_idx]] {
+        checksum += acc.balance
+    }
+    reads += 1
+fi""",
+        "rust": """if src_idx == dst_idx {
+    let mut src = shared[src_idx].write().unwrap();
+    if src.balance >= amt {
+        src.tx_count += 2;
+    }
+} else if src_idx < dst_idx {
+    let mut src = shared[src_idx].write().unwrap();
+    let mut dst = shared[dst_idx].write().unwrap();
+    if src.balance >= amt {
+        src.balance -= amt;
+        dst.balance += amt;
+        src.tx_count += 1;
+        dst.tx_count += 1;
+    }
+} else {
+    let mut dst = shared[dst_idx].write().unwrap();
+    let mut src = shared[src_idx].write().unwrap();
+    if src.balance >= amt {
+        src.balance -= amt;
+        dst.balance += amt;
+        src.tx_count += 1;
+        dst.tx_count += 1;
+    }
+}
+// Read path (80%):
+let acc = shared[src_idx].read().unwrap();
+checksum += acc.balance;""",
+        "zig": """if (src_idx == dst_idx) {
+    _ = pthread_rwlock_wrlock(&ledger[src_idx].lock);
+    if (ledger[src_idx].balance >= amt) {
+        ledger[src_idx].tx_count += 2;
+    }
+    _ = pthread_rwlock_unlock(&ledger[src_idx].lock);
+} else {
+    const first = if (src_idx < dst_idx) src_idx else dst_idx;
+    const second = if (src_idx < dst_idx) dst_idx else src_idx;
+    _ = pthread_rwlock_wrlock(&ledger[first].lock);
+    _ = pthread_rwlock_wrlock(&ledger[second].lock);
+    if (ledger[src_idx].balance >= amt) {
+        ledger[src_idx].balance -= amt;
+        ledger[dst_idx].balance += amt;
+        ledger[src_idx].tx_count += 1;
+        ledger[dst_idx].tx_count += 1;
+    }
+    _ = pthread_rwlock_unlock(&ledger[second].lock);
+    _ = pthread_rwlock_unlock(&ledger[first].lock);
+}
+// Read path (80%):
+_ = pthread_rwlock_rdlock(&ledger[src_idx].lock);
+checksum += ledger[src_idx].balance;
+_ = pthread_rwlock_unlock(&ledger[src_idx].lock);""",
+        "c": """if (src_idx == dst_idx) {
+    pthread_rwlock_wrlock(&ledger[src_idx].lock);
+    if (ledger[src_idx].balance >= amt) {
+        ledger[src_idx].tx_count += 2;
+    }
+    pthread_rwlock_unlock(&ledger[src_idx].lock);
+} else {
+    int64_t first = src_idx < dst_idx ? src_idx : dst_idx;
+    int64_t second = src_idx < dst_idx ? dst_idx : src_idx;
+    pthread_rwlock_wrlock(&ledger[first].lock);
+    pthread_rwlock_wrlock(&ledger[second].lock);
+    if (ledger[src_idx].balance >= amt) {
+        ledger[src_idx].balance -= amt;
+        ledger[dst_idx].balance += amt;
+        ledger[src_idx].tx_count += 1;
+        ledger[dst_idx].tx_count += 1;
+    }
+    pthread_rwlock_unlock(&ledger[second].lock);
+    pthread_rwlock_unlock(&ledger[first].lock);
+}
+// Read path (80%):
+pthread_rwlock_rdlock(&ledger[src_idx].lock);
+checksum += ledger[src_idx].balance;
+pthread_rwlock_unlock(&ledger[src_idx].lock);""",
+    },
 }
 
 BENCHMARKS = [
@@ -1913,6 +2031,21 @@ BENCHMARKS = [
             "vela": "matmul.vela",
         },
         "snippets": SNIPPETS["09_matmul"],
+    },
+    {
+        "id": "10_safeblock",
+        "name": "Sharded Ledger (SafeBlocks)",
+        "category": "Fine-Grained R/W Locking",
+        "kind": "batch",
+        "desc": "256 sharded rwlock accounts across 4 workers (500k ops: 80% parallel reads, 20% deadlock-free sorted transfers)",
+        "files": {
+            "c": "ledger.c",
+            "rust": "ledger.rs",
+            "go": "ledger.go",
+            "zig": "ledger.zig",
+            "vela": "ledger.vela",
+        },
+        "snippets": SNIPPETS["10_safeblock"],
     },
 ]
 
@@ -2366,7 +2499,7 @@ def generate_html_report(all_results: dict, runs: int, warmup: int, report_path:
     <header>
       <div>
         <h1>Vela Performance Dashboard <span class="badge">Vela vs C, Rust, Go, Zig</span></h1>
-        <div class="subtitle">Cross-language runtime, memory, concurrency, compilation, and HTTP throughput metrics ({runs} timed runs, {warmup} warmups across 9 benchmarks).</div>
+        <div class="subtitle">Cross-language runtime, memory, concurrency, compilation, and HTTP throughput metrics ({runs} timed runs, {warmup} warmups across 10 benchmarks).</div>
       </div>
       <div>
         <span class="badge" style="background: rgba(59, 130, 246, 0.15); color: #60a5fa; border-color: #3b82f6;">Automated Output Parity Checked</span>
@@ -2549,6 +2682,25 @@ def generate_html_report(all_results: dict, runs: int, warmup: int, report_path:
         }}
       }}
 
+      // 6. Sharded Ledger (SafeBlocks) winner
+      if (DATA['10_safeblock']) {{
+        const res = DATA['10_safeblock'].results;
+        const sorted = Object.entries(res).sort((a, b) => a[1].median - b[1].median);
+        if (sorted.length > 0) {{
+          const [wLang, wStats] = sorted[0];
+          const velaStats = res['vela'];
+          const sub = velaStats && wLang !== 'vela'
+            ? `Vela Tier 2: ${{formatTime(velaStats.median)}} (${{(velaStats.median / wStats.median).toFixed(2)}}x)`
+            : `500k sharded R/W lock ops`;
+          cards.push({{
+            label: "Sharded R/W Locking Winner",
+            val: `${{LABELS[wLang]}} (${{formatTime(wStats.median)}})`,
+            sub,
+            color: COLORS[wLang]
+          }});
+        }}
+      }}
+
       // 6. Average binary size leader
       const langSizes = {{}};
       for (const bData of Object.values(DATA)) {{
@@ -2593,6 +2745,7 @@ def generate_html_report(all_results: dict, runs: int, warmup: int, report_path:
         {{ key: '07_web_server', label: 'Web RPS', extract: r => r.rps || (1 / r.median) }},
         {{ key: '08_nbody', label: 'Vector Math', extract: r => 1 / r.median }},
         {{ key: '09_matmul', label: 'Cache Locality', extract: r => 1 / r.median }},
+        {{ key: '10_safeblock', label: 'Lock Scaling', extract: r => 1 / r.median }},
       ].filter(a => DATA[a.key]);
 
       const langs = ['vela', 'c', 'rust', 'go', 'zig'].filter(l =>
@@ -2864,7 +3017,7 @@ def main():
         )
 
     print("=" * 84)
-    print(" Vela Comparative Benchmark Suite (9 Workloads x 5 Languages)")
+    print(" Vela Comparative Benchmark Suite (10 Workloads x 5 Languages)")
     print("=" * 84)
     print(f"Vela:    {tools['vela'] or 'not found'}")
     print(f"C (GCC): {tools['cc'] or 'not found'}")
@@ -2976,7 +3129,7 @@ def main():
     with open(report_path_md, "w", encoding="utf-8") as f:
         f.write("# Vela Benchmark Results\n\n")
         f.write(
-            "Comparison between **Vela**, **C (GCC -O3)**, **Rust (opt-level=3, LTO)**, **Go (1.26)**, and **Zig (ReleaseFast)** across 9 comprehensive workloads.\n\n"
+            "Comparison between **Vela**, **C (GCC -O3)**, **Rust (opt-level=3, LTO)**, **Go (1.26)**, and **Zig (ReleaseFast)** across 10 comprehensive workloads.\n\n"
         )
         f.write(
             f"* Runs: {args.runs} (Warmup: {args.warmup}) | Direct timing via `time.perf_counter()`; Peak RSS via GNU `time -v` / `/proc/pid/status` `VmHWM`. All binaries stripped.\n\n"

@@ -1,0 +1,218 @@
+  1 | ; SafeBlocks: Two-tier automatic mutex & rwlock synchronization.
+    | comment:; SafeBlocks: Two-tier automatic mutex & rwlock synchronization.
+  2 | ; - Tier 1 (&{ ... }) automatically infers, sorts, and acquires locks across safe values.
+    | comment:; - Tier 1 (&{ ... }) automatically infers, sorts, and acquires locks across safe values.
+  3 | ; - Tier 2 (&[...] { ... }) explicitly binds read (fixed&) or write (flex&) stripes for peak scaling.
+    | comment:; - Tier 2 (&[...] { ... }) explicitly binds read (fixed&) or write (flex&) stripes for peak scaling.
+  4 | ; - Bounded waits (after <ms>) integrate with Plan B { failure err ... } error handling.
+    | comment:; - Bounded waits (after <ms>) integrate with Plan B { failure err ... } error handling.
+  6 | shape Account
+    | keyword:shape  type:Account
+  7 |     id: int
+    | field:id  punctuation::  type-builtin:int
+  8 |     balance: int
+    | field:balance  punctuation::  type-builtin:int
+  9 | fi
+    | keyword:fi
+ 11 | ; Tier 1: compiler infers locks for from & to, sorts them by address (deadlock-free),
+    | comment:; Tier 1: compiler infers locks for from & to, sorts them by address (deadlock-free),
+ 12 | ; deduplicates self-transfers, and releases them on every exit path including early <-.
+    | comment:; deduplicates self-transfers, and releases them on every exit path including early <-.
+ 13 | task transfer(safe& from: Account, safe& to: Account, amount: int) -> bool
+    | keyword:task  task:transfer  punctuation:(  keyword:safe  keyword:&  parameter:from  punctuation::  type:Account  punctuation:,  keyword:safe  keyword:&  parameter:to  punctuation::  type:Account  punctuation:,  parameter:amount  punctuation::  type-builtin:int  punctuation:)  operator:->  type-builtin:bool
+ 14 |     &{
+    | operator:&  punctuation:{
+ 15 |         when from.balance < amount
+    | keyword:when  parameter:from  punctuation:.  field:balance  operator:<  parameter:amount
+ 16 |             <- false
+    | keyword:<-  keyword:false
+ 17 |         fi
+    | keyword:fi
+ 18 |         from.balance -= amount
+    | parameter:from  punctuation:.  field:balance  operator:-=  parameter:amount
+ 19 |         to.balance += amount
+    | parameter:to  punctuation:.  field:balance  operator:+=  parameter:amount
+ 20 |         <- true
+    | keyword:<-  keyword:true
+ 21 |     }
+    | punctuation:}
+ 22 | fi
+    | keyword:fi
+ 24 | ; Tier 2: explicit per-stripe write lock on a single bucket in [safe int#8].
+    | comment:; Tier 2: explicit per-stripe write lock on a single bucket in [safe int#8].
+ 25 | task bump_stripe(safe& buckets: [safe int#8], idx: int, delta: int)
+    | keyword:task  task:bump_stripe  punctuation:(  keyword:safe  keyword:&  parameter:buckets  punctuation::  punctuation:[  keyword:safe  type-builtin:int  punctuation:#  number:8  punctuation:]  punctuation:,  parameter:idx  punctuation::  type-builtin:int  punctuation:,  parameter:delta  punctuation::  type-builtin:int  punctuation:)
+ 26 |     &[flex& slot = &buckets[idx]] {
+    | operator:&  punctuation:[  keyword:flex  keyword:&  variable:slot  operator:=  operator:&  parameter:buckets  punctuation:[  parameter:idx  punctuation:]  punctuation:]  punctuation:{
+ 27 |         slot += delta
+    | variable:slot  operator:+=  parameter:delta
+ 28 |     }
+    | punctuation:}
+ 29 | fi
+    | keyword:fi
+ 31 | ; Tier 2: explicit concurrent read lock on a shared lookup table.
+    | comment:; Tier 2: explicit concurrent read lock on a shared lookup table.
+ 32 | task lookup_rate(safe fixed& rates: [int#4], tier: int) -> int
+    | keyword:task  task:lookup_rate  punctuation:(  keyword:safe  keyword:fixed  keyword:&  parameter:rates  punctuation::  punctuation:[  type-builtin:int  punctuation:#  number:4  punctuation:]  punctuation:,  parameter:tier  punctuation::  type-builtin:int  punctuation:)  operator:->  type-builtin:int
+ 33 |     &[fixed& view = &rates] {
+    | operator:&  punctuation:[  keyword:fixed  keyword:&  variable:view  operator:=  operator:&  parameter:rates  punctuation:]  punctuation:{
+ 34 |         <- view[tier]
+    | keyword:<-  variable:view  punctuation:[  parameter:tier  punctuation:]
+ 35 |     }
+    | punctuation:}
+ 36 | fi
+    | keyword:fi
+ 38 | ; Bounded wait with Plan B LockError recovery.
+    | comment:; Bounded wait with Plan B LockError recovery.
+ 39 | task try_increment(safe& counter: int, wait_ms: int) -> bool
+    | keyword:task  task:try_increment  punctuation:(  keyword:safe  keyword:&  parameter:counter  punctuation::  type-builtin:int  punctuation:,  parameter:wait_ms  punctuation::  type-builtin:int  punctuation:)  operator:->  type-builtin:bool
+ 40 |     fixed ok: bool = &[flex& counter, after wait_ms] {
+    | keyword:fixed  variable:ok  punctuation::  type-builtin:bool  operator:=  operator:&  punctuation:[  keyword:flex  keyword:&  variable:counter  punctuation:,  keyword:after  parameter:wait_ms  punctuation:]  punctuation:{
+ 41 |         counter++
+    | parameter:counter  operator:++
+ 42 |         true
+    | keyword:true
+ 43 |     } { failure err
+    | punctuation:}  punctuation:{  keyword:failure  variable:err
+ 44 |         match err
+    | keyword:match  variable:err
+ 45 |         case TimedOut
+    | keyword:case  variant:TimedOut
+ 46 |             <- false
+    | keyword:<-  keyword:false
+ 47 |         case Cancelled
+    | keyword:case  variant:Cancelled
+ 48 |             <- false
+    | keyword:<-  keyword:false
+ 49 |         case Poisoned
+    | keyword:case  variant:Poisoned
+ 50 |             <- false
+    | keyword:<-  keyword:false
+ 51 |         fi
+    | keyword:fi
+ 52 |     }
+    | punctuation:}
+ 53 |     <- ok
+    | keyword:<-  variable:ok
+ 54 | fi
+    | keyword:fi
+ 56 | task worker_transfers(safe& a: Account, safe& b: Account, rounds: int)
+    | keyword:task  task:worker_transfers  punctuation:(  keyword:safe  keyword:&  parameter:a  punctuation::  type:Account  punctuation:,  keyword:safe  keyword:&  parameter:b  punctuation::  type:Account  punctuation:,  parameter:rounds  punctuation::  type-builtin:int  punctuation:)
+ 57 |     each i in 0..rounds
+    | keyword:each  variable:i  keyword:in  number:0  operator:..  parameter:rounds
+ 58 |         transfer(&a, &b, 1)
+    | task:transfer  punctuation:(  operator:&  parameter:a  punctuation:,  operator:&  parameter:b  punctuation:,  number:1  punctuation:)
+ 59 |     fi
+    | keyword:fi
+ 60 | fi
+    | keyword:fi
+ 62 | task worker_stripes(safe& buckets: [safe int#8], seed: int)
+    | keyword:task  task:worker_stripes  punctuation:(  keyword:safe  keyword:&  parameter:buckets  punctuation::  punctuation:[  keyword:safe  type-builtin:int  punctuation:#  number:8  punctuation:]  punctuation:,  parameter:seed  punctuation::  type-builtin:int  punctuation:)
+ 63 |     flex idx = seed
+    | keyword:flex  variable:idx  operator:=  parameter:seed
+ 64 |     each step in 0..50
+    | keyword:each  variable:step  keyword:in  number:0  operator:..  number:50
+ 65 |         fixed dst = (idx + 3) % 8
+    | keyword:fixed  variable:dst  operator:=  punctuation:(  variable:idx  operator:+  number:3  punctuation:)  operator:%  number:8
+ 66 |         &[flex& src = &buckets[idx], flex& tgt = &buckets[dst]] {
+    | operator:&  punctuation:[  keyword:flex  keyword:&  variable:src  operator:=  operator:&  parameter:buckets  punctuation:[  variable:idx  punctuation:]  punctuation:,  keyword:flex  keyword:&  variable:tgt  operator:=  operator:&  parameter:buckets  punctuation:[  variable:dst  punctuation:]  punctuation:]  punctuation:{
+ 67 |             src -= 1
+    | variable:src  operator:-=  number:1
+ 68 |             tgt += 1
+    | variable:tgt  operator:+=  number:1
+ 69 |         }
+    | punctuation:}
+ 70 |         idx = (idx + 5) % 8
+    | variable:idx  operator:=  punctuation:(  variable:idx  operator:+  number:5  punctuation:)  operator:%  number:8
+ 71 |     fi
+    | keyword:fi
+ 72 | fi
+    | keyword:fi
+ 74 | task main()
+    | keyword:task  task:main  punctuation:(  punctuation:)
+ 75 |     ; 1. Tier 1 counter + deadlock-free transfers (opposite order + self-transfer)
+    | comment:; 1. Tier 1 counter + deadlock-free transfers (opposite order + self-transfer)
+ 76 |     safe flex counter: int = 0
+    | keyword:safe  keyword:flex  variable:counter  punctuation::  type-builtin:int  operator:=  number:0
+ 77 |     safe flex checking = Account { id: 1, balance: 500 }
+    | keyword:safe  keyword:flex  variable:checking  operator:=  type:Account  punctuation:{  field:id  punctuation::  number:1  punctuation:,  field:balance  punctuation::  number:500  punctuation:}
+ 78 |     safe flex savings = Account { id: 2, balance: 500 }
+    | keyword:safe  keyword:flex  variable:savings  operator:=  type:Account  punctuation:{  field:id  punctuation::  number:2  punctuation:,  field:balance  punctuation::  number:500  punctuation:}
+ 80 |     fixed self_ok = transfer(&checking, &checking, 50)
+    | keyword:fixed  variable:self_ok  operator:=  task:transfer  punctuation:(  operator:&  variable:checking  punctuation:,  operator:&  variable:checking  punctuation:,  number:50  punctuation:)
+ 81 |     fixed overdraw = transfer(&checking, &savings, 9999)
+    | keyword:fixed  variable:overdraw  operator:=  task:transfer  punctuation:(  operator:&  variable:checking  punctuation:,  operator:&  variable:savings  punctuation:,  number:9999  punctuation:)
+ 83 |     fixed t1 = rush worker_transfers(&checking, &savings, 100)
+    | keyword:fixed  variable:t1  operator:=  keyword:rush  task:worker_transfers  punctuation:(  operator:&  variable:checking  punctuation:,  operator:&  variable:savings  punctuation:,  number:100  punctuation:)
+ 84 |     fixed t2 = rush worker_transfers(&savings, &checking, 100)
+    | keyword:fixed  variable:t2  operator:=  keyword:rush  task:worker_transfers  punctuation:(  operator:&  variable:savings  punctuation:,  operator:&  variable:checking  punctuation:,  number:100  punctuation:)
+ 85 |     <<- t1
+    | operator:<<-  variable:t1
+ 86 |     <<- t2
+    | operator:<<-  variable:t2
+ 88 |     fixed bank_total = &{ checking.balance + savings.balance }
+    | keyword:fixed  variable:bank_total  operator:=  operator:&  punctuation:{  variable:checking  punctuation:.  field:balance  operator:+  variable:savings  punctuation:.  field:balance  punctuation:}
+ 89 |     show("self transfer ok: ", self_ok)
+    | builtin-fn:show  punctuation:(  string:"self transfer ok: "  punctuation:,  variable:self_ok  punctuation:)
+ 90 |     show("overdraw blocked: ", not overdraw)
+    | builtin-fn:show  punctuation:(  string:"overdraw blocked: "  punctuation:,  keyword:not  variable:overdraw  punctuation:)
+ 91 |     show("bank total conserved: ", bank_total)
+    | builtin-fn:show  punctuation:(  string:"bank total conserved: "  punctuation:,  variable:bank_total  punctuation:)
+ 93 |     ; 2. Tier 2 sharded stripes [safe int#8]
+    | comment:; 2. Tier 2 sharded stripes [safe int#8]
+ 94 |     safe flex buckets: [safe int#8] = [100, 100, 100, 100, 100, 100, 100, 100]
+    | keyword:safe  keyword:flex  variable:buckets  punctuation::  punctuation:[  keyword:safe  type-builtin:int  punctuation:#  number:8  punctuation:]  operator:=  punctuation:[  number:100  punctuation:,  number:100  punctuation:,  number:100  punctuation:,  number:100  punctuation:,  number:100  punctuation:,  number:100  punctuation:,  number:100  punctuation:,  number:100  punctuation:]
+ 95 |     bump_stripe(&buckets, 0, 25)
+    | task:bump_stripe  punctuation:(  operator:&  variable:buckets  punctuation:,  number:0  punctuation:,  number:25  punctuation:)
+ 96 |     bump_stripe(&buckets, 7, -25)
+    | task:bump_stripe  punctuation:(  operator:&  variable:buckets  punctuation:,  number:7  punctuation:,  operator:-  number:25  punctuation:)
+ 98 |     fixed s1 = rush worker_stripes(&buckets, 0)
+    | keyword:fixed  variable:s1  operator:=  keyword:rush  task:worker_stripes  punctuation:(  operator:&  variable:buckets  punctuation:,  number:0  punctuation:)
+ 99 |     fixed s2 = rush worker_stripes(&buckets, 1)
+    | keyword:fixed  variable:s2  operator:=  keyword:rush  task:worker_stripes  punctuation:(  operator:&  variable:buckets  punctuation:,  number:1  punctuation:)
+100 |     fixed s3 = rush worker_stripes(&buckets, 4)
+    | keyword:fixed  variable:s3  operator:=  keyword:rush  task:worker_stripes  punctuation:(  operator:&  variable:buckets  punctuation:,  number:4  punctuation:)
+101 |     <<- s1
+    | operator:<<-  variable:s1
+102 |     <<- s2
+    | operator:<<-  variable:s2
+103 |     <<- s3
+    | operator:<<-  variable:s3
+105 |     flex stripe_total = 0
+    | keyword:flex  variable:stripe_total  operator:=  number:0
+106 |     each i in 0..8
+    | keyword:each  variable:i  keyword:in  number:0  operator:..  number:8
+107 |         &[fixed& slot = &buckets[i]] {
+    | operator:&  punctuation:[  keyword:fixed  keyword:&  variable:slot  operator:=  operator:&  variable:buckets  punctuation:[  variable:i  punctuation:]  punctuation:]  punctuation:{
+108 |             stripe_total += slot
+    | variable:stripe_total  operator:+=  variable:slot
+109 |         }
+    | punctuation:}
+110 |     fi
+    | keyword:fi
+111 |     show("stripe total conserved: ", stripe_total)
+    | builtin-fn:show  punctuation:(  string:"stripe total conserved: "  punctuation:,  variable:stripe_total  punctuation:)
+113 |     ; 3. Tier 2 concurrent read lookup
+    | comment:; 3. Tier 2 concurrent read lookup
+114 |     safe flex rates: [int#4] = [10, 25, 40, 55]
+    | keyword:safe  keyword:flex  variable:rates  punctuation::  punctuation:[  type-builtin:int  punctuation:#  number:4  punctuation:]  operator:=  punctuation:[  number:10  punctuation:,  number:25  punctuation:,  number:40  punctuation:,  number:55  punctuation:]
+115 |     fixed r1 = rush lookup_rate(&rates, 1)
+    | keyword:fixed  variable:r1  operator:=  keyword:rush  task:lookup_rate  punctuation:(  operator:&  variable:rates  punctuation:,  number:1  punctuation:)
+116 |     fixed r2 = rush lookup_rate(&rates, 2)
+    | keyword:fixed  variable:r2  operator:=  keyword:rush  task:lookup_rate  punctuation:(  operator:&  variable:rates  punctuation:,  number:2  punctuation:)
+117 |     fixed r3 = rush lookup_rate(&rates, 3)
+    | keyword:fixed  variable:r3  operator:=  keyword:rush  task:lookup_rate  punctuation:(  operator:&  variable:rates  punctuation:,  number:3  punctuation:)
+118 |     show("rate sum: ", (<<- r1) + (<<- r2) + (<<- r3))
+    | builtin-fn:show  punctuation:(  string:"rate sum: "  punctuation:,  punctuation:(  operator:<<-  variable:r1  punctuation:)  operator:+  punctuation:(  operator:<<-  variable:r2  punctuation:)  operator:+  punctuation:(  operator:<<-  variable:r3  punctuation:)  punctuation:)
+120 |     ; 4. Bounded wait with Plan B LockError handling
+    | comment:; 4. Bounded wait with Plan B LockError handling
+121 |     fixed bumped = try_increment(&counter, 50)
+    | keyword:fixed  variable:bumped  operator:=  task:try_increment  punctuation:(  operator:&  variable:counter  punctuation:,  number:50  punctuation:)
+122 |     fixed final_count = &{ counter }
+    | keyword:fixed  variable:final_count  operator:=  operator:&  punctuation:{  variable:counter  punctuation:}
+123 |     show("bounded increment ok: ", bumped)
+    | builtin-fn:show  punctuation:(  string:"bounded increment ok: "  punctuation:,  variable:bumped  punctuation:)
+124 |     show("final counter: ", final_count)
+    | builtin-fn:show  punctuation:(  string:"final counter: "  punctuation:,  variable:final_count  punctuation:)
+125 | fi
+    | keyword:fi

@@ -1,6 +1,6 @@
 # Vela Performance & Comparison Benchmarks
 
-This directory contains 9 canonical & real-world benchmark tasks comparing **Vela** against **C**, **Rust**, **Go**, and **Zig**.
+This directory contains 10 canonical & real-world benchmark tasks comparing **Vela** against **C**, **Rust**, **Go**, and **Zig**.
 
 ## Benchmark Tasks
 
@@ -31,6 +31,9 @@ This directory contains 9 canonical & real-world benchmark tasks comparing **Vel
 9. **`09_matmul` (Memory Bandwidth & Cache Locality)**
    * Dense double-precision matrix multiplication $N=1000$ (1,000,000,000 inner operations) with cache-friendly $i, k, j$ traversal.
    * Tests L1/L2/L3 cache misses, contiguous stride memory bandwidth, and auto-vectorization across 24 MB of matrix buffers.
+10. **`10_safeblock` (Sharded Ledger & Fine-Grained R/W Locking)**
+    * 256 sharded `Account` stripes (`[safe Account#256]`) updated by 4 concurrent workers over 500,000 deterministic operations (80% parallel read locks, 20% deadlock-free address-sorted two-account transfers).
+    * Benchmarks Vela's explicit Tier 2 SafeBlocks (`&[fixed& ...]`, `&[flex& src = ..., flex& dst = ...]`) against C `pthread_rwlock_t`, Rust `std::sync::RwLock`, Go `sync.RWMutex`, and Zig `pthread_rwlock_t`.
 
 ## Methodology
 
@@ -42,12 +45,13 @@ This directory contains 9 canonical & real-world benchmark tasks comparing **Vel
 ## How to Run
 
 ```bash
-# Run all 9 benchmarks across all 5 languages (default: 7 timed runs, 2 warmups)
+# Run all 10 benchmarks across all 5 languages (default: 7 timed runs, 2 warmups)
 ./benchmarks/run.sh
 
 # Run a specific benchmark
 ./benchmarks/run.sh --filter nbody
 ./benchmarks/run.sh --filter matmul
+./benchmarks/run.sh --filter safeblock
 ./benchmarks/run.sh --filter web
 
 # Clean build cache and run with custom iterations
@@ -57,4 +61,4 @@ This directory contains 9 canonical & real-world benchmark tasks comparing **Vel
 ## Generated Reports
 
 - **Markdown Summary**: [`benchmarks/RESULTS.md`](./RESULTS.md)
-- **Interactive Web App Dashboard**: Open [`benchmarks/RESULTS.html`](./RESULTS.html) in your browser for interactive charts, 8-axis radar profile comparisons, metric switchers, full metric tables, and live core algorithm code previews with language tabs (`[GO]`, `[VELA]`, `[RUST]`, `[ZIG]`, `[C]`).
+- **Interactive Web App Dashboard**: Open [`benchmarks/RESULTS.html`](./RESULTS.html) in your browser for interactive charts, 9-axis radar profile comparisons, metric switchers, full metric tables, and live core algorithm code previews with language tabs (`[GO]`, `[VELA]`, `[RUST]`, `[ZIG]`, `[C]`).

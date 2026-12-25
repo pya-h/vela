@@ -1,0 +1,57 @@
+shape Account
+    balance: int
+    tx_count: int
+fi
+
+task worker(safe& ledger: [safe Account#256], id: int, ops: int) -> int
+    flex seed = (123456789 + id * 987654321) % 2147483648
+    flex reads = 0
+    flex checksum = 0
+    each step in 0..ops
+        seed = (seed * 1103515245 + 12345) % 2147483648
+        fixed op = seed % 5
+        fixed src_idx = (seed / 8) % 256
+        when op == 0
+            seed = (seed * 1103515245 + 12345) % 2147483648
+            fixed dst_idx = (seed / 8) % 256
+            fixed amt = (seed % 7) + 1
+            &[flex& src = &ledger[src_idx], flex& dst = &ledger[dst_idx]] {
+                when src.balance >= amt
+                    src.balance -= amt
+                    dst.balance += amt
+                    src.tx_count += 1
+                    dst.tx_count += 1
+                fi
+            }
+        else
+            &[fixed& acc = &ledger[src_idx]] {
+                checksum += acc.balance
+            }
+            reads += 1
+        fi
+    fi
+    when checksum < 0
+        <- -1
+    fi
+    <- reads
+fi
+
+task main()
+    safe flex ledger: [safe Account#256] = [Account { balance: 10000, tx_count: 0 } # 256]
+    fixed ops_per_worker = 125000
+
+    fixed w0 = rush worker(&ledger, 0, ops_per_worker)
+    fixed w1 = rush worker(&ledger, 1, ops_per_worker)
+    fixed w2 = rush worker(&ledger, 2, ops_per_worker)
+    fixed w3 = rush worker(&ledger, 3, ops_per_worker)
+
+    fixed total_reads = (<<- w0) + (<<- w1) + (<<- w2) + (<<- w3)
+
+    flex total_balance = 0
+    each i in 0..256
+        &[fixed& acc = &ledger[i]] {
+            total_balance += acc.balance
+        }
+    fi
+    show("ledger conserved: ", total_balance, " ops: ", ops_per_worker * 4, " reads: ", total_reads)
+fi

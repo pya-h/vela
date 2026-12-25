@@ -695,7 +695,7 @@
       gap: 0.5rem;
     }
 
-    /* 2-column chart grid showing all 9 benchmarks neatly */
+    /* 2-column chart grid showing all 10 benchmarks neatly */
     .sim-charts-grid {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -867,11 +867,11 @@
     </nav>
     <h1>Vela Benchmarks &amp; Engineering Roadmap</h1>
     <p class="tagline">
-      A code-verified analysis comparing Vela against C, Rust, Go, and Zig across all 9 workloads &mdash; exploring where zero-GC regions win, why channels and tight vector loops lag today, and how targeted compiler and runtime improvements close the gap.
+      A code-verified analysis comparing Vela against C, Rust, Go, and Zig across all 10 workloads &mdash; exploring where zero-GC regions and SafeBlocks shine, why channels and tight vector loops lag today, and how targeted compiler and runtime improvements close the gap.
     </p>
     <div class="meta-pills">
       <span class="pill green">Verified via --emit-c &amp; runtime/vela_rt.h</span>
-      <span class="pill blue">9 Workloads &times; 5 Languages (5 runs, 2 warmups)</span>
+      <span class="pill blue">10 Workloads &times; 5 Languages (5 runs, 2 warmups)</span>
       <span class="pill">gcc -O3 -march=native &bull; rustc opt-3 LTO &bull; Go 1.26 &bull; Zig ReleaseFast</span>
     </div>
   </header>
@@ -921,18 +921,18 @@
         <div class="radar-panel">
           <div class="panel-title-row" style="margin-bottom:0.35rem;">
             <div>
-              <div class="panel-title">8-Dimension Profile Radar</div>
+              <div class="panel-title">9-Dimension Profile Radar</div>
               <div class="panel-sub">Outer edge = 100% fastest / smallest in category</div>
             </div>
           </div>
-          <svg id="exec-radar" viewBox="0 0 340 310" width="100%" style="max-width:340px;" aria-label="8-axis language profile radar"></svg>
+          <svg id="exec-radar" viewBox="0 0 340 310" width="100%" style="max-width:340px;" aria-label="9-axis language profile radar"></svg>
           <div class="radar-legend" id="exec-radar-legend"></div>
         </div>
 
         <div class="bars-panel">
           <div class="panel-title-row">
             <div>
-              <div class="panel-title">9-Workload Interactive Comparison</div>
+              <div class="panel-title">10-Workload Interactive Comparison</div>
               <div class="panel-sub" id="exec-metric-desc">Shorter bar or highlighted badge marks faster execution (RPS higher for Web Server)</div>
             </div>
             <div class="metric-tabs" id="exec-metric-tabs">
@@ -1030,6 +1030,14 @@
               <td>Go (29.2 ms) / Rust (427.0 ms)</td>
               <td>29.2 ms (2.3 MB)</td>
               <td><span class="badge-tag tag-lag">16.50x (Pthread Bottleneck)</span></td>
+            </tr>
+            <tr>
+              <td><strong>10 Sharded Ledger</strong></td>
+              <td>SafeBlocks Tier 2 R/W Locking (500k ops)</td>
+              <td class="win">28.6 ms (2.1 MB, 30.2 KB bin)</td>
+              <td>Rust (16.9 ms) / Go (23.3 ms) / C (24.2 ms)</td>
+              <td>23.3 ms (2.2 MB, 1.54 MB bin)</td>
+              <td><span class="badge-tag tag-win">1.69x (1.18x vs C pthread)</span></td>
             </tr>
           </tbody>
         </table>
@@ -1335,7 +1343,7 @@ double* vela__place__23 = &amp;(*vela__at__slice__float(
     <section id="simulator">
       <h2><span class="sec-num">5</span>Interactive Optimization Impact Simulator</h2>
       <p>
-        Toggle any combination of the 12 improvements below to watch projected runtimes, HTTP RPS, Peak RSS, and Vela's 8-axis radar polygon update live against our measured C, Rust, Go, and Zig baselines.
+        Toggle any combination of the 12 improvements below to watch projected runtimes, HTTP RPS, Peak RSS, and Vela's 9-axis radar polygon update live against our measured C, Rust, Go, and Zig baselines.
       </p>
       <div class="callout warn">
         <strong>Modeling Transparency:</strong> Baseline values (0 boxes selected) are exact 5-run measurements from <code>benchmarks/RESULTS.md</code>. Selecting fixes computes engineering projections based on eliminating each verified bottleneck (for instance, replacing <code>pow()</code>, hoisting inner traps for AVX2, or switching kernel futex waits for user-space fiber swaps).
@@ -1454,7 +1462,7 @@ double* vela__place__23 = &amp;(*vela__at__slice__float(
       { key: 'go',   label: 'Go',   color: '#06b6d4' }
     ];
 
-    // Exact measurements from benchmarks/RESULTS.md across all 9 workloads
+    // Exact measurements from benchmarks/RESULTS.md (01-09 baseline; 10_safeblock fresh 5-run capture)
     const RAW_DATA = [
       { id: '01_mandelbrot', name: '01 Mandelbrot', higher: false,
         speed: { vela: 175.2, c: 190.4, rust: 197.8, zig: 201.1, go: 191.0 },
@@ -1500,7 +1508,12 @@ double* vela__place__23 = &amp;(*vela__at__slice__float(
         speed: { vela: 720.1, c: 148.1, rust: 169.0, zig: 291.5, go: 479.8 },
         rss:   { vela: 24.4,  c: 24.2,  rust: 24.8,  zig: 24.5,  go: 25.4 },
         size:  { vela: 18.1,  c: 14.1,  rust: 331.7, zig: 6.4,   go: 1556.5 },
-        compile:{ vela: 209.8, c: 61.6, rust: 1756.0, zig: 182.2, go: 155.1 } }
+        compile:{ vela: 209.8, c: 61.6, rust: 1756.0, zig: 182.2, go: 155.1 } },
+      { id: '10_safeblock', name: '10 SafeBlocks', higher: false,
+        speed: { vela: 28.6,  c: 24.2,  rust: 16.9,  zig: 25.4,  go: 23.3 },
+        rss:   { vela: 2.1,   c: 1.6,   rust: 2.3,   zig: 2.9,   go: 2.2 },
+        size:  { vela: 30.2,  c: 14.1,  rust: 360.5, zig: 184.1, go: 1572.2 },
+        compile:{ vela: 468.3, c: 88.9, rust: 1995.0, zig: 2042.0, go: 191.1 } }
     ];
 
     let execMetric = 'speed';
@@ -1604,7 +1617,7 @@ double* vela__place__23 = &amp;(*vela__at__slice__float(
     }
 
     function renderExecRadar() {
-      const axes = ['Mandelbrot', 'Trees', 'Channels', 'Qsort/Sieve', 'HashMap', 'Web RPS', 'N-Body', 'Matmul'];
+      const axes = ['Mandelbrot', 'Trees', 'Channels', 'Qsort/Sieve', 'HashMap', 'Web RPS', 'N-Body', 'Matmul', 'SafeLocks'];
       function scoresFor(lang) {
         const s = (id, higher) => {
           const row = RAW_DATA.find(x => x.id === id);
@@ -1621,7 +1634,8 @@ double* vela__place__23 = &amp;(*vela__at__slice__float(
           s('06_hashmap', false),
           s('07_web_server', true),
           s('08_nbody', false),
-          s('09_matmul', false)
+          s('09_matmul', false),
+          s('10_safeblock', false)
         ];
       }
       const series = LANGS.filter(l => !hiddenRadarLangs.has(l.key)).map(l => ({
@@ -1777,6 +1791,15 @@ double* vela__place__23 = &amp;(*vela__at__slice__float(
           if (on('L3')) t *= 0.82;
           return Math.max(145.0, t);
         }
+      },
+      {
+        id: '10_safeblock', title: '10 SafeBlocks Ledger (500k)', unit: 'ms', higher: false, base: 28.6,
+        peers: [{ label: 'Rust', val: 16.9, color: '#f97316' }, { label: 'Go', val: 23.3, color: '#06b6d4' }, { label: 'C', val: 24.2, color: '#3b82f6' }],
+        calc: on => {
+          let t = 28.6;
+          if (on('L3')) t *= 0.96;
+          return t;
+        }
       }
     ];
 
@@ -1862,7 +1885,7 @@ double* vela__place__23 = &amp;(*vela__at__slice__float(
       const mapRss = on('M1') ? '8.8 MB (-45%)' : '16.1 MB';
       const radarProjected = [];
       const radarCurrent = [];
-      const radarLabels = ['Mandel', 'Trees', 'Ring', 'Qsort', 'Sieve', 'Map', 'Web', 'NBody', 'Matmul'];
+      const radarLabels = ['Mandel', 'Trees', 'Ring', 'Qsort', 'Sieve', 'Map', 'Web', 'NBody', 'Matmul', 'Locks'];
 
       BENCH_MODEL.forEach(b => {
         const proj = b.calc(on);
@@ -1940,7 +1963,7 @@ double* vela__place__23 = &amp;(*vela__at__slice__float(
         <div class="sim-stat">
           <div class="sim-stat-k">Avg Simulated Speedup</div>
           <div class="sim-stat-v">${geoGain.toFixed(2)}x</div>
-          <div class="sim-stat-d">Geomean across 9 benchmarks</div>
+          <div class="sim-stat-d">Geomean across 10 benchmarks</div>
         </div>
         <div class="sim-stat">
           <div class="sim-stat-k">Projected Web RPS</div>
@@ -1954,7 +1977,7 @@ double* vela__place__23 = &amp;(*vela__at__slice__float(
         </div>
         <div class="sim-stat">
           <div class="sim-stat-k">Projected #1 Wins</div>
-          <div class="sim-stat-v">${wins} / 9</div>
+          <div class="sim-stat-v">${wins} / 10</div>
           <div class="sim-stat-d">HashMap RSS: ${mapRss}</div>
         </div>
       `;

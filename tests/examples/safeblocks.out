@@ -1,0 +1,7 @@
+self transfer ok: true
+overdraw blocked: true
+bank total conserved: 1000
+stripe total conserved: 800
+rate sum: 120
+bounded increment ok: true
+final counter: 1
