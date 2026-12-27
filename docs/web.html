@@ -669,9 +669,9 @@
         In our cross-language <code>07_web_server</code> benchmark (4 worker threads, concurrent HTTP/1.1 JSON &amp; health routes, 2,000 requests per run), <code>std/web</code> already delivers high performance efficiency per megabyte:
       </p>
       <ul>
-        <li><strong>Vela (<code>std/web</code>):</strong> <strong>37,450 req/s</strong> (0.13 ms P95 latency, <strong>2.2 MB Peak RSS</strong>, 158.3 KB stripped binary).</li>
-        <li><strong>Go (<code>net/http</code>):</strong> <strong>29,017 req/s</strong> (0.26 ms P95 latency, 14.6 MB Peak RSS, 5.55 MB binary) &mdash; Vela is <strong>+29% faster</strong> while using <strong>6.6x less memory</strong>.</li>
-        <li><strong>Zig / Rust / C Peers:</strong> ~43,058&ndash;43,923 req/s via direct <code>SO_REUSEPORT</code> / raw socket worker loops.</li>
+        <li><strong>Vela (<code>std/web</code>):</strong> <strong>35,861 req/s</strong> (0.15 ms P95 latency, <strong>3.3 MB Peak RSS</strong>, 222.3 KB stripped binary).</li>
+        <li><strong>Go (<code>net/http</code>):</strong> <strong>20,653 req/s</strong> (0.29 ms P95 latency, 14.2 MB Peak RSS, 5.55 MB binary) &mdash; Vela is <strong>+74% faster</strong> while using <strong>4.3x less memory</strong>.</li>
+        <li><strong>Zig / Rust / C Peers:</strong> Zig <code>70,215</code>, C <code>43,807</code>, Rust <code>41,969</code> req/s via direct <code>SO_REUSEPORT</code> / raw socket worker loops.</li>
       </ul>
       <div class="note">
         <strong>Next Web Scale Upgrades (Tracks W1&ndash;W3 in <a href="benchmarks.html#improvements">Benchmarks</a>):</strong>

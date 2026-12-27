@@ -293,7 +293,7 @@
       </p>
       <ul>
         <li><strong>Private Encapsulated State:</strong> An actor's fields belong exclusively to that actor. External code cannot read or modify them directly.</li>
-        <li><strong>A Mailbox Channel:</strong> Incoming messages queue in a thread-safe bounded FIFO ring-buffer channel (<code>pthread_mutex_t</code> + condition variables) associated with the actor.</li>
+        <li><strong>A Mailbox Channel:</strong> Incoming messages queue in a thread-safe bounded FIFO ring-buffer channel (atomic cell-sequence coordination, adaptive bounded spin, Linux <code>futex</code> wait path with portable condvar fallback) associated with the actor.</li>
         <li><strong>A Sequential Message Loop:</strong> The actor processes incoming messages sequentially on the M:N POSIX worker thread pool, executing each matching <code>on</code> handler one at a time.</li>
       </ul>
       <div class="note">

@@ -681,7 +681,7 @@ show(kept.line() <span class="keyword">at</span> r { <span class="keyword">failu
         <code>e</code> by name can't name a variable <code>e</code>; one that writes <code>math.e</code> can.
       </p>
       <div class="note">
-        <strong>Performance Note (<a href="benchmarks.html#root-causes"><code>L1</code> in Benchmarks</a>):</strong> Today <code>x ** 0.5</code> calls C <code>pow(x, 0.5)</code> rather than hardware <code>sqrt(x)</code>. Adding a dedicated <code>math.sqrt</code> native binding and lowering <code>x ** 0.5</code> directly to <code>sqrt()</code> is Track C's top quick win (~3.5x speedup in N-Body vector physics).
+        <strong>Performance Note (<a href="benchmarks.html#root-causes"><code>L1</code> in Benchmarks</a>):</strong> Today <code>x ** 0.5</code> calls C <code>pow(x, 0.5)</code> rather than hardware <code>sqrt(x)</code>. Adding a dedicated <code>math.sqrt</code> native binding and lowering <code>x ** 0.5</code> directly to <code>sqrt()</code> is Track C's top quick win (~2&ndash;3x speedup in a local N-Body prototype, with edge-case semantics to verify).
       </div>
     </section>
 

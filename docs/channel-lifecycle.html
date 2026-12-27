@@ -305,19 +305,19 @@
           <h4>Phase A: Closing (<code>vela__rt__chan_close</code>)</h4>
           <p><strong>A coordination / half-close protocol signal ("no more writes").</strong></p>
           <ul>
-            <li>Sets <code>chan-&gt;closed = true</code> under <code>chan-&gt;lock</code>.</li>
-            <li>Wakes all blocked senders, blocked receivers, and active <code>select</code> waiters (<code>not_empty</code>, <code>not_full</code>, <code>vela__rt__chan_wake_waiters_locked</code>), and schedules any attached actor so it observes closure.</li>
+            <li>Sets the channel <code>CLOSING</code> gate bit and wakes blocked senders; senders that already entered may finish before <code>close()</code> returns, and the channel is then marked <code>CLOSED</code>.</li>
+            <li>Wakes blocked receivers and active <code>select</code> waiters via the ring/epoch wake paths, and schedules any attached actor so it observes closure.</li>
             <li><strong>Does NOT discard unread buffered items!</strong> Receivers can keep draining queued messages after close via <code>receive()</code>, <code>&lt;&lt;-</code>, or <code>select</code>.</li>
           </ul>
         </div>
 
         <div class="mini-card">
           <h4>Phase B: Freeing (<code>vela__rt__chan_destroy</code>)</h4>
-          <p><strong>Actual memory, mutex, and table-slot teardown.</strong></p>
+          <p><strong>Actual memory, slot, and buffer teardown.</strong></p>
           <ul>
-            <li>Triggered only once the channel is <em>both</em> closed <strong>and empty</strong> (<code>chan-&gt;count == 0</code>), either inside <code>close()</code> if empty or by the final draining read inside <code>recv</code> / <code>try_recv</code> / <code>select</code>.</li>
-            <li>Clears the slot in <code>vela__rt__global_chan_table</code> and increments <code>slot-&gt;generation</code> so any copied <code>int64_t</code> handle fails lookup safely afterward (no UAF).</li>
-            <li>Spins briefly while in-flight pinned operations finish (<code>chan-&gt;ops == 0</code>), destroys mutex/condvars, and calls <code>free(chan-&gt;buffer)</code> and <code>free(chan)</code>.</li>
+            <li>Triggered only once the channel is closed and its ring is empty (enqueue position == dequeue position), either inside <code>close()</code> if empty or by the final draining read inside <code>recv</code> / <code>try_recv</code> / <code>select</code>.</li>
+            <li>Clears the slot's channel pointer and bumps the slot generation, so any copied <code>int64_t</code> handle fails lookup safely afterward (no UAF).</li>
+            <li>Spins briefly while in-flight pinned operations finish (slot pins == 0), then calls <code>free(chan-&gt;cell_seq)</code>, <code>free(chan-&gt;buffer)</code>, and <code>free(chan)</code>.</li>
           </ul>
         </div>
       </div>
@@ -357,7 +357,7 @@
           <tr>
             <td><strong>Teardown rule</strong></td>
             <td>Instant bulk wipe when execution leaves the block.</td>
-            <td>Two-phase drain: producer closes &rarr; consumers drain remaining items &rarr; final reader destroys buffer once <code>ops == 0</code>.</td>
+            <td>Two-phase drain: producer closes &rarr; consumers drain remaining items &rarr; final reader destroys the buffer once the ring is empty.</td>
           </tr>
         </tbody>
       </table>
@@ -389,7 +389,7 @@
         <tbody>
           <tr>
             <td><strong>Zero handle refcount overhead:</strong> Handles are plain <code>int64_t</code> values packed with a slot index + generation, passed freely across threads without atomic increment/decrement traffic on every copy.</td>
-            <td><strong>Easy to leak on early returns:</strong> If a loop or server allocates per-request channels (<code>chan_new</code>) and exits early via <code>&lt;-</code>, <code>fail</code>, or <code>break</code> without calling <code>.close()</code>, the C heap allocation, buffer, mutex, condvars, and table slot stay alive until process exit.</td>
+            <td><strong>Easy to leak on early returns:</strong> If a loop or server allocates per-request channels (<code>chan_new</code>) and exits early via <code>&lt;-</code>, <code>fail</code>, or <code>break</code> without calling <code>.close()</code>, the C heap allocation, buffer, and table slot stay alive until process exit.</td>
           </tr>
           <tr>
             <td><strong>Safe double-close &amp; stale handles:</strong> Destroying twice is a no-op, and stale copied handles fail generation lookup cleanly with zero use-after-free.</td>
@@ -426,7 +426,7 @@
             In an HTTP server or actor system that calls <code>fixed reply = chan_new&lt;Resp&gt;(1)</code> on every incoming request:
           </p>
           <ul>
-            <li>Forgetting <code>reply.close()</code> on even <em>one</em> error branch leaks a <code>vela__rt__chan</code> struct, ring buffer, <code>pthread_mutex_t</code>, 2 <code>pthread_cond_t</code>s, and a slot in <code>vela__rt__global_chan_table</code> on every failed request.</li>
+            <li>Forgetting <code>reply.close()</code> on even <em>one</em> error branch leaks a <code>vela__rt__chan</code> struct, ring buffer, and a slot in the channel slot table on every failed request.</li>
             <li>Forgetting to close an input feed channel hangs consumer loops waiting on <code>&lt;&lt;- ch</code>.</li>
           </ul>
         </div>
@@ -488,7 +488,7 @@
       <div class="card">
         <h3>5. Debug / Guard Mode Leak Diagnostics (<code>vela --guard</code>) <span class="badge b-blue">Zero Language Change</span></h3>
         <p>
-          Keep current semantics in release builds, and record creation source locations (<code>file:line</code>) in <code>vela__rt__global_chan_table</code> under a guard/debug flag. At process exit, report any slots still open (<code>channel created at server.vela:42 was never closed</code>), turning silent leaks into instant actionable feedback.
+          Keep current semantics in release builds, and record creation source locations (<code>file:line</code>) in the channel slot table under a guard/debug flag. At process exit, report any slots still open (<code>channel created at server.vela:42 was never closed</code>), turning silent leaks into instant actionable feedback.
         </p>
       </div>
 

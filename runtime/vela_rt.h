@@ -42,6 +42,20 @@
 #  define VELA_HAS_DLFCN 0
 #endif
 
+/* Channels use kernel futexes on Linux when the headers expose them; every
+   other platform keeps a portable pthread condition-variable fallback. */
+#if defined(__linux__) && defined(__has_include) && !defined(VELA_RT_DISABLE_FUTEX)
+#  if __has_include(<linux/futex.h>) && __has_include(<sys/syscall.h>)
+#    include <linux/futex.h>
+#    include <sys/syscall.h>
+#    define VELA_RT_HAVE_FUTEX 1
+#  endif
+#endif
+
+#ifndef VELA_RT_HAVE_FUTEX
+#  define VELA_RT_HAVE_FUTEX 0
+#endif
+
 static inline void vela__rt__show_line(void) {
     putchar('\n');
 }
@@ -6401,18 +6415,26 @@ typedef struct vela__rt__select_node {
     struct vela__rt__select_node* next;
 } vela__rt__select_node;
 
+typedef struct vela__rt__chan_slot vela__rt__chan_slot;
+
 typedef struct vela__rt__chan {
     pthread_mutex_t lock;
     pthread_cond_t not_empty;
     pthread_cond_t not_full;
     pthread_cond_t done_cond;
     uint8_t* buffer;
+    _Atomic size_t* cell_seq;
     size_t cap;
     size_t item_size;
-    size_t count;
-    size_t head;
-    size_t tail;
-    bool closed;
+    _Atomic size_t enqueue_pos;
+    _Atomic size_t dequeue_pos;
+    /* High bits gate closing/closed; low bits count active senders so a
+       normal close drains them before announcing CLOSED to receivers. */
+    _Atomic uint32_t gate;
+    _Atomic uint32_t data_epoch;
+    _Atomic uint32_t space_epoch;
+    _Atomic uint32_t data_waiters;
+    _Atomic uint32_t space_waiters;
     bool is_commitment;
     bool worker_done;
     bool region_spliced;
@@ -6423,60 +6445,115 @@ typedef struct vela__rt__chan {
     void (*on_message)(void* ctx);
     void* actor_ctx;
     bool scheduled;
+    _Atomic bool actor_attached;
     vela__rt__select_node* waiters;
-    /* In-flight operations holding a pointer to this struct. chan_of returns
-       pinned (see below); chan_destroy waits for every pin before freeing, so
-       a handle copied anywhere stays safe to use. */
-    _Atomic size_t ops;
+    _Atomic(vela__rt__select_node*) waiters_head;
+    /* Each lookup pins the slot it came from; chan_destroy marks the slot
+       closed against new lookups, clears it, and waits for every pin before
+       freeing this struct, so copied handles never race with reclamation. */
+    vela__rt__chan_slot* slot;
 } vela__rt__chan;
 
-typedef struct vela__rt__chan_slot {
-    vela__rt__chan* chan;
-    uint32_t generation;
-} vela__rt__chan_slot;
+#define VELA__RT__CHAN_GATE_CLOSING ((uint32_t)1u << 31)
+#define VELA__RT__CHAN_GATE_CLOSED ((uint32_t)1u << 30)
+#define VELA__RT__CHAN_GATE_SENDERS (VELA__RT__CHAN_GATE_CLOSED - 1u)
 
-typedef struct vela__rt__chan_table {
-    vela__rt__chan_slot* slots;
-    size_t count;
-    pthread_mutex_t lock;
-    bool initialized;
-} vela__rt__chan_table;
+/* Slot lookup state: high bit = destroy in progress, low bits = active pins.
+   Readers only increment through a CAS that observes the destroy bit clear;
+   once destroy sets the bit no new pin can begin, so it can drain to zero
+   without racing arrivals and then safely clear the writer bit for reuse. */
+#define VELA__RT__CHAN_SLOT_DESTROYING ((uintptr_t)1 << (sizeof(uintptr_t) * 8 - 1))
 
-static vela__rt__chan_table vela__rt__global_chan_table = {
-    NULL, 0, PTHREAD_MUTEX_INITIALIZER, false
+struct vela__rt__chan_slot {
+    _Atomic(vela__rt__chan*) chan;
+    _Atomic uint32_t generation;
+    _Atomic uintptr_t pins;
+    size_t next_free;
 };
 
-static inline void vela__rt__chan_init_table_if_needed(void) {
-    if (!vela__rt__global_chan_table.initialized) {
-        vela__rt__global_chan_table.slots = NULL;
-        vela__rt__global_chan_table.count = 0;
-        pthread_mutex_init(&vela__rt__global_chan_table.lock, NULL);
-        vela__rt__global_chan_table.initialized = true;
-    }
+#define VELA__RT__CHAN_PAGE_SLOTS 256u
+#define VELA__RT__CHAN_PAGE_COUNT 4096u
+#define VELA__RT__CHAN_SLOT_COUNT ((size_t)VELA__RT__CHAN_PAGE_SLOTS * (size_t)VELA__RT__CHAN_PAGE_COUNT)
+
+typedef struct vela__rt__chan_table {
+    size_t next_page;
+    size_t free_head;
+    pthread_mutex_t lock;
+} vela__rt__chan_table;
+
+/* The page directory is static so lookups never race with its allocation. */
+static _Atomic(vela__rt__chan_slot*) vela__rt__global_chan_pages[VELA__RT__CHAN_PAGE_COUNT];
+
+static vela__rt__chan_table vela__rt__global_chan_table = {
+    0, (size_t)-1, PTHREAD_MUTEX_INITIALIZER
+};
+
+static inline vela__rt__chan_slot* vela__rt__chan_slot_at(size_t index) {
+    if (index >= VELA__RT__CHAN_SLOT_COUNT) return NULL;
+    vela__rt__chan_slot* page = atomic_load_explicit(
+        &vela__rt__global_chan_pages[index / VELA__RT__CHAN_PAGE_SLOTS],
+        memory_order_acquire
+    );
+    if (page == NULL) return NULL;
+    return &page[index % VELA__RT__CHAN_PAGE_SLOTS];
 }
 
-/* Returns the channel for a handle with an operation pin held, or NULL when
-   the handle is stale (its channel was destroyed). Every caller must drop the
+/* Caller holds the table lock and the free list is empty. */
+static inline void vela__rt__chan_add_page_locked(void) {
+    if (vela__rt__global_chan_table.next_page >= VELA__RT__CHAN_PAGE_COUNT) {
+        vela__rt__out_of_memory();
+    }
+    size_t page_index = vela__rt__global_chan_table.next_page;
+    vela__rt__chan_slot* page = (vela__rt__chan_slot*)malloc(
+        VELA__RT__CHAN_PAGE_SLOTS * sizeof(vela__rt__chan_slot)
+    );
+    if (page == NULL) {
+        vela__rt__out_of_memory();
+    }
+    size_t base = page_index * VELA__RT__CHAN_PAGE_SLOTS;
+    for (size_t i = 0; i < VELA__RT__CHAN_PAGE_SLOTS; i++) {
+        atomic_init(&page[i].chan, NULL);
+        atomic_init(&page[i].generation, 0);
+        atomic_init(&page[i].pins, 0);
+        page[i].next_free = i + 1 < VELA__RT__CHAN_PAGE_SLOTS ? base + i + 1 : vela__rt__global_chan_table.free_head;
+    }
+    vela__rt__global_chan_table.free_head = base;
+    atomic_store_explicit(
+        &vela__rt__global_chan_pages[page_index], page, memory_order_release
+    );
+    vela__rt__global_chan_table.next_page++;
+}
+
+/* Returns the channel for a handle with a lookup pin held, or NULL when the
+   handle is stale (its channel was destroyed). Every caller must drop the
    pin with vela__rt__chan_unpin once it is done with the pointer. */
 static inline vela__rt__chan* vela__rt__chan_of(int64_t handle) {
     if (handle <= 0) return NULL;
-    size_t index = (size_t)(handle & 0xffffffffu);
-    uint32_t generation = (uint32_t)((uint64_t)handle >> 32);
-    vela__rt__chan* chan = NULL;
-    pthread_mutex_lock(&vela__rt__global_chan_table.lock);
-    if (index < vela__rt__global_chan_table.count) {
-        vela__rt__chan_slot* slot = &vela__rt__global_chan_table.slots[index];
-        if (slot->generation == generation && slot->chan != NULL) {
-            chan = slot->chan;
-            atomic_fetch_add_explicit(&chan->ops, 1, memory_order_seq_cst);
+    uint64_t raw = (uint64_t)handle;
+    size_t index = (size_t)(uint32_t)raw;
+    uint32_t generation = (uint32_t)(raw >> 32);
+    vela__rt__chan_slot* slot = vela__rt__chan_slot_at(index);
+    if (slot == NULL) return NULL;
+    for (;;) {
+        uintptr_t pins = atomic_load_explicit(&slot->pins, memory_order_acquire);
+        if (pins & VELA__RT__CHAN_SLOT_DESTROYING) return NULL;
+        if (atomic_compare_exchange_weak_explicit(
+                &slot->pins, &pins, pins + 1,
+                memory_order_acq_rel, memory_order_acquire)) {
+            break;
         }
     }
-    pthread_mutex_unlock(&vela__rt__global_chan_table.lock);
+    vela__rt__chan* chan = atomic_load_explicit(&slot->chan, memory_order_acquire);
+    uint32_t slot_generation = atomic_load_explicit(&slot->generation, memory_order_acquire);
+    if (chan == NULL || slot_generation != generation) {
+        atomic_fetch_sub_explicit(&slot->pins, 1, memory_order_release);
+        return NULL;
+    }
     return chan;
 }
 
 static inline void vela__rt__chan_unpin(vela__rt__chan* chan) {
-    atomic_fetch_sub_explicit(&chan->ops, 1, memory_order_seq_cst);
+    atomic_fetch_sub_explicit(&chan->slot->pins, 1, memory_order_release);
 }
 
 static inline void vela__rt__chan_wake_waiters_locked(vela__rt__chan* chan) {
@@ -6486,6 +6563,202 @@ static inline void vela__rt__chan_wake_waiters_locked(vela__rt__chan* chan) {
         pthread_cond_signal(&n->waiter->cond);
         pthread_mutex_unlock(&n->waiter->lock);
     }
+}
+
+static inline void vela__rt__chan_cpu_relax(void) {
+#if defined(__x86_64__) || defined(__i386__)
+    __asm__ __volatile__("pause" ::: "memory");
+#elif defined(__aarch64__) || defined(__arm__)
+    __asm__ __volatile__("yield" ::: "memory");
+#else
+    atomic_signal_fence(memory_order_seq_cst);
+#endif
+}
+
+/* Spin long enough to bridge a tight token handoff without parking the
+   thread, while yielding periodically so oversubscribed hosts stay fair. */
+#define VELA__RT__CHAN_SPIN_INITIAL 256u
+#define VELA__RT__CHAN_SPIN_MAX 512u
+#define VELA__RT__CHAN_SPIN_YIELD_MASK 15u
+
+static inline void vela__rt__chan_spin_step(unsigned i) {
+    vela__rt__chan_cpu_relax();
+    if ((i & VELA__RT__CHAN_SPIN_YIELD_MASK) == VELA__RT__CHAN_SPIN_YIELD_MASK) {
+        sched_yield();
+    }
+}
+
+#if VELA_RT_HAVE_FUTEX
+static inline void vela__rt__chan_futex_wait(_Atomic uint32_t* word, uint32_t expected) {
+    (void)syscall(
+        SYS_futex, (uint32_t*)word, FUTEX_WAIT_PRIVATE, (int)expected, NULL, NULL, 0
+    );
+}
+
+static inline void vela__rt__chan_futex_wake(_Atomic uint32_t* word, int count) {
+    (void)syscall(
+        SYS_futex, (uint32_t*)word, FUTEX_WAKE_PRIVATE, count, NULL, NULL, 0
+    );
+}
+#endif
+
+static inline bool vela__rt__chan_send_enter(vela__rt__chan* chan) {
+    for (;;) {
+        uint32_t gate = atomic_load_explicit(&chan->gate, memory_order_acquire);
+        if (gate & (VELA__RT__CHAN_GATE_CLOSING | VELA__RT__CHAN_GATE_CLOSED)) {
+            return false;
+        }
+        if (atomic_compare_exchange_weak_explicit(
+                &chan->gate, &gate, gate + 1,
+                memory_order_acq_rel, memory_order_acquire)) {
+            return true;
+        }
+    }
+}
+
+static inline void vela__rt__chan_send_leave(vela__rt__chan* chan) {
+    atomic_fetch_sub_explicit(&chan->gate, 1, memory_order_release);
+}
+
+static inline bool vela__rt__chan_is_closed(vela__rt__chan* chan) {
+    uint32_t gate = atomic_load_explicit(&chan->gate, memory_order_acquire);
+    return (gate & VELA__RT__CHAN_GATE_CLOSED) != 0;
+}
+
+static inline bool vela__rt__chan_ring_empty(vela__rt__chan* chan) {
+    size_t enq = atomic_load_explicit(&chan->enqueue_pos, memory_order_acquire);
+    size_t deq = atomic_load_explicit(&chan->dequeue_pos, memory_order_acquire);
+    return enq == deq;
+}
+
+/* Per-cell sequence values alternate 2*pos (free for producer) and 2*pos+1
+   (full for consumer), then advance by 2*cap when a consumer frees the cell.
+   That separates the producer and consumer states even when cap == 1. */
+static inline bool vela__rt__chan_ring_try_push(vela__rt__chan* chan, const void* item) {
+    size_t pos = atomic_load_explicit(&chan->enqueue_pos, memory_order_relaxed);
+    for (;;) {
+        size_t idx = pos % chan->cap;
+        _Atomic size_t* cell = &chan->cell_seq[idx];
+        size_t seq = atomic_load_explicit(cell, memory_order_acquire);
+        size_t expected = pos * 2;
+        intptr_t dif = (intptr_t)(seq - expected);
+        if (dif == 0) {
+            if (atomic_compare_exchange_weak_explicit(
+                    &chan->enqueue_pos, &pos, pos + 1,
+                    memory_order_relaxed, memory_order_relaxed)) {
+                memcpy(chan->buffer + idx * chan->item_size, item, chan->item_size);
+                atomic_store_explicit(cell, expected + 1, memory_order_release);
+                return true;
+            }
+        } else if (dif < 0) {
+            return false;
+        } else {
+            pos = atomic_load_explicit(&chan->enqueue_pos, memory_order_relaxed);
+        }
+    }
+}
+
+static inline bool vela__rt__chan_ring_try_pop(vela__rt__chan* chan, void* out_item) {
+    size_t pos = atomic_load_explicit(&chan->dequeue_pos, memory_order_relaxed);
+    for (;;) {
+        size_t idx = pos % chan->cap;
+        _Atomic size_t* cell = &chan->cell_seq[idx];
+        size_t seq = atomic_load_explicit(cell, memory_order_acquire);
+        size_t expected = pos * 2 + 1;
+        intptr_t dif = (intptr_t)(seq - expected);
+        if (dif == 0) {
+            if (atomic_compare_exchange_weak_explicit(
+                    &chan->dequeue_pos, &pos, pos + 1,
+                    memory_order_relaxed, memory_order_relaxed)) {
+                if (out_item != NULL) {
+                    memcpy(out_item, chan->buffer + idx * chan->item_size, chan->item_size);
+                }
+                atomic_store_explicit(
+                    cell, expected + chan->cap * 2 - 1, memory_order_release
+                );
+                return true;
+            }
+        } else if (dif < 0) {
+            return false;
+        } else {
+            pos = atomic_load_explicit(&chan->dequeue_pos, memory_order_relaxed);
+        }
+    }
+}
+
+static inline void vela__rt__chan_notify_data(vela__rt__chan* chan, bool wake_all) {
+    atomic_thread_fence(memory_order_seq_cst);
+    if (atomic_load_explicit(&chan->data_waiters, memory_order_seq_cst) > 0) {
+#if VELA_RT_HAVE_FUTEX
+        atomic_fetch_add_explicit(&chan->data_epoch, 1, memory_order_seq_cst);
+        vela__rt__chan_futex_wake(&chan->data_epoch, wake_all ? 0x7fffffff : 1);
+#else
+        pthread_mutex_lock(&chan->lock);
+        atomic_fetch_add_explicit(&chan->data_epoch, 1, memory_order_seq_cst);
+        if (wake_all) {
+            pthread_cond_broadcast(&chan->not_empty);
+        } else {
+            pthread_cond_signal(&chan->not_empty);
+        }
+        pthread_mutex_unlock(&chan->lock);
+#endif
+    }
+    if (atomic_load_explicit(&chan->waiters_head, memory_order_seq_cst) != NULL) {
+        pthread_mutex_lock(&chan->lock);
+        vela__rt__chan_wake_waiters_locked(chan);
+        pthread_mutex_unlock(&chan->lock);
+    }
+}
+
+static inline void vela__rt__chan_notify_space(vela__rt__chan* chan, bool wake_all) {
+    atomic_thread_fence(memory_order_seq_cst);
+    if (atomic_load_explicit(&chan->space_waiters, memory_order_seq_cst) > 0) {
+#if VELA_RT_HAVE_FUTEX
+        atomic_fetch_add_explicit(&chan->space_epoch, 1, memory_order_seq_cst);
+        vela__rt__chan_futex_wake(&chan->space_epoch, wake_all ? 0x7fffffff : 1);
+#else
+        pthread_mutex_lock(&chan->lock);
+        atomic_fetch_add_explicit(&chan->space_epoch, 1, memory_order_seq_cst);
+        if (wake_all) {
+            pthread_cond_broadcast(&chan->not_full);
+        } else {
+            pthread_cond_signal(&chan->not_full);
+        }
+        pthread_mutex_unlock(&chan->lock);
+#endif
+    }
+    if (atomic_load_explicit(&chan->waiters_head, memory_order_seq_cst) != NULL) {
+        pthread_mutex_lock(&chan->lock);
+        vela__rt__chan_wake_waiters_locked(chan);
+        pthread_mutex_unlock(&chan->lock);
+    }
+}
+
+static inline void vela__rt__chan_notify_actor(vela__rt__chan* chan) {
+    if (!atomic_load_explicit(&chan->actor_attached, memory_order_acquire)) return;
+    void (*fn)(void*) = NULL;
+    void* ctx = NULL;
+    bool submit = false;
+    pthread_mutex_lock(&chan->lock);
+    if (chan->on_message != NULL && !chan->scheduled) {
+        chan->scheduled = true;
+        fn = chan->on_message;
+        ctx = chan->actor_ctx;
+        submit = true;
+    }
+    pthread_mutex_unlock(&chan->lock);
+    if (submit) {
+        vela__rt__sched_submit(fn, ctx);
+    }
+}
+
+static inline void vela__rt__chan_after_push(vela__rt__chan* chan) {
+    vela__rt__chan_notify_data(chan, false);
+    vela__rt__chan_notify_actor(chan);
+}
+
+static inline void vela__rt__chan_after_pop(vela__rt__chan* chan) {
+    vela__rt__chan_notify_space(chan, false);
 }
 
 static inline int64_t vela__rt__chan_new(int64_t cap_in, int64_t item_size_in) {
@@ -6500,12 +6773,24 @@ static inline int64_t vela__rt__chan_new(int64_t cap_in, int64_t item_size_in) {
         free(chan);
         vela__rt__out_of_memory();
     }
+    chan->cell_seq = (_Atomic size_t*)malloc(cap * sizeof(_Atomic size_t));
+    if (chan->cell_seq == NULL) {
+        free(chan->buffer);
+        free(chan);
+        vela__rt__out_of_memory();
+    }
+    for (size_t i = 0; i < cap; i++) {
+        atomic_init(&chan->cell_seq[i], i * 2);
+    }
     chan->cap = cap;
     chan->item_size = item_size;
-    chan->count = 0;
-    chan->head = 0;
-    chan->tail = 0;
-    chan->closed = false;
+    atomic_init(&chan->enqueue_pos, 0);
+    atomic_init(&chan->dequeue_pos, 0);
+    atomic_init(&chan->gate, 0);
+    atomic_init(&chan->data_epoch, 0);
+    atomic_init(&chan->space_epoch, 0);
+    atomic_init(&chan->data_waiters, 0);
+    atomic_init(&chan->space_waiters, 0);
     chan->is_commitment = false;
     chan->worker_done = false;
     chan->region_spliced = false;
@@ -6516,41 +6801,33 @@ static inline int64_t vela__rt__chan_new(int64_t cap_in, int64_t item_size_in) {
     chan->on_message = NULL;
     chan->actor_ctx = NULL;
     chan->scheduled = false;
+    atomic_init(&chan->actor_attached, false);
     chan->waiters = NULL;
-    atomic_init(&chan->ops, 0);
+    atomic_init(&chan->waiters_head, NULL);
+    chan->slot = NULL;
     pthread_mutex_init(&chan->lock, NULL);
     pthread_cond_init(&chan->not_empty, NULL);
     pthread_cond_init(&chan->not_full, NULL);
     pthread_cond_init(&chan->done_cond, NULL);
 
     pthread_mutex_lock(&vela__rt__global_chan_table.lock);
-    vela__rt__chan_init_table_if_needed();
-    size_t index = 0;
-    while (index < vela__rt__global_chan_table.count && vela__rt__global_chan_table.slots[index].chan != NULL) {
-        index++;
+    if (vela__rt__global_chan_table.free_head == (size_t)-1) {
+        vela__rt__chan_add_page_locked();
     }
-    if (index == vela__rt__global_chan_table.count) {
-        size_t new_count = vela__rt__global_chan_table.count == 0 ? 8 : vela__rt__global_chan_table.count * 2;
-        vela__rt__chan_slot* new_slots = (vela__rt__chan_slot*)realloc(
-            vela__rt__global_chan_table.slots, new_count * sizeof(vela__rt__chan_slot)
-        );
-        if (new_slots == NULL) {
-            pthread_mutex_unlock(&vela__rt__global_chan_table.lock);
-            free(chan->buffer);
-            free(chan);
-            vela__rt__out_of_memory();
-        }
-        for (size_t i = vela__rt__global_chan_table.count; i < new_count; i++) {
-            new_slots[i].chan = NULL;
-            new_slots[i].generation = 0;
-        }
-        vela__rt__global_chan_table.slots = new_slots;
-        vela__rt__global_chan_table.count = new_count;
+    size_t index = vela__rt__global_chan_table.free_head;
+    vela__rt__chan_slot* slot = vela__rt__chan_slot_at(index);
+    if (slot == NULL) {
+        pthread_mutex_unlock(&vela__rt__global_chan_table.lock);
+        vela__rt__out_of_memory();
     }
-    vela__rt__chan_slot* slot = &vela__rt__global_chan_table.slots[index];
-    slot->chan = chan;
-    slot->generation++;
-    int64_t handle = (int64_t)(((uint64_t)slot->generation << 32) | (uint64_t)index);
+    vela__rt__global_chan_table.free_head = slot->next_free;
+    slot->next_free = (size_t)-1;
+    uint32_t generation = atomic_load_explicit(&slot->generation, memory_order_relaxed) + 1;
+    atomic_store_explicit(&slot->generation, generation, memory_order_relaxed);
+    chan->slot = slot;
+    atomic_store_explicit(&slot->chan, chan, memory_order_release);
+    atomic_store_explicit(&slot->pins, 0, memory_order_release);
+    int64_t handle = (int64_t)(((uint64_t)generation << 32) | (uint64_t)index);
     pthread_mutex_unlock(&vela__rt__global_chan_table.lock);
     return handle;
 }
@@ -6560,62 +6837,64 @@ static inline int64_t vela__rt__chan_new(int64_t cap_in, int64_t item_size_in) {
    then every in-flight operation is waited out before the memory goes. Handles
    copied anywhere either pin before the clearing or fail the generation check
    after it — no use-after-free either way. Destroying twice is a no-op. */
-static inline void vela__rt__chan_push_locked(vela__rt__chan* chan, const void* item) {
-    memcpy(chan->buffer + (chan->tail * chan->item_size), item, chan->item_size);
-    chan->tail = (chan->tail + 1) % chan->cap;
-    chan->count++;
-    pthread_cond_signal(&chan->not_empty);
-    if (chan->on_message != NULL && !chan->scheduled) {
-        chan->scheduled = true;
-        vela__rt__sched_submit(chan->on_message, chan->actor_ctx);
-    }
-    vela__rt__chan_wake_waiters_locked(chan);
-}
-
-static inline void vela__rt__chan_pop_locked(vela__rt__chan* chan, void* out_item, bool* out_drained) {
-    if (out_item != NULL) {
-        memcpy(out_item, chan->buffer + (chan->head * chan->item_size), chan->item_size);
-    }
-    chan->head = (chan->head + 1) % chan->cap;
-    chan->count--;
-    pthread_cond_signal(&chan->not_full);
-    vela__rt__chan_wake_waiters_locked(chan);
-    /* Commitments stay pinned until structured scope cleanup confirms worker_done. */
-    *out_drained = !chan->is_commitment && chan->closed && chan->count == 0;
-}
-
 static inline void vela__rt__chan_destroy(int64_t handle) {
     if (handle <= 0) return;
-    size_t index = (size_t)(handle & 0xffffffffu);
-    uint32_t generation = (uint32_t)((uint64_t)handle >> 32);
+    uint64_t raw = (uint64_t)handle;
+    size_t index = (size_t)(uint32_t)raw;
+    uint32_t generation = (uint32_t)(raw >> 32);
+    vela__rt__chan_slot* slot = vela__rt__chan_slot_at(index);
+    if (slot == NULL) return;
     vela__rt__chan* chan = NULL;
     pthread_mutex_lock(&vela__rt__global_chan_table.lock);
-    if (index < vela__rt__global_chan_table.count) {
-        vela__rt__chan_slot* slot = &vela__rt__global_chan_table.slots[index];
-        if (slot->generation == generation && slot->chan != NULL) {
-            chan = slot->chan;
-            slot->chan = NULL;
-            slot->generation++;
+    if (atomic_load_explicit(&slot->generation, memory_order_relaxed) == generation) {
+        chan = atomic_load_explicit(&slot->chan, memory_order_relaxed);
+        if (chan != NULL) {
+            uintptr_t old_pins = atomic_fetch_or_explicit(
+                &slot->pins, VELA__RT__CHAN_SLOT_DESTROYING, memory_order_acq_rel
+            );
+            if (old_pins & VELA__RT__CHAN_SLOT_DESTROYING) {
+                chan = NULL;
+            } else {
+                atomic_store_explicit(&slot->chan, NULL, memory_order_release);
+                atomic_store_explicit(
+                    &slot->generation, generation + 1, memory_order_release
+                );
+            }
         }
     }
     pthread_mutex_unlock(&vela__rt__global_chan_table.lock);
     if (chan == NULL) return;
+    atomic_fetch_or_explicit(
+        &chan->gate,
+        VELA__RT__CHAN_GATE_CLOSING | VELA__RT__CHAN_GATE_CLOSED,
+        memory_order_seq_cst
+    );
+    vela__rt__chan_notify_space(chan, true);
+    vela__rt__chan_notify_data(chan, true);
     pthread_mutex_lock(&chan->lock);
-    chan->closed = true;
     chan->on_message = NULL;
+    atomic_store_explicit(&chan->actor_attached, false, memory_order_release);
     pthread_cond_broadcast(&chan->not_empty);
     pthread_cond_broadcast(&chan->not_full);
+    pthread_cond_broadcast(&chan->done_cond);
     vela__rt__chan_wake_waiters_locked(chan);
     pthread_mutex_unlock(&chan->lock);
-    while (atomic_load_explicit(&chan->ops, memory_order_seq_cst) > 0) {
+    for (;;) {
+        uintptr_t pins = atomic_load_explicit(&slot->pins, memory_order_acquire);
+        if ((pins & ~VELA__RT__CHAN_SLOT_DESTROYING) == 0) break;
         sched_yield();
     }
     pthread_cond_destroy(&chan->not_empty);
     pthread_cond_destroy(&chan->not_full);
     pthread_cond_destroy(&chan->done_cond);
     pthread_mutex_destroy(&chan->lock);
+    free(chan->cell_seq);
     free(chan->buffer);
     free(chan);
+    pthread_mutex_lock(&vela__rt__global_chan_table.lock);
+    slot->next_free = vela__rt__global_chan_table.free_head;
+    vela__rt__global_chan_table.free_head = index;
+    pthread_mutex_unlock(&vela__rt__global_chan_table.lock);
 }
 
 static inline void vela__rt__chan_attach_actor(int64_t handle, void (*on_message)(void* ctx), void* actor_ctx) {
@@ -6625,41 +6904,194 @@ static inline void vela__rt__chan_attach_actor(int64_t handle, void (*on_message
     chan->on_message = on_message;
     chan->actor_ctx = actor_ctx;
     chan->scheduled = false;
+    atomic_store_explicit(&chan->actor_attached, true, memory_order_release);
     pthread_mutex_unlock(&chan->lock);
     vela__rt__chan_unpin(chan);
 }
 
+/* Returns 1 to resubmit, 2 when closed and drained, 0 when parked. */
+static inline int vela__rt__chan_actor_park(vela__rt__chan* chan) {
+    pthread_mutex_lock(&chan->lock);
+    if (!vela__rt__chan_ring_empty(chan)) {
+        pthread_mutex_unlock(&chan->lock);
+        return 1;
+    }
+    if (vela__rt__chan_is_closed(chan)) {
+        pthread_mutex_unlock(&chan->lock);
+        return 2;
+    }
+    chan->scheduled = false;
+    pthread_mutex_unlock(&chan->lock);
+    return 0;
+}
+
+static inline bool vela__rt__chan_pop_drained(vela__rt__chan* chan) {
+    return !chan->is_commitment
+        && vela__rt__chan_is_closed(chan)
+        && vela__rt__chan_ring_empty(chan);
+}
+
+#if !VELA_RT_HAVE_FUTEX
+static inline void vela__rt__chan_wait_cond(
+    vela__rt__chan* chan,
+    _Atomic uint32_t* epoch,
+    uint32_t seen,
+    pthread_cond_t* cond
+) {
+    pthread_mutex_lock(&chan->lock);
+    while (atomic_load_explicit(epoch, memory_order_acquire) == seen) {
+        pthread_cond_wait(cond, &chan->lock);
+    }
+    pthread_mutex_unlock(&chan->lock);
+}
+#endif
+
 static inline bool vela__rt__chan_send(int64_t handle, const void* item) {
     vela__rt__chan* chan = vela__rt__chan_of(handle);
     if (chan == NULL) return false;
+    if (!vela__rt__chan_send_enter(chan)) {
+        vela__rt__chan_unpin(chan);
+        return false;
+    }
     bool sent = false;
-    pthread_mutex_lock(&chan->lock);
-    while (chan->count == chan->cap && !chan->closed) {
-        pthread_cond_wait(&chan->not_full, &chan->lock);
+    unsigned spin = VELA__RT__CHAN_SPIN_INITIAL;
+    for (;;) {
+        if (vela__rt__chan_ring_try_push(chan, item)) {
+            sent = true;
+            break;
+        }
+        uint32_t gate = atomic_load_explicit(&chan->gate, memory_order_seq_cst);
+        if (gate & (VELA__RT__CHAN_GATE_CLOSING | VELA__RT__CHAN_GATE_CLOSED)) break;
+        uint32_t seen = atomic_load_explicit(&chan->space_epoch, memory_order_seq_cst);
+        bool pushed = false;
+        for (unsigned i = 0; i < spin; i++) {
+            vela__rt__chan_spin_step(i);
+            if (vela__rt__chan_ring_try_push(chan, item)) {
+                pushed = true;
+                break;
+            }
+            gate = atomic_load_explicit(&chan->gate, memory_order_acquire);
+            if (gate & (VELA__RT__CHAN_GATE_CLOSING | VELA__RT__CHAN_GATE_CLOSED)) break;
+            if (atomic_load_explicit(&chan->space_epoch, memory_order_acquire) != seen) break;
+        }
+        if (pushed) {
+            sent = true;
+            break;
+        }
+        gate = atomic_load_explicit(&chan->gate, memory_order_seq_cst);
+        if (gate & (VELA__RT__CHAN_GATE_CLOSING | VELA__RT__CHAN_GATE_CLOSED)) break;
+        if (atomic_load_explicit(&chan->space_epoch, memory_order_seq_cst) != seen) {
+            if (spin < VELA__RT__CHAN_SPIN_MAX) spin *= 2;
+            continue;
+        }
+        atomic_fetch_add_explicit(&chan->space_waiters, 1, memory_order_seq_cst);
+        if (vela__rt__chan_ring_try_push(chan, item)) {
+            atomic_fetch_sub_explicit(&chan->space_waiters, 1, memory_order_relaxed);
+            sent = true;
+            break;
+        }
+        gate = atomic_load_explicit(&chan->gate, memory_order_seq_cst);
+        if (gate & (VELA__RT__CHAN_GATE_CLOSING | VELA__RT__CHAN_GATE_CLOSED)) {
+            atomic_fetch_sub_explicit(&chan->space_waiters, 1, memory_order_relaxed);
+            break;
+        }
+        if (atomic_load_explicit(&chan->space_epoch, memory_order_seq_cst) != seen) {
+            atomic_fetch_sub_explicit(&chan->space_waiters, 1, memory_order_relaxed);
+            if (spin < VELA__RT__CHAN_SPIN_MAX) spin *= 2;
+            continue;
+        }
+#if VELA_RT_HAVE_FUTEX
+        vela__rt__chan_futex_wait(&chan->space_epoch, seen);
+#else
+        vela__rt__chan_wait_cond(chan, &chan->space_epoch, seen, &chan->not_full);
+#endif
+        atomic_fetch_sub_explicit(&chan->space_waiters, 1, memory_order_relaxed);
+        if (spin < VELA__RT__CHAN_SPIN_MAX) spin *= 2;
     }
-    if (!chan->closed) {
-        vela__rt__chan_push_locked(chan, item);
-        sent = true;
+    vela__rt__chan_send_leave(chan);
+    if (sent) {
+        vela__rt__chan_after_push(chan);
     }
-    pthread_mutex_unlock(&chan->lock);
     vela__rt__chan_unpin(chan);
     return sent;
+}
+
+static inline bool vela__rt__chan_recv_wait(
+    vela__rt__chan* chan,
+    void* out_item,
+    bool* out_drained
+) {
+    unsigned spin = VELA__RT__CHAN_SPIN_INITIAL;
+    for (;;) {
+        if (vela__rt__chan_ring_try_pop(chan, out_item)) {
+            *out_drained = vela__rt__chan_pop_drained(chan);
+            return true;
+        }
+        uint32_t gate = atomic_load_explicit(&chan->gate, memory_order_seq_cst);
+        if (gate & VELA__RT__CHAN_GATE_CLOSED) {
+            if (vela__rt__chan_ring_try_pop(chan, out_item)) {
+                *out_drained = vela__rt__chan_pop_drained(chan);
+                return true;
+            }
+            *out_drained = false;
+            return false;
+        }
+        uint32_t seen = atomic_load_explicit(&chan->data_epoch, memory_order_seq_cst);
+        bool popped = false;
+        for (unsigned i = 0; i < spin; i++) {
+            vela__rt__chan_spin_step(i);
+            if (vela__rt__chan_ring_try_pop(chan, out_item)) {
+                popped = true;
+                break;
+            }
+            gate = atomic_load_explicit(&chan->gate, memory_order_acquire);
+            if (gate & VELA__RT__CHAN_GATE_CLOSED) break;
+            if (atomic_load_explicit(&chan->data_epoch, memory_order_acquire) != seen) break;
+        }
+        if (popped) {
+            *out_drained = vela__rt__chan_pop_drained(chan);
+            return true;
+        }
+        gate = atomic_load_explicit(&chan->gate, memory_order_seq_cst);
+        if (gate & VELA__RT__CHAN_GATE_CLOSED) continue;
+        if (atomic_load_explicit(&chan->data_epoch, memory_order_seq_cst) != seen) {
+            if (spin < VELA__RT__CHAN_SPIN_MAX) spin *= 2;
+            continue;
+        }
+        atomic_fetch_add_explicit(&chan->data_waiters, 1, memory_order_seq_cst);
+        if (vela__rt__chan_ring_try_pop(chan, out_item)) {
+            atomic_fetch_sub_explicit(&chan->data_waiters, 1, memory_order_relaxed);
+            *out_drained = vela__rt__chan_pop_drained(chan);
+            return true;
+        }
+        gate = atomic_load_explicit(&chan->gate, memory_order_seq_cst);
+        if (gate & VELA__RT__CHAN_GATE_CLOSED) {
+            atomic_fetch_sub_explicit(&chan->data_waiters, 1, memory_order_relaxed);
+            continue;
+        }
+        if (atomic_load_explicit(&chan->data_epoch, memory_order_seq_cst) != seen) {
+            atomic_fetch_sub_explicit(&chan->data_waiters, 1, memory_order_relaxed);
+            if (spin < VELA__RT__CHAN_SPIN_MAX) spin *= 2;
+            continue;
+        }
+#if VELA_RT_HAVE_FUTEX
+        vela__rt__chan_futex_wait(&chan->data_epoch, seen);
+#else
+        vela__rt__chan_wait_cond(chan, &chan->data_epoch, seen, &chan->not_empty);
+#endif
+        atomic_fetch_sub_explicit(&chan->data_waiters, 1, memory_order_relaxed);
+        if (spin < VELA__RT__CHAN_SPIN_MAX) spin *= 2;
+    }
 }
 
 static inline bool vela__rt__chan_recv(int64_t handle, void* out_item) {
     vela__rt__chan* chan = vela__rt__chan_of(handle);
     if (chan == NULL) return false;
-    bool got = false;
     bool drained = false;
-    pthread_mutex_lock(&chan->lock);
-    while (chan->count == 0 && !chan->closed) {
-        pthread_cond_wait(&chan->not_empty, &chan->lock);
+    bool got = vela__rt__chan_recv_wait(chan, out_item, &drained);
+    if (got) {
+        vela__rt__chan_after_pop(chan);
     }
-    if (chan->count > 0) {
-        vela__rt__chan_pop_locked(chan, out_item, &drained);
-        got = true;
-    }
-    pthread_mutex_unlock(&chan->lock);
     vela__rt__chan_unpin(chan);
     if (drained) {
         vela__rt__chan_destroy(handle);
@@ -6670,14 +7102,11 @@ static inline bool vela__rt__chan_recv(int64_t handle, void* out_item) {
 static inline bool vela__rt__chan_try_recv(int64_t handle, void* out_item) {
     vela__rt__chan* chan = vela__rt__chan_of(handle);
     if (chan == NULL) return false;
-    bool got = false;
-    bool drained = false;
-    pthread_mutex_lock(&chan->lock);
-    if (chan->count > 0) {
-        vela__rt__chan_pop_locked(chan, out_item, &drained);
-        got = true;
+    bool got = vela__rt__chan_ring_try_pop(chan, out_item);
+    bool drained = got && vela__rt__chan_pop_drained(chan);
+    if (got) {
+        vela__rt__chan_after_pop(chan);
     }
-    pthread_mutex_unlock(&chan->lock);
     vela__rt__chan_unpin(chan);
     if (drained) {
         vela__rt__chan_destroy(handle);
@@ -6688,20 +7117,27 @@ static inline bool vela__rt__chan_try_recv(int64_t handle, void* out_item) {
 static inline void vela__rt__chan_close(int64_t handle) {
     vela__rt__chan* chan = vela__rt__chan_of(handle);
     if (chan == NULL) return;
-    bool empty = false;
-    pthread_mutex_lock(&chan->lock);
-    if (!chan->closed) {
-        chan->closed = true;
-        if (chan->on_message != NULL && !chan->scheduled) {
-            chan->scheduled = true;
-            vela__rt__sched_submit(chan->on_message, chan->actor_ctx);
+    uint32_t old = atomic_fetch_or_explicit(
+        &chan->gate, VELA__RT__CHAN_GATE_CLOSING, memory_order_seq_cst
+    );
+    if (!(old & (VELA__RT__CHAN_GATE_CLOSING | VELA__RT__CHAN_GATE_CLOSED))) {
+        vela__rt__chan_notify_space(chan, true);
+        while ((atomic_load_explicit(&chan->gate, memory_order_acquire)
+                & VELA__RT__CHAN_GATE_SENDERS) != 0) {
+            sched_yield();
         }
-        pthread_cond_broadcast(&chan->not_empty);
-        pthread_cond_broadcast(&chan->not_full);
-        vela__rt__chan_wake_waiters_locked(chan);
+        atomic_fetch_or_explicit(
+            &chan->gate, VELA__RT__CHAN_GATE_CLOSED, memory_order_seq_cst
+        );
+        vela__rt__chan_notify_data(chan, true);
+        vela__rt__chan_notify_actor(chan);
+    } else {
+        while (!(atomic_load_explicit(&chan->gate, memory_order_acquire)
+                 & VELA__RT__CHAN_GATE_CLOSED)) {
+            sched_yield();
+        }
     }
-    empty = chan->count == 0;
-    pthread_mutex_unlock(&chan->lock);
+    bool empty = vela__rt__chan_ring_empty(chan);
     vela__rt__chan_unpin(chan);
     if (empty) {
         vela__rt__chan_destroy(handle);
@@ -6739,37 +7175,55 @@ static inline bool vela__rt__select_try_arm(
         *out_closed = true;
         return arm->op == VELA__RT__SELECT_RECV_NONE;
     }
-    bool ready = false;
-    pthread_mutex_lock(&chan->lock);
     switch (arm->op) {
-        case VELA__RT__SELECT_RECV:
-            if (chan->count > 0) {
-                vela__rt__chan_pop_locked(chan, arm->item_ptr, out_drained);
-                if (chan->is_commitment && !chan->region_spliced) {
+        case VELA__RT__SELECT_RECV: {
+            bool commitment = chan->is_commitment;
+            if (commitment) {
+                pthread_mutex_lock(&chan->lock);
+            }
+            bool popped = vela__rt__chan_ring_try_pop(chan, arm->item_ptr);
+            if (popped) {
+                *out_drained = vela__rt__chan_pop_drained(chan);
+                if (commitment && !chan->region_spliced) {
                     vela__rt__region_splice(chan->target_region, &chan->worker_region);
                     chan->region_spliced = true;
                 }
-                ready = true;
-            } else if (chan->closed) {
+            }
+            if (commitment) {
+                pthread_mutex_unlock(&chan->lock);
+            }
+            if (popped) {
+                vela__rt__chan_after_pop(chan);
+                return true;
+            }
+            if (vela__rt__chan_is_closed(chan)) {
                 *out_closed = true;
             }
-            break;
+            return false;
+        }
         case VELA__RT__SELECT_RECV_NONE:
-            if (chan->closed && chan->count == 0) {
-                ready = true;
-            }
-            break;
+            return vela__rt__chan_is_closed(chan) && vela__rt__chan_ring_empty(chan);
         case VELA__RT__SELECT_SEND:
-            if (chan->closed) {
+            if (vela__rt__chan_is_closed(chan)) {
                 *out_closed = true;
-            } else if (chan->count < chan->cap) {
-                vela__rt__chan_push_locked(chan, arm->item_ptr);
-                ready = true;
+                return false;
             }
-            break;
+            if (!vela__rt__chan_send_enter(chan)) {
+                uint32_t gate = atomic_load_explicit(&chan->gate, memory_order_acquire);
+                if (gate & (VELA__RT__CHAN_GATE_CLOSING | VELA__RT__CHAN_GATE_CLOSED)) {
+                    *out_closed = true;
+                }
+                return false;
+            }
+            bool pushed = vela__rt__chan_ring_try_push(chan, arm->item_ptr);
+            vela__rt__chan_send_leave(chan);
+            if (pushed) {
+                vela__rt__chan_after_push(chan);
+                return true;
+            }
+            return false;
     }
-    pthread_mutex_unlock(&chan->lock);
-    return ready;
+    return false;
 }
 
 static inline int64_t vela__rt__select_probe_all(
@@ -6857,6 +7311,7 @@ static inline void vela__rt__select_unsubscribe(
             }
             cur = &(*cur)->next;
         }
+        atomic_store_explicit(&chan->waiters_head, chan->waiters, memory_order_seq_cst);
         pthread_mutex_unlock(&chan->lock);
     }
 }
@@ -6957,8 +7412,12 @@ static inline int64_t vela__rt__chan_select(
         pthread_mutex_lock(&unique_chans[i]->lock);
         nodes[i].next = unique_chans[i]->waiters;
         unique_chans[i]->waiters = &nodes[i];
+        atomic_store_explicit(
+            &unique_chans[i]->waiters_head, unique_chans[i]->waiters, memory_order_seq_cst
+        );
         pthread_mutex_unlock(&unique_chans[i]->lock);
     }
+    atomic_thread_fence(memory_order_seq_cst);
 
     for (;;) {
         pthread_mutex_lock(&waiter.lock);
@@ -7038,9 +7497,9 @@ cleanup_pins:
 static inline int64_t vela__rt__chan_len(int64_t handle) {
     vela__rt__chan* chan = vela__rt__chan_of(handle);
     if (chan == NULL) return 0;
-    pthread_mutex_lock(&chan->lock);
-    int64_t len = (int64_t)chan->count;
-    pthread_mutex_unlock(&chan->lock);
+    size_t enq = atomic_load_explicit(&chan->enqueue_pos, memory_order_acquire);
+    size_t deq = atomic_load_explicit(&chan->dequeue_pos, memory_order_acquire);
+    int64_t len = enq >= deq ? (int64_t)(enq - deq) : 0;
     vela__rt__chan_unpin(chan);
     return len;
 }
@@ -7092,17 +7551,24 @@ static inline void vela__rt__commit_start(void (*fn)(void* arg), void* arg) {
 static inline void vela__rt__commit_complete(int64_t handle, const void* item) {
     vela__rt__chan* chan = vela__rt__chan_of(handle);
     if (chan == NULL) return;
-    pthread_mutex_lock(&chan->lock);
-    if (!chan->closed && chan->count == 0 && item != NULL) {
-        memcpy(chan->buffer, item, chan->item_size);
-        chan->count = 1;
+    if (item != NULL) {
+        uint32_t gate = atomic_load_explicit(&chan->gate, memory_order_acquire);
+        if (!(gate & (VELA__RT__CHAN_GATE_CLOSING | VELA__RT__CHAN_GATE_CLOSED))
+            && vela__rt__chan_ring_empty(chan)) {
+            (void)vela__rt__chan_ring_try_push(chan, item);
+        }
     }
-    chan->closed = true;
+    pthread_mutex_lock(&chan->lock);
+    atomic_fetch_or_explicit(
+        &chan->gate,
+        VELA__RT__CHAN_GATE_CLOSING | VELA__RT__CHAN_GATE_CLOSED,
+        memory_order_seq_cst
+    );
     chan->worker_done = true;
     pthread_cond_broadcast(&chan->not_empty);
     pthread_cond_broadcast(&chan->done_cond);
-    vela__rt__chan_wake_waiters_locked(chan);
     pthread_mutex_unlock(&chan->lock);
+    vela__rt__chan_notify_data(chan, true);
     vela__rt__chan_unpin(chan);
 }
 
@@ -7113,25 +7579,32 @@ static inline void vela__rt__commit_wait_into(int64_t handle, void* out_item, ve
     }
     bool got = false;
     pthread_mutex_lock(&chan->lock);
-    while (chan->count == 0 && !chan->closed) {
+    for (;;) {
+        if (vela__rt__chan_ring_try_pop(chan, out_item)) {
+            got = true;
+            break;
+        }
+        if (vela__rt__chan_is_closed(chan)) break;
         pthread_mutex_unlock(&chan->lock);
         vela__rt__sched_ensure_progress();
         pthread_mutex_lock(&chan->lock);
-        if (chan->count == 0 && !chan->closed) {
+        if (!vela__rt__chan_ring_try_pop(chan, out_item)) {
+            if (vela__rt__chan_is_closed(chan)) break;
             pthread_cond_wait(&chan->not_empty, &chan->lock);
-        }
-    }
-    if (chan->count > 0) {
-        bool drained = false;
-        vela__rt__chan_pop_locked(chan, out_item, &drained);
-        if (!chan->region_spliced) {
-            vela__rt__region* dst = override_dst != NULL ? override_dst : chan->target_region;
-            vela__rt__region_splice(dst, &chan->worker_region);
-            chan->region_spliced = true;
+            continue;
         }
         got = true;
+        break;
+    }
+    if (got && !chan->region_spliced) {
+        vela__rt__region* dst = override_dst != NULL ? override_dst : chan->target_region;
+        vela__rt__region_splice(dst, &chan->worker_region);
+        chan->region_spliced = true;
     }
     pthread_mutex_unlock(&chan->lock);
+    if (got) {
+        vela__rt__chan_after_pop(chan);
+    }
     vela__rt__chan_unpin(chan);
     if (!got) {
         vela__rt__int_trap("commitment was already consumed", "<<-");
@@ -7147,9 +7620,7 @@ static inline bool vela__rt__commit_poll(int64_t handle, void* out_item) {
     if (chan == NULL) return false;
     bool got = false;
     pthread_mutex_lock(&chan->lock);
-    if (chan->count > 0) {
-        bool drained = false;
-        vela__rt__chan_pop_locked(chan, out_item, &drained);
+    if (vela__rt__chan_ring_try_pop(chan, out_item)) {
         if (!chan->region_spliced) {
             vela__rt__region_splice(chan->target_region, &chan->worker_region);
             chan->region_spliced = true;
@@ -7157,6 +7628,9 @@ static inline bool vela__rt__commit_poll(int64_t handle, void* out_item) {
         got = true;
     }
     pthread_mutex_unlock(&chan->lock);
+    if (got) {
+        vela__rt__chan_after_pop(chan);
+    }
     vela__rt__chan_unpin(chan);
     return got;
 }

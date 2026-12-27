@@ -352,8 +352,7 @@
         <div class="mini-card">
           <h4>3. Thread-Safe Channels</h4>
           <p>
-            <code>Chan[T]</code> (<code>chan_new&lt;T&gt;(cap)</code>) is a bounded FIFO ring buffer protected by
-            a mutex and condition variables (<code>not_empty</code> / <code>not_full</code>), supporting
+            <code>Chan[T]</code> (<code>chan_new&lt;T&gt;(cap)</code>) is a bounded FIFO ring buffer with atomic cell-sequence coordination, adaptive bounded spin, and a Linux <code>futex</code> wait path (portable pthread condition-variable fallback), supporting
             <code>dispatch</code>, <code>wait_and_receive</code>, non-blocking <code>receive</code>, and <code>close</code>.
           </p>
         </div>
@@ -549,7 +548,7 @@
       </table>
 
       <div class="note">
-        <strong>Runtime Performance Roadmap (<code>benchmarks.html</code>):</strong> Today's channel &amp; scheduler implementation runs on OS <code>pthread</code>s with mutex/condvar signaling (<code>482.4 ms</code> vs Go's <code>29.2 ms</code> on 100k token hops). See <a href="benchmarks.html#improvements">Benchmarks Track A (C1&ndash;C4)</a> for our 3-phase upgrade to lock-free handle tables, Vyukov atomic ring buffers, user-space M:N fibers, and direct <code>sudog</code> stack handoff.
+        <strong>Channel Runtime Status (C1 + C2):</strong> Channel handle lookup now runs through a lock-free pinned slot table (<code>C1</code>), and channel waits use an atomic ring buffer with adaptive bounded spin before a Linux <code>futex</code> wait (portable pthread condvar fallback) (<code>C2</code>). See <a href="benchmarks.html#improvements">Benchmarks Track A</a> for details; user-space M:N fibers (<code>C3</code>) and direct <code>sudog</code> stack handoff (<code>C4</code>) remain future work.
       </div>
 
       <div class="note">

@@ -1250,22 +1250,18 @@ impl Generator {
         self.w.line("return;");
         self.w.close();
         self.w.open("else");
-        self.w.line("pthread_mutex_lock(&chan->lock);");
-        self.w.open("if (chan->count > 0)");
-        self.w.line("pthread_mutex_unlock(&chan->lock);");
+        self.w.line("int vela__actor_state = vela__rt__chan_actor_park(chan);");
+        self.w.open("if (vela__actor_state == 1)");
         self.w.line("vela__rt__chan_unpin(chan);");
         self.w.line(&format!("vela__rt__sched_submit({}__step, vela__ctx);", actor_name));
         self.w.line("return;");
         self.w.close();
-        self.w.open("if (chan->closed && chan->count == 0)");
-        self.w.line("pthread_mutex_unlock(&chan->lock);");
+        self.w.open("if (vela__actor_state == 2)");
         self.w.line("vela__rt__chan_unpin(chan);");
         self.w.line("free(vela__ctx);");
         self.w.line("vela__rt__chan_destroy(mailbox);");
         self.w.line("return;");
         self.w.close();
-        self.w.line("chan->scheduled = false;");
-        self.w.line("pthread_mutex_unlock(&chan->lock);");
         self.w.line("vela__rt__chan_unpin(chan);");
         self.w.close();
 
