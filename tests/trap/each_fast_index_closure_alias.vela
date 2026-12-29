@@ -1,0 +1,14 @@
+; trap: index 101 is out of range 0..3 at 11:16 in task 'main'
+task main()
+    region r
+    flex xs = new [int]([10, 20, 30]) at r
+    flex off = 0
+    region s
+    fixed bump = [flex& off, @s]() -> nothing
+        off = 100
+    fi
+    each j in 0..2
+        show(xs[off + j])
+        bump()
+    fi
+fi

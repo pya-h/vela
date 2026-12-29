@@ -1148,12 +1148,12 @@ vela__rt__chan_unpin(chan);                       // 4. seq_cst-- memory barrier
         </div>
         <div class="pipe-diagram">
           <div class="pipe-lane">
-            <span class="pipe-tag bad">Pre-L1 / Current</span>
+            <span class="pipe-tag bad">Pre-L1 / Pre-L2b</span>
             <span class="pipe-node hot">pow(dist2, 0.5) (fixed in L1)</span>
             <span class="pipe-arrow">&rarr;</span>
-            <span class="pipe-node hot">vela__rt__add(in_off, j) trap</span>
+            <span class="pipe-node hot">vela__rt__add(in_off, j) (fixed in L2b)</span>
             <span class="pipe-arrow">&rarr;</span>
-            <span class="pipe-node hot">vela__rt__index bounds trap</span>
+            <span class="pipe-node hot">vela__rt__index bounds (fixed in L2b)</span>
             <span class="pipe-arrow">&rarr;</span>
             <span class="pipe-node hot">Aliased slice ptrs (Scalar Only)</span>
           </div>
@@ -1172,7 +1172,7 @@ vela__rt__chan_unpin(chan);                       // 4. seq_cst-- memory barrier
           <li><strong><code>dist2 ** 0.5</code> Now Lowers to Hardware <code>sqrt</code> (<code>L1</code> Implemented):</strong> Previously <code>src/codegen.rs</code> emitted <code>pow((double)dist2, (double)0.5)</code>, which GCC kept as a libm call across 50M pair iterations even with <code>-fno-math-errno -fno-trapping-math</code>. Constant exponent <code>0.5</code> (including <code>float32</code>, <code>**= 0.5</code>, and macros equal to <code>0.5</code>) now calls <code>vela__rt__sqrt_half</code> / <code>vela__rt__sqrt_half_f32</code> (<code>if (x == -inf) return +inf; return sqrt(x) + 0.0;</code>), preserving C11 <code>pow</code> special values, <code>errno</code>, and <code>FE_INVALID</code> while cutting same-host N-Body from <code>649.4 ms</code> to <strong><code>167.8 ms</code></strong> (vs C <code>156.7 ms</code>, Rust <code>144.3 ms</code>, Go <code>280.3 ms</code>).</li>
           <li><strong>Inner-Loop Trap Branches Blocked AVX2 SIMD (<code>L2b</code> Implemented):</strong> Previously, <code>matmul.vela</code>'s 1-billion-op inner loop ran checked <code>vela__rt__add</code> and <code>vela__rt__index</code> on every element, causing GCC to report <code>not vectorized: latch block not empty</code> (ablation proved the overflow check <code>vela__rt__add</code> was the primary SIMD blocker). Guarded fast-loop versioning (<code>L2b</code>) now verifies bounds and overflow once in the preheader and runs an unchecked AVX2-vectorized fast loop with the exact checked loop as fallback, cutting same-host Matmul from <code>654.1 ms</code> to <strong><code>162.2 ms</code></strong> (<strong>4.03x faster</strong>; C <code>138.5 ms</code>, Rust <code>147.5 ms</code>, Zig <code>241.4 ms</code>, Go <code>463.1 ms</code>).</li>
         </ul>
-<pre><code>// Actual emitted C inside matmul's innermost loop (1,000,000,000 iterations):
+<pre><code>// Pre-L2b emitted C inside matmul's innermost loop (1,000,000,000 iterations; now guarded &amp; unchecked in L2b):
 double* vela__place__23 = &amp;(*vela__at__slice__float(
     c, (vela__rt__add(in_offset, j, "25:29 in task 'matmul'")), "25:18 in task 'matmul'"));
 *vela__place__23 = ((*vela__place__23) + (a_val * (*vela__at__slice__float(

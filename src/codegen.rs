@@ -116,6 +116,10 @@ pub struct Generator {
     block_safe_arrays: Vec<Vec<(String, u64, bool)>>,
     safe_cleanups: Vec<Vec<(String, String)>>,
     global_vars: HashSet<String>,
+    /// Local variables whose address is captured by a local reference binding,
+    /// a ref-capturing closure, or an in-task event anywhere in the current
+    /// task/handler/event body, so they may be aliased/mutated indirectly.
+    escaped_locals: HashSet<String>,
     /// Inside the fast version of a guarded `each` loop, maps slice/array
     /// index expressions whose bounds and index arithmetic were proved safe
     /// at the loop preheader to their unchecked C indexing expressions.
@@ -135,6 +139,7 @@ impl FastOffset {
     fn to_c(&self) -> String {
         match self {
             FastOffset::Var(name) => c_ident(name),
+            FastOffset::Const(i64::MIN) => "(-INT64_C(9223372036854775807) - 1)".to_string(),
             FastOffset::Const(n) => format!("INT64_C({})", n),
         }
     }
@@ -251,6 +256,7 @@ impl Default for Generator {
             block_safe_arrays: Vec::new(),
             safe_cleanups: Vec::new(),
             global_vars: HashSet::new(),
+            escaped_locals: HashSet::new(),
             fast_indices: HashMap::new(),
             in_fast_fallback: false,
         }
@@ -284,6 +290,7 @@ impl Generator {
         self.events.clear();
         self.altering.clear();
         self.global_vars.clear();
+        self.escaped_locals.clear();
         self.fast_indices.clear();
         self.in_fast_fallback = false;
         for item in items {
@@ -1247,6 +1254,7 @@ impl Generator {
         self.block_safe_vars.clear();
         self.block_safe_arrays.clear();
         self.safe_cleanups.clear();
+        self.escaped_locals.clear();
         self.task = format!("{}__step", actor_name);
 
         self.w.open(&format!("static void {}__step(void* vela__raw_ctx)", actor_name));
@@ -1281,11 +1289,13 @@ impl Generator {
                 ));
                 self.w.line(&format!("(void){};", c_ident(&param.name)));
             }
+            self.escaped_locals = collect_escaped_locals(&handler.body);
             self.enter_block_for(&handler.body);
             for stmt in &handler.body {
                 self.gen_stmt(stmt)?;
             }
             self.leave_block(&handler.body);
+            self.escaped_locals.clear();
             self.w.line("break;");
             self.w.close();
         }
@@ -1413,7 +1423,9 @@ impl Generator {
             }
         }
 
+        self.escaped_locals = collect_escaped_locals(&e.body);
         self.gen_block(&e.body)?;
+        self.escaped_locals.clear();
         self.w.close();
         self.current_event = None;
         self.renames.clear();
@@ -4323,6 +4335,7 @@ impl Generator {
         self.block_safe_vars.clear();
         self.block_safe_arrays.clear();
         self.safe_cleanups.clear();
+        self.escaped_locals.clear();
         self.const_vars = t
             .params
             .iter()
@@ -4365,6 +4378,7 @@ impl Generator {
             self.w.close();
             return Ok(());
         }
+        self.escaped_locals = collect_escaped_locals(&t.body);
         if t.kept.is_some() {
             let kept = kept_name(&t.name);
             let fields: Vec<Field> = self
@@ -4610,6 +4624,7 @@ impl Generator {
             self.w.close();
         }
         self.leave_block(&t.body);
+        self.escaped_locals.clear();
         Ok(())
     }
 
@@ -5947,7 +5962,7 @@ impl Generator {
                 self.leave_loop();
                 self.w.close();
             }
-            StmtKind::Each(name, _, range, body, finally) => {
+            StmtKind::Each(name, second, range, body, finally) => {
                 let named = self.take_loop();
                 let (a, b, step, inclusive) = self.gen_range(range)?;
                 let name = c_ident(name);
@@ -5999,6 +6014,7 @@ impl Generator {
                     self.w.close();
                 } else {
                     let plan = if !self.in_fast_fallback
+                        && second.is_none()
                         && named.0.is_none()
                         && named.1.is_none()
                         && finally.is_none()
@@ -10730,6 +10746,7 @@ impl Generator {
         name != SHOWN
             && !hazards.contains(name)
             && !self.global_vars.contains(name)
+            && !self.escaped_locals.contains(name)
             && !self.renames.contains_key(name)
             && !self.pointers.contains(name)
             && !self.hidden.contains(name)
@@ -10854,7 +10871,7 @@ impl FastIndexCollector<'_> {
         }
         let (is_array, array_len) = match &base.ty {
             Some(Type::Slice(..)) => (false, None),
-            Some(Type::Array(_, count)) => (true, Some(*count)),
+            Some(Type::Array(_, count)) if *count <= i64::MAX as u64 => (true, Some(*count)),
             _ => return,
         };
         let Some((kind, index_expr)) = self.index_kind(index) else {
@@ -11114,8 +11131,305 @@ impl FastIndexCollector<'_> {
 fn root_var(e: &Expr) -> Option<&str> {
     match &e.kind {
         ExprKind::Var(name) => Some(name.as_str()),
-        ExprKind::Field(base, _) | ExprKind::Index(base, _) => root_var(base),
+        ExprKind::Field(base, _)
+        | ExprKind::Index(base, _)
+        | ExprKind::Ref(base)
+        | ExprKind::Deref(base)
+        | ExprKind::Own(base)
+        | ExprKind::Spread(base) => root_var(base),
         _ => None,
+    }
+}
+
+fn direct_arg_var(arg: &Expr) -> Option<&str> {
+    match &arg.kind {
+        ExprKind::Var(name) => Some(name.as_str()),
+        ExprKind::Own(inner) | ExprKind::Spread(inner) => direct_arg_var(inner),
+        _ => None,
+    }
+}
+
+fn collect_escaped_locals(stmts: &[Stmt]) -> HashSet<String> {
+    let mut escaped = HashSet::new();
+    collect_escaped_stmts(stmts, &mut escaped);
+    escaped
+}
+
+fn collect_escaped_stmts(stmts: &[Stmt], escaped: &mut HashSet<String>) {
+    for stmt in stmts {
+        collect_escaped_stmt(stmt, escaped);
+    }
+}
+
+fn collect_escaped_target(target: &Target, escaped: &mut HashSet<String>) {
+    match target {
+        Target::Discard(_) => {}
+        Target::Place(expr) => collect_escaped_expr(expr, escaped),
+        Target::Tuple(parts, _) => {
+            for part in parts {
+                collect_escaped_target(part, escaped);
+            }
+        }
+    }
+}
+
+fn collect_escaped_cond(cond: &Condition, escaped: &mut HashSet<String>) {
+    for part in cond.parts() {
+        collect_escaped_expr(&part.value, escaped);
+    }
+}
+
+fn collect_escaped_stmt(stmt: &Stmt, escaped: &mut HashSet<String>) {
+    match &stmt.kind {
+        StmtKind::Expr(e) => collect_escaped_expr(e, escaped),
+        StmtKind::Binding {
+            reference, init, ..
+        } => {
+            for value in init {
+                if *reference
+                    && let Some(name) = root_var(value)
+                {
+                    escaped.insert(name.to_string());
+                }
+                collect_escaped_expr(value, escaped);
+            }
+        }
+        StmtKind::Assign(targets, values) => {
+            for target in targets {
+                collect_escaped_target(target, escaped);
+            }
+            for value in values {
+                collect_escaped_expr(value, escaped);
+            }
+        }
+        StmtKind::Step { target, value, .. } => {
+            collect_escaped_expr(target, escaped);
+            collect_escaped_expr(value, escaped);
+        }
+        StmtKind::When(arms, else_b) => {
+            for arm in arms {
+                collect_escaped_cond(&arm.cond, escaped);
+                collect_escaped_stmts(&arm.body, escaped);
+            }
+            if let Some(else_b) = else_b {
+                collect_escaped_stmts(else_b, escaped);
+            }
+        }
+        StmtKind::Loop(cond, body, finally) => {
+            collect_escaped_cond(cond, escaped);
+            collect_escaped_stmts(body, escaped);
+            if let Some(finally) = finally {
+                collect_escaped_stmts(finally, escaped);
+            }
+        }
+        StmtKind::Parted(parted) => {
+            collect_escaped_stmts(&parted.start, escaped);
+            if let Some(cond) = &parted.cond {
+                collect_escaped_cond(cond, escaped);
+            }
+            collect_escaped_stmts(&parted.step, escaped);
+            collect_escaped_stmts(&parted.body, escaped);
+            if let Some(finally) = &parted.finally {
+                collect_escaped_stmts(finally, escaped);
+            }
+        }
+        StmtKind::Block(body) => collect_escaped_stmts(body, escaped),
+        StmtKind::Each(_, _, range, body, finally) => {
+            collect_escaped_expr(range, escaped);
+            collect_escaped_stmts(body, escaped);
+            if let Some(finally) = finally {
+                collect_escaped_stmts(finally, escaped);
+            }
+        }
+        StmtKind::Named(_, inner) => collect_escaped_stmt(inner, escaped),
+        StmtKind::Break(_, value) => {
+            if let Some(value) = value {
+                collect_escaped_expr(value, escaped);
+            }
+        }
+        StmtKind::Continue(_) | StmtKind::Region { .. } => {}
+        StmtKind::Turns(blocks) => {
+            for block in blocks {
+                collect_escaped_stmts(block, escaped);
+            }
+        }
+        StmtKind::Match(subject, cases) => {
+            collect_escaped_expr(subject, escaped);
+            for case in cases {
+                collect_escaped_stmts(&case.body, escaped);
+            }
+        }
+        StmtKind::Select(sel) => {
+            for arm in &sel.arms {
+                match &arm.kind {
+                    SelectArmKind::Recv { chan, .. }
+                    | SelectArmKind::RecvNone { chan } => {
+                        collect_escaped_expr(chan, escaped);
+                    }
+                    SelectArmKind::Send { value, chan } => {
+                        collect_escaped_expr(value, escaped);
+                        collect_escaped_expr(chan, escaped);
+                    }
+                    SelectArmKind::After { ms } => {
+                        collect_escaped_expr(ms, escaped);
+                    }
+                }
+                collect_escaped_stmts(&arm.body, escaped);
+            }
+            if let Some(otherwise) = &sel.otherwise {
+                collect_escaped_stmts(otherwise, escaped);
+            }
+        }
+        StmtKind::Event(ev) => {
+            for (name, _, _) in &ev.captures {
+                escaped.insert(name.clone());
+            }
+            if let Some(cond) = &ev.cond {
+                collect_escaped_cond(cond, escaped);
+            }
+            collect_escaped_stmts(&ev.body, escaped);
+        }
+        StmtKind::Send(values) | StmtKind::SetResults(_, values) => {
+            for value in values {
+                collect_escaped_expr(value, escaped);
+            }
+        }
+        StmtKind::Assert {
+            condition, message, ..
+        } => {
+            collect_escaped_expr(condition, escaped);
+            if let Some(message) = message {
+                collect_escaped_expr(message, escaped);
+            }
+        }
+    }
+}
+
+fn collect_escaped_expr(e: &Expr, escaped: &mut HashSet<String>) {
+    match &e.kind {
+        ExprKind::IntLit(_)
+        | ExprKind::FloatLit(_)
+        | ExprKind::CharLit(_)
+        | ExprKind::BoolLit(_)
+        | ExprKind::TextLit(_)
+        | ExprKind::NoneLit
+        | ExprKind::Var(_)
+        | ExprKind::TaskValue(_)
+        | ExprKind::Shared { .. }
+        | ExprKind::TypeOf(_)
+        | ExprKind::RegionAfter(_) => {}
+        ExprKind::Closure { places, .. } => {
+            for place in places {
+                if place.passing.is_ref() {
+                    escaped.insert(place.name.clone());
+                }
+            }
+        }
+        ExprKind::Macro { value, .. }
+        | ExprKind::Kept { value, .. }
+        | ExprKind::New { value, .. }
+        | ExprKind::Shortcut { value, .. }
+        | ExprKind::ToText { value, .. }
+        | ExprKind::ToJson { value, .. }
+        | ExprKind::Copy { value, .. } => collect_escaped_expr(value, escaped),
+        ExprKind::Spread(inner)
+        | ExprKind::Field(inner, _)
+        | ExprKind::Unary(_, inner)
+        | ExprKind::Deref(inner)
+        | ExprKind::Ref(inner)
+        | ExprKind::Own(inner)
+        | ExprKind::ChanRecv(inner)
+        | ExprKind::Doing(inner)
+        | ExprKind::Fail(inner)
+        | ExprKind::Wrap(inner)
+        | ExprKind::Widen(inner)
+        | ExprKind::Pipe(inner)
+        | ExprKind::Piped(inner)
+        | ExprKind::Try(inner) => collect_escaped_expr(inner, escaped),
+        ExprKind::Index(a, b)
+        | ExprKind::Lookup(a, b)
+        | ExprKind::ChanSend(a, b)
+        | ExprKind::Binary(_, a, b)
+        | ExprKind::ErrPipe {
+            value: a, step: b, ..
+        }
+        | ExprKind::Repeat { value: a, count: b } => {
+            collect_escaped_expr(a, escaped);
+            collect_escaped_expr(b, escaped);
+        }
+        ExprKind::Range(a, b, step, _) => {
+            collect_escaped_expr(a, escaped);
+            collect_escaped_expr(b, escaped);
+            if let Some(step) = step {
+                collect_escaped_expr(step, escaped);
+            }
+        }
+        ExprKind::Array(items) | ExprKind::Tuple(items) => {
+            for item in items {
+                collect_escaped_expr(item, escaped);
+            }
+        }
+        ExprKind::Pairs(pairs) => {
+            for (k, v) in pairs {
+                collect_escaped_expr(k, escaped);
+                collect_escaped_expr(v, escaped);
+            }
+        }
+        ExprKind::Invoke { callee, args } => {
+            collect_escaped_expr(callee, escaped);
+            for arg in args {
+                collect_escaped_expr(arg, escaped);
+            }
+        }
+        ExprKind::Call { args, .. }
+        | ExprKind::Spawn { args, .. }
+        | ExprKind::Construct { args, .. }
+        | ExprKind::Scan { args, .. }
+        | ExprKind::Join { parts: args, .. } => {
+            for arg in args {
+                collect_escaped_expr(arg, escaped);
+            }
+        }
+        ExprKind::MethodCall { value, args, .. } => {
+            collect_escaped_expr(value, escaped);
+            for arg in args {
+                collect_escaped_expr(arg, escaped);
+            }
+        }
+        ExprKind::Edit { items, args, .. } => {
+            collect_escaped_expr(items, escaped);
+            for arg in args {
+                collect_escaped_expr(arg, escaped);
+            }
+        }
+        ExprKind::MapOp { map, key, .. } => {
+            collect_escaped_expr(map, escaped);
+            if let Some(key) = key {
+                collect_escaped_expr(key, escaped);
+            }
+        }
+        ExprKind::StructInit { fields, .. } => {
+            for field in fields {
+                collect_escaped_expr(&field.value, escaped);
+            }
+        }
+        ExprKind::SafeBlock(sb) => {
+            if let SafeTier::Explicit(targets) = &sb.tier {
+                for target in targets {
+                    collect_escaped_expr(&target.place, escaped);
+                }
+            }
+            if let Some(timeout) = &sb.timeout_ms {
+                collect_escaped_expr(timeout, escaped);
+            }
+            collect_escaped_stmts(&sb.body, escaped);
+        }
+        ExprKind::PlanB { value, body, .. } => {
+            collect_escaped_expr(value, escaped);
+            collect_escaped_stmts(body, escaped);
+        }
+        ExprKind::Choice(stmt) => collect_escaped_stmt(stmt, escaped),
+        ExprKind::LoopValue(vl) => collect_escaped_stmt(&vl.stmt, escaped),
     }
 }
 
@@ -11158,14 +11472,10 @@ fn collect_pattern_bindings(pat: &Pattern, hazards: &mut HashSet<String>) {
     }
 }
 
-fn collect_target_hazards(target: &Target, hazards: &mut HashSet<String>) {
+fn collect_target_hazards(target: &Target, hazards: &mut HashSet<String>) -> bool {
     match target {
-        Target::Discard(_) => {}
-        Target::Tuple(parts, _) => {
-            for part in parts {
-                collect_target_hazards(part, hazards);
-            }
-        }
+        Target::Discard(_) => true,
+        Target::Tuple(parts, _) => parts.iter().all(|part| collect_target_hazards(part, hazards)),
         Target::Place(expr) => {
             // Assigning `xs[i] = ...` mutates an element, not the slice header `xs`.
             // Assigning `xs = ...` or `s.items = ...` mutates the binding directly.
@@ -11176,7 +11486,7 @@ fn collect_target_hazards(target: &Target, hazards: &mut HashSet<String>) {
             {
                 hazards.insert(name.to_string());
             }
-            collect_expr_hazards(expr, hazards);
+            collect_expr_hazards(expr, hazards)
         }
     }
 }
@@ -11198,14 +11508,16 @@ fn collect_stmt_hazards(stmt: &Stmt, hazards: &mut HashSet<String>) -> bool {
             init.iter().all(|e| collect_expr_hazards(e, hazards))
         }
         StmtKind::Assign(targets, values) => {
-            for target in targets {
-                collect_target_hazards(target, hazards);
-            }
-            values.iter().all(|e| collect_expr_hazards(e, hazards))
+            targets.iter().all(|t| collect_target_hazards(t, hazards))
+                && values.iter().all(|e| collect_expr_hazards(e, hazards))
         }
         StmtKind::Step { target, value, .. } => {
             if let ExprKind::Var(name) = &target.kind {
                 hazards.insert(name.clone());
+            } else if let ExprKind::Field(base, _) = &target.kind
+                && let Some(name) = root_var(base)
+            {
+                hazards.insert(name.to_string());
             }
             collect_expr_hazards(target, hazards) && collect_expr_hazards(value, hazards)
         }
@@ -11324,8 +11636,8 @@ fn collect_expr_hazards(e: &Expr, hazards: &mut HashSet<String>) -> bool {
             // Conservatively treat any variable passed directly to a call as
             // potentially mutated (e.g. implicit slice receivers).
             for arg in args {
-                if let ExprKind::Var(name) = &arg.kind {
-                    hazards.insert(name.clone());
+                if let Some(name) = direct_arg_var(arg) {
+                    hazards.insert(name.to_string());
                 }
                 if !collect_expr_hazards(arg, hazards) {
                     return false;
@@ -11405,8 +11717,8 @@ fn collect_expr_hazards(e: &Expr, hazards: &mut HashSet<String>) -> bool {
                 hazards.insert(name.to_string());
             }
             for arg in args {
-                if let ExprKind::Var(name) = &arg.kind {
-                    hazards.insert(name.clone());
+                if let Some(name) = direct_arg_var(arg) {
+                    hazards.insert(name.to_string());
                 }
                 if !collect_expr_hazards(arg, hazards) {
                     return false;

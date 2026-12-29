@@ -1,0 +1,15 @@
+; trap: index 1 is out of range 0..1 at 13:16 in task 'main'
+task bad() -> int ~ text
+    <- fail "nope"
+fi
+
+task main()
+    region r
+    flex xs = new [int]([10, 20, 30]) at r
+    each j in 0..3
+        xs[bad() {
+            xs = new [int]([99]) at r
+            0
+        }] = xs[j] + 1
+    fi
+fi

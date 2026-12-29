@@ -1,0 +1,12 @@
+; trap: index 1 is out of range 0..1 at 7:16 in task 'main'
+task main()
+    region r
+    flex xs = new [int]([10, 20, 30]) at r
+    flex& rs = &xs
+    each j in 0..3
+        show(xs[j])
+        when j == 0
+            rs = new [int]([99]) at r
+        fi
+    fi
+fi

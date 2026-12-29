@@ -1,0 +1,10 @@
+; trap: index -9223372036854775808 is out of range 0..3 at 8:16 in task 'main'
+#MIN = -9223372036854775807 - 1
+
+task main()
+    region r
+    flex xs = new [int]([10, 20, 30]) at r
+    each j in 0..1
+        show(xs[MIN + j])
+    fi
+fi
