@@ -511,8 +511,9 @@
       <div class="note">
         Regions are the closest match to how Zig programs use arena allocators, and to the region systems of
         languages such as Cyclone, with the checking kept to a few rules. Allocation is a pointer bump, and freeing
-        a region costs one call per chunk. <a href="future.html#memory">Future Directions</a> keeps the other options,
-        such as move-only pointers and borrowed references, as ways to grow the model.
+        a region costs one call per chunk. See <a href="smart-pointers.html">Smart Pointers &amp; Pools</a> for why Vela
+        skips reference counting, and <a href="future.html#memory">Future Directions</a> for other options such as
+        move-only pointers and borrowed references.
       </div>
     </section>
 

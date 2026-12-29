@@ -337,7 +337,7 @@
       <div class="option" id="move-pointers">
         <h3>Move-Only Owning Pointers (<code>own ^T@r</code>) <span class="badge b-idea">Idea</span></h3>
         <p>
-          Scoped regions free everything in <code>r</code> at block exit. To reclaim a single heap object early inside a long-lived region without waiting for the block to close, an explicit owning pointer <code>own ^T@r</code> would combine linear move checking (at most one owner, moved on assignment/pass) with single-object free when that owner leaves scope or calls an early release helper.
+          Scoped regions free everything in <code>r</code> at block exit. To reclaim a single heap object early inside a long-lived region without waiting for the block to close, an explicit owning pointer <code>own ^T@r</code> would combine linear move checking (at most one owner, moved on assignment/pass) with single-object free when that owner leaves scope or calls an early release helper. See <a href="smart-pointers.html">Smart Pointers &amp; Pools</a> for the full safety/performance evaluation and why reference counting is skipped.
         </p>
       </div>
 

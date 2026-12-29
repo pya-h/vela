@@ -1992,6 +1992,11 @@ list = push(list, <span class="number">1</span>)             <span class="commen
       </div>
 
       <h3 id="ideas-free">Freeing one value early</h3>
+      <p>
+        For the full evaluation of why Vela skips reference-counted smart pointers (<code>shared_ptr</code>, <code>Rc</code>,
+        <code>Arc</code>) and compares <code>own ^T@r</code> with generational handle pools, see
+        <a href="smart-pointers.html">Smart Pointers, Shared Pointers &amp; Pools</a>.
+      </p>
       <div class="idea">
         <h4>Smaller regions <span class="badge b-now">Available now</span></h4>
         <p>
