@@ -1043,7 +1043,7 @@
               <td><strong>Latency &amp; Throughput</strong></td>
               <td>
                 <ul>
-                  <li><strong>Measured throughput (<code>benchmarks/10_safeblock</code>):</strong> 500,000 concurrent ops (80% parallel reads, 20% address-sorted transfers) across 256 sharded <code>[safe Account#256]</code> stripes complete in <strong>28.6 ms</strong> median (2.1 MB RSS, 30.2 KB binary) &mdash; within <strong>1.18&times;</strong> of raw C <code>pthread_rwlock_t</code> (24.2 ms) and <strong>1.13&times;</strong> of Zig (25.4 ms), vs. ~539 ms for 100k pthread condvar channel hops (see <a href="benchmarks.html">Benchmarks</a>).</li>
+                  <li><strong>Measured throughput (<code>benchmarks/10_safeblock</code>, Dec 29, 2026):</strong> 500,000 concurrent ops (80% parallel reads, 20% address-sorted transfers) across 256 sharded <code>[safe Account#256]</code> stripes complete in <strong>34.4 ms</strong> median (mean 43.8 &plusmn; 25.4 ms, 1.8 MB RSS, 30.3 KB binary, 0.020s CPU) &mdash; <strong>1.30&times;</strong> raw C <code>pthread_rwlock_t</code> (26.5 ms) and <strong>1.39&times;</strong> Zig (24.7 ms), vs. 30.9 ms for 100k lock-free channel hops after C1+C2 (see <a href="benchmarks.html">Benchmarks</a>).</li>
                   <li><strong>Linear multi-core read scaling:</strong> Read-only <code>fixed&amp;</code> locks allow simultaneous readers across all cores.</li>
                   <li><strong>Sharded parallelism:</strong> <code>[safe Account#256]</code> + Tier 2 <code>&amp;[flex&amp; slot = &amp;ledger[i]]</code> lets independent stripes execute concurrently with near-zero contention.</li>
                 </ul>

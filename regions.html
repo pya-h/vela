@@ -858,7 +858,7 @@
         </div>
       </div>
       <div class="note">
-        <strong>Measured Real-World Payoff:</strong> In our 10-workload benchmark suite (<a href="benchmarks.html">Benchmarks</a>), Vela's scoped bulk reclamation wins <code>02_binary_trees</code> at <strong>126.2 ms (7.7 MB RSS)</strong> &mdash; <strong>4.39x faster</strong> than Go's tracing GC (<code>554.1 ms</code>) and <strong>2.34x faster</strong> than un-arenad C <code>malloc</code>/<code>free</code> (<code>295.7 ms</code>). Even concurrent <a href="commitment.html"><code>rush</code> commitments</a> leverage regions by splicing a worker's isolated arena into the caller's destination region in <em>O(1)</em>.
+        <strong>Measured Real-World Payoff:</strong> In our 10-workload benchmark suite (<a href="benchmarks.html">Benchmarks</a>, Dec 29, 2026), Vela's scoped bulk reclamation wins <code>02_binary_trees</code> at <strong>90.5 ms (7.7 MB RSS)</strong> &mdash; <strong>3.60x faster</strong> than Go's tracing GC (<code>325.5 ms</code>) and <strong>2.53x faster</strong> than un-arenad C <code>malloc</code>/<code>free</code> (<code>229.4 ms</code>). Even concurrent <a href="commitment.html"><code>rush</code> commitments</a> leverage regions by splicing a worker's isolated arena into the caller's destination region in <em>O(1)</em>.
       </div>
     </section>
 

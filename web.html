@@ -632,6 +632,292 @@
       }
     }
     /* === End Vela Responsive Navigation v2 === */
+
+    /* === Vela Benchmark Comparison Tooltip & Modal === */
+    .opt-metric {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.32rem;
+      font: inherit;
+      color: inherit;
+      background: rgba(16, 185, 129, 0.08);
+      border: 1px dashed rgba(52, 211, 153, 0.55);
+      border-radius: 6px;
+      padding: 0.08rem 0.42rem;
+      cursor: pointer;
+      text-align: left;
+      transition: background 0.14s ease, border-color 0.14s ease, transform 0.12s ease, box-shadow 0.14s ease;
+    }
+    .opt-metric:hover, .opt-metric:focus-visible {
+      background: rgba(16, 185, 129, 0.18);
+      border-color: #34d399;
+      box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.18);
+      transform: translateY(-1px);
+      outline: none;
+    }
+    .opt-metric.partial {
+      background: rgba(56, 189, 248, 0.08);
+      border-color: rgba(56, 189, 248, 0.5);
+    }
+    .opt-metric.partial:hover, .opt-metric.partial:focus-visible {
+      background: rgba(56, 189, 248, 0.16);
+      border-color: #38bdf8;
+      box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.18);
+    }
+    .opt-metric .opt-chip {
+      display: inline-flex;
+      align-items: center;
+      font-size: 0.68rem;
+      font-weight: 800;
+      letter-spacing: 0.02em;
+      padding: 0.04rem 0.32rem;
+      border-radius: 999px;
+      background: rgba(16, 185, 129, 0.22);
+      color: #6ee7b7;
+      white-space: nowrap;
+    }
+    .opt-metric.partial .opt-chip {
+      background: rgba(56, 189, 248, 0.2);
+      color: #7dd3fc;
+    }
+    .kpi-card.is-opt {
+      cursor: pointer;
+      position: relative;
+      transition: transform 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+    }
+    .kpi-card.is-opt:hover, .kpi-card.is-opt:focus-visible {
+      transform: translateY(-2px);
+      border-color: rgba(52, 211, 153, 0.65);
+      box-shadow: 0 10px 26px rgba(0, 0, 0, 0.32), 0 0 0 1px rgba(52, 211, 153, 0.22);
+      outline: none;
+    }
+    .kpi-opt-pill {
+      position: absolute;
+      top: 0.6rem;
+      right: 0.65rem;
+      font-size: 0.66rem;
+      font-weight: 800;
+      color: #6ee7b7;
+      background: rgba(16, 185, 129, 0.16);
+      border: 1px solid rgba(52, 211, 153, 0.45);
+      border-radius: 999px;
+      padding: 0.08rem 0.45rem;
+    }
+    .mini-bench.is-opt {
+      border-color: rgba(52, 211, 153, 0.42);
+      cursor: pointer;
+      transition: border-color 0.14s ease, transform 0.12s ease, box-shadow 0.14s ease;
+    }
+    .mini-bench.is-opt:hover, .mini-bench.is-opt:focus-visible {
+      border-color: #34d399;
+      transform: translateY(-1px);
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28);
+      outline: none;
+    }
+    .mini-bench.is-opt.partial { border-color: rgba(56, 189, 248, 0.36); }
+    .mini-bench.is-opt.partial:hover, .mini-bench.is-opt.partial:focus-visible { border-color: #38bdf8; }
+    .mini-opt-tag {
+      display: inline-block;
+      margin-left: 0.3rem;
+      font-size: 0.64rem;
+      font-weight: 800;
+      padding: 0.03rem 0.32rem;
+      border-radius: 999px;
+      background: rgba(16, 185, 129, 0.18);
+      color: #6ee7b7;
+      vertical-align: middle;
+    }
+    .mini-opt-tag.partial { background: rgba(56, 189, 248, 0.18); color: #7dd3fc; }
+    .opt-item.is-done {
+      opacity: 0.88;
+      border-color: rgba(52, 211, 153, 0.45);
+      background: rgba(16, 185, 129, 0.07);
+      cursor: default;
+    }
+    .opt-done-badge {
+      display: inline-block;
+      margin-left: 0.35rem;
+      font-size: 0.64rem;
+      font-weight: 800;
+      padding: 0.04rem 0.36rem;
+      border-radius: 999px;
+      background: rgba(16, 185, 129, 0.2);
+      color: #6ee7b7;
+      vertical-align: middle;
+    }
+
+    #vela-opt-tip {
+      position: fixed;
+      z-index: 9998;
+      max-width: 300px;
+      padding: 0.65rem 0.8rem;
+      border-radius: 10px;
+      background: rgba(11, 15, 25, 0.96);
+      border: 1px solid rgba(52, 211, 153, 0.5);
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
+      backdrop-filter: blur(10px);
+      color: var(--fg);
+      font-size: 0.78rem;
+      line-height: 1.45;
+      pointer-events: none;
+      opacity: 0;
+      transform: translateY(4px);
+      transition: opacity 0.12s ease, transform 0.12s ease;
+    }
+    #vela-opt-tip.show { opacity: 1; transform: translateY(0); }
+    #vela-opt-tip .tip-title {
+      font-weight: 800;
+      color: #6ee7b7;
+      margin-bottom: 0.25rem;
+      font-size: 0.79rem;
+    }
+    #vela-opt-tip .tip-row {
+      display: flex;
+      justify-content: space-between;
+      gap: 0.75rem;
+      margin: 0.1rem 0;
+    }
+    #vela-opt-tip .tip-k { color: var(--muted); }
+    #vela-opt-tip .tip-old { color: #fca5a5; text-decoration: line-through; }
+    #vela-opt-tip .tip-new { color: #34d399; font-weight: 700; }
+    #vela-opt-tip .tip-foot {
+      margin-top: 0.35rem;
+      padding-top: 0.3rem;
+      border-top: 1px solid rgba(51, 65, 85, 0.7);
+      font-size: 0.71rem;
+      color: var(--accent);
+      font-weight: 600;
+    }
+
+    #vela-opt-modal-bg {
+      position: fixed;
+      inset: 0;
+      z-index: 9999;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 1rem;
+      background: rgba(5, 8, 16, 0.76);
+      backdrop-filter: blur(6px);
+    }
+    #vela-opt-modal-bg.open { display: flex; }
+    .vela-opt-modal {
+      width: min(760px, 100%);
+      max-height: 88vh;
+      overflow-y: auto;
+      background: #111827;
+      border: 1px solid rgba(52, 211, 153, 0.42);
+      border-radius: 16px;
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
+      padding: 1.35rem 1.45rem;
+      color: var(--fg);
+      position: relative;
+    }
+    .vela-opt-modal-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 1rem;
+      margin-bottom: 1rem;
+    }
+    .vela-opt-modal-head h3 {
+      margin: 0;
+      font-size: 1.2rem;
+      color: var(--fg);
+      line-height: 1.3;
+    }
+    .vela-opt-modal-sub {
+      margin-top: 0.25rem;
+      font-size: 0.82rem;
+      color: var(--muted);
+    }
+    .vela-opt-close {
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.05);
+      color: var(--fg);
+      width: 32px;
+      height: 32px;
+      border-radius: 8px;
+      font-size: 1.15rem;
+      line-height: 1;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .vela-opt-close:hover { background: rgba(248, 113, 113, 0.18); border-color: rgba(248, 113, 113, 0.55); }
+    .vela-cmp-hero {
+      display: grid;
+      grid-template-columns: 1fr auto 1fr;
+      gap: 0.75rem;
+      align-items: center;
+      margin-bottom: 1rem;
+    }
+    .vela-cmp-box {
+      padding: 0.8rem 0.9rem;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: rgba(21, 28, 44, 0.9);
+    }
+    .vela-cmp-box.old { border-color: rgba(248, 113, 113, 0.35); }
+    .vela-cmp-box.new { border-color: rgba(52, 211, 153, 0.5); background: rgba(16, 185, 129, 0.08); }
+    .vela-cmp-label { font-size: 0.7rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+    .vela-cmp-val { font-size: 1.35rem; font-weight: 800; margin-top: 0.15rem; }
+    .vela-cmp-box.old .vela-cmp-val { color: #fca5a5; }
+    .vela-cmp-box.new .vela-cmp-val { color: #34d399; }
+    .vela-cmp-meta { font-size: 0.76rem; color: var(--muted); margin-top: 0.2rem; }
+    .vela-cmp-arrow { text-align: center; font-weight: 800; color: #34d399; font-size: 0.85rem; }
+    .vela-cmp-arrow .big { display: block; font-size: 1.3rem; line-height: 1.1; }
+    .vela-opt-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 0.6rem 0 1rem;
+      font-size: 0.82rem;
+    }
+    .vela-opt-table th, .vela-opt-table td {
+      padding: 0.42rem 0.6rem;
+      border-bottom: 1px solid rgba(51, 65, 85, 0.65);
+      text-align: left;
+    }
+    .vela-opt-table th { color: var(--muted); font-weight: 700; font-size: 0.74rem; text-transform: uppercase; }
+    .vela-opt-section-title {
+      font-size: 0.8rem;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--accent);
+      margin: 0.9rem 0 0.45rem;
+    }
+    .vela-opt-list { margin: 0; padding-left: 1.15rem; font-size: 0.85rem; color: #e2e8f0; }
+    .vela-opt-list li { margin-bottom: 0.35rem; }
+    .vela-opt-note {
+      margin-top: 0.85rem;
+      padding: 0.6rem 0.8rem;
+      border-radius: 9px;
+      background: rgba(251, 191, 36, 0.09);
+      border: 1px solid rgba(251, 191, 36, 0.32);
+      font-size: 0.78rem;
+      color: #fde68a;
+    }
+    @media (max-width: 600px) {
+      .vela-cmp-hero { grid-template-columns: 1fr; }
+      .vela-cmp-arrow .big { transform: rotate(90deg); display: inline-block; margin-right: 0.25rem; }
+    }
+    .vela-opt-badge {
+      display: inline-block;
+      font-size: 0.72rem;
+      font-weight: 800;
+      padding: 0.14rem 0.55rem;
+      border-radius: 999px;
+      background: rgba(16, 185, 129, 0.18);
+      color: #6ee7b7;
+      border: 1px solid rgba(52, 211, 153, 0.45);
+      margin-bottom: 0.35rem;
+    }
+    .vela-opt-badge.partial {
+      background: rgba(56, 189, 248, 0.16);
+      color: #7dd3fc;
+      border-color: rgba(56, 189, 248, 0.45);
+    }
+    /* === End Vela Benchmark Comparison Tooltip & Modal === */
   </style>
 </head>
 <body>
@@ -1038,18 +1324,18 @@
     <section id="benchmarks">
       <h2><span class="icon">📊</span> 7. Measured Throughput &amp; High-Scale Roadmap</h2>
       <p>
-        In our cross-language <code>07_web_server</code> benchmark (4 worker threads, concurrent HTTP/1.1 JSON &amp; health routes, 2,000 requests per run), <code>std/web</code> already delivers high performance efficiency per megabyte:
+        In our cross-language <code>07_web_server</code> benchmark (4 worker threads, concurrent HTTP/1.1 JSON &amp; health routes, 2,000 requests per run, Dec 29, 2026), <code>std/web</code> hits <strong>#2 of 5 languages</strong> after Track B (<code>W1&ndash;W3</code>):
       </p>
       <ul>
-        <li><strong>Vela (<code>std/web</code>):</strong> <strong>35,861 req/s</strong> (0.15 ms P95 latency, <strong>3.3 MB Peak RSS</strong>, 222.3 KB stripped binary).</li>
-        <li><strong>Go (<code>net/http</code>):</strong> <strong>20,653 req/s</strong> (0.29 ms P95 latency, 14.2 MB Peak RSS, 5.55 MB binary) &mdash; Vela is <strong>+74% faster</strong> while using <strong>4.3x less memory</strong>.</li>
-        <li><strong>Zig / Rust / C Peers:</strong> Zig <code>70,215</code>, C <code>43,807</code>, Rust <code>41,969</code> req/s via direct <code>SO_REUSEPORT</code> / raw socket worker loops.</li>
+        <li><strong>Vela (<code>std/web</code>):</strong> <button type="button" class="opt-metric" data-opt="07_web_server"><strong>71,495 req/s</strong> <span class="opt-chip">&Delta; W1&ndash;W3</span></button> (0.09 ms P95 latency, <strong>3.3 MB Peak RSS</strong>, 238.4 KB stripped binary).</li>
+        <li><strong>Go (<code>net/http</code>):</strong> <strong>44,448 req/s</strong> (0.15 ms P95 latency, 15.7 MB Peak RSS, 5.55 MB binary) &mdash; Vela is <strong>1.61x faster</strong> while using <strong>4.8x less memory</strong>.</li>
+        <li><strong>C / Rust / Zig Peers:</strong> C <code>73,316</code> (within 2.5%!), Rust <code>70,534</code>, Zig <code>70,222</code> req/s &mdash; Vela passes both Rust and Zig on the same host capture.</li>
       </ul>
       <div class="note">
-        <strong>Next Web Scale Upgrades (Tracks W1&ndash;W3 in <a href="benchmarks.html#improvements">Benchmarks</a>):</strong>
-        (1) <code>W1</code> Per-worker <code>SO_REUSEPORT</code> listeners to bypass the central <code>poll(1, 20)</code> + <code>Chan[int]</code> handoff (+15&ndash;22% RPS);
-        (2) <code>W2</code> Per-worker non-blocking <code>epoll</code>/<code>io_uring</code> reactor multiplexing 50,000+ slow keep-alive connections across N cores;
-        (3) <code>W3</code> Zero-copy header slicing, keep-alive in <code>serve_concurrent</code>, and single-syscall <code>writev()</code> response emission.
+        <strong>Track B Shipped &amp; Remaining Upgrades (see <a href="benchmarks.html#improvements">Benchmarks</a>):</strong>
+        (1) <code>W1</code> Per-worker <code>SO_REUSEPORT</code> listeners + Linux <code>accept4</code> &mdash; <strong>done</strong>;
+        (2) <code>W2</code> Lock-free pinned socket table + thread-local dynamic <code>epoll</code>/<code>poll</code> + 16,384-conn <code>run_event_loop</code> &mdash; <strong>done</strong> (<code>io_uring</code>, timer wheel, and M:N fiber integration remain deferred);
+        (3) <code>W3</code> <code>sendmsg(iovec[2])</code> direct flush, scan-first zero-copy helpers, HTTP/1.1 keep-alive (note: <code>http_load.c</code> sends <code>Connection: close</code>), and RFC 9112 &sect;6.3 smuggling checks &mdash; <strong>done</strong>.
       </div>
     </section>
   </main>
@@ -1269,6 +1555,275 @@
       applyMode(savedMode, false);
       centerActive();
       updateRailHints();
+    })();
+  </script>
+
+  <script>
+    const OPT_DETAILS = {
+      '03_concurrency': {
+        title: '03 Token Ring — Channel Latency (C1 + C2)',
+        badge: 'C1 + C2 Shipped',
+        partial: false,
+        shortTag: 'Δ C1+C2',
+        oldLabel: '539.0 ms',
+        newLabel: '30.9 ms',
+        delta: '17.44x faster raw',
+        normDelta: '~8.1x faster vs C (0.91x → 7.39x C)',
+        oldSub: 'Dec 25 capture • 15.85x vs Go (34.0 ms) • #5 of 5',
+        newSub: 'Dec 29 capture • 2.08x vs Go (14.9 ms) • #2 of 5',
+        rows: [
+          ['Vela Median', '539.0 ms', '30.9 ms', '17.44x faster'],
+          ['vs C pthreads', '1.10x slower (C 491.8 ms)', '7.39x faster (C 228.4 ms)', 'Huge architectural leap'],
+          ['vs Rust mpsc', '1.10x slower (492.0 ms)', '8.26x faster (255.3 ms)', 'Beats OS-thread band'],
+          ['vs Go goroutines', '15.85x slower (34.0 ms)', '2.08x slower (14.9 ms)', 'C3 fibers still open'],
+          ['CPU / RSS / Bin', '0.54s / 1.8 MB / 30.2 KB', '0.11s / 1.8 MB / 34.3 KB', '4.9x less CPU; +4.1 KB bin']
+        ],
+        reasons: [
+          '<strong>C1 — Lock-Free Paged Channel Slot Table:</strong> Replaced the process-wide <code>global_chan_table.lock</code> mutex and <code>seq_cst</code> pin counter with a 4096×256 static page directory using atomic generation-tagged CAS pinning.',
+          '<strong>C2 — Vyukov Atomic Ring Buffer + Adaptive Spin + Linux <code>futex</code>:</strong> Replaced per-channel mutex/condvar locking with a doubled-sequence atomic ring buffer (<code>enqueue_pos</code>/<code>dequeue_pos</code>), bounded adaptive spin (256→512 steps) before parking on <code>FUTEX_WAIT_PRIVATE</code> (with portable pthread condvar fallback).',
+          '<strong>Audit hardening:</strong> Fixed weakly-ordered ARM64 drain-vs-close ordering with <code>seq_cst</code> checks and bounded handle generation to <code>1..0x7fffffff</code>.'
+        ],
+        note: 'Host-variance note: the Dec 29 run had lower peer timings overall (C 491.8 → 228.4 ms, Go 34.0 → 14.9 ms). In a controlled same-host interleaved ablation, C1+C2 improved Vela ~9.9x (307.6 → 30.9 ms on 20 CPUs). Under 2-CPU oversubscription, spinning rises to ~88–102 ms vs Go ~14.6 ms until C3 (M:N fibers) lands.'
+      },
+      '07_web_server': {
+        title: '07 HTTP Web Server — std/web Track B (W1 + W2 + W3)',
+        badge: 'W1–W3 Shipped',
+        partial: false,
+        shortTag: 'Δ W1–W3',
+        oldLabel: '35,861 req/s',
+        newLabel: '71,495 req/s',
+        delta: '1.99x throughput',
+        normDelta: '0.82x C → 0.98x C (#4 → #2 of 5)',
+        oldSub: 'Dec 25 capture • 0.15 ms P95 • 55.8 ms (2k reqs)',
+        newSub: 'Dec 29 capture • 0.09 ms P95 • 28.0 ms (2k reqs)',
+        rows: [
+          ['Throughput (RPS)', '35,861 req/s (#4)', '71,495 req/s (#2)', '+99.4% raw'],
+          ['P95 Latency', '0.15 ms', '0.09 ms', '-40% latency'],
+          ['vs C / Rust / Zig', 'C 43.8k / Rust 42.0k / Zig 70.2k', 'C 73.3k / Rust 70.5k / Zig 70.2k', 'Passed Rust & Zig!'],
+          ['vs Go net/http', '1.74x faster (20.7k)', '1.61x faster (44.4k)', '3.3 MB vs 15.7 MB RSS'],
+          ['Peak RSS / Bin', '3.3 MB / 222.3 KB', '3.3 MB / 238.4 KB', 'Zero RSS growth; +16 KB bin']
+        ],
+        reasons: [
+          '<strong>W1 — Per-Worker <code>SO_REUSEPORT</code> Listeners + <code>accept4</code>:</strong> Removed the single central <code>serve_accept_loop</code> (<code>poll(1, 20)</code>) and the per-connection <code>Chan[int]</code> hop. All N workers drain <code>accept4(..., SOCK_NONBLOCK|SOCK_CLOEXEC)</code> directly with zero <code>fcntl</code> calls.',
+          '<strong>W2 — Lock-Free Pinned Socket Table + Thread-Local <code>epoll</code>:</strong> Replaced the global mutex socket table (O(N) scan) with a paged lock-free pinned table and replaced the global 256-slot <code>poll()</code> singleton with a <code>_Thread_local</code> dynamic <code>epoll</code> backend (dynamic <code>poll()</code> fallback + 16,384-conn <code>run_event_loop</code>).',
+          '<strong>W3 — <code>sendmsg(iovec[2])</code>, Zero-Copy Helpers &amp; Security:</strong> Single-syscall <code>sendmsg</code> eliminates malloc/copy per response on the common path; added <code>memchr</code> <code>text_find</code>, scan-first zero-copy predicates (<code>is_lower</code>, <code>has_crlf</code>, <code>needs_decode</code>), immediate <code>read()</code>-before-<code>poll()</code>, HTTP/1.1 keep-alive with pipelining stash, and RFC 9112 §6.3 smuggling checks.'
+        ],
+        note: 'Host-variance note: the Dec 29 capture ran faster for C (43.8k → 73.3k), Rust (42.0k → 70.5k), and Go (20.7k → 44.4k) too, while Zig stayed ~70.2k. Relative to C, Vela jumped from 0.82x to 0.98x and climbed from #4 to #2. Note: http_load.c sends Connection: close, so keep-alive benefits real persistent HTTP/1.1 clients on top.'
+      },
+      '08_nbody': {
+        title: '08 N-Body Simulation — Hardware sqrt Lowering (L1c-add0)',
+        badge: 'L1 Shipped',
+        partial: false,
+        shortTag: 'Δ L1',
+        oldLabel: '708.2 ms',
+        newLabel: '163.9 ms',
+        delta: '4.32x faster raw',
+        normDelta: '0.30x C → 0.95x C (beats Go 1.68x)',
+        oldSub: 'Dec 25 capture • 3.79x vs Rust (186.9 ms)',
+        newSub: 'Dec 29 capture • 1.15x vs Rust (142.3 ms)',
+        rows: [
+          ['Vela Median', '708.2 ms', '163.9 ms', '4.32x faster'],
+          ['vs C (gcc -O3)', '3.34x slower (211.9 ms)', '1.05x slower (156.4 ms)', 'Within 4.8% of C'],
+          ['vs Rust / Zig', '3.79x / 3.27x slower', '1.15x / 1.14x slower', 'Closed ~3x gap'],
+          ['vs Go', '2.28x slower (310.3 ms)', '1.68x faster (275.7 ms)', 'Flipped to big win'],
+          ['CPU / RSS / Bin', '0.71s / 2.2 MB / 14.1 KB', '0.16s / 1.6 MB / 18.1 KB', '4.4x less CPU; +4 KB page']
+        ],
+        reasons: [
+          '<strong>L1c-add0 — Constant <code>** 0.5</code> Lowered to Hardware <code>sqrt</code>:</strong> Previously <code>dist2 ** 0.5</code> emitted 50 million calls to libm <code>pow(dist2, 0.5)</code>. Codegen now lowers constant <code>0.5</code> exponents (including <code>float32</code>, <code>**= 0.5</code>, and macros) to <code>vela__rt__sqrt_half</code>: <code>if (x == -inf) return +inf; return sqrt(x) + 0.0;</code>.',
+          '<strong>Single-instruction fast path:</strong> Emits hardware <code>vsqrtsd</code> + <code>vaddsd</code> with zero <code>call pow@PLT</code> instructions.',
+          '<strong>Exact special-value parity:</strong> Preserves <code>-0.0 → +0.0</code>, <code>-inf → +inf</code>, <code>NaN</code>, <code>errno</code>, and <code>FE_INVALID</code>; compile-time macro folding in <code>src/check.rs</code> matches <code>sqrt()</code> bit-for-bit.'
+        ],
+        note: 'Host-variance note: peer runtimes also improved somewhat on Dec 29 (C 211.9 → 156.4 ms). Normalized against C, Vela jumped from 3.34x slower to just 1.05x (matching the 3.87x speedup measured in our controlled same-host ablation).'
+      },
+      '09_matmul': {
+        title: '09 Matrix Multiplication — Guarded AVX2 Loop Versioning (L2b)',
+        badge: 'L2b Shipped',
+        partial: false,
+        shortTag: 'Δ L2b',
+        oldLabel: '688.5 ms',
+        newLabel: '160.7 ms',
+        delta: '4.28x faster raw',
+        normDelta: '0.22x C → 0.96x C (beats Zig & Go)',
+        oldSub: 'Dec 25 capture • 4.57x vs C (150.8 ms)',
+        newSub: 'Dec 29 capture • 1.04x vs C (154.1 ms)',
+        rows: [
+          ['Vela Median', '688.5 ms', '160.7 ms', '4.28x faster'],
+          ['vs C (gcc -O3)', '4.57x slower (150.8 ms)', '1.04x slower (154.1 ms)', 'Within 4.3% of C'],
+          ['vs Rust', '2.95x slower (233.4 ms)', '1.01x slower (159.6 ms)', 'Effectively tied Rust'],
+          ['vs Zig / Go', '2.18x / 1.24x slower', '1.68x / 3.27x faster', 'Passed both Zig & Go'],
+          ['CPU / RSS / Bin', '0.68s / 24.4 MB / 18.1 KB', '0.18s / 24.2 MB / 18.1 KB', '0 B binary & 0 RSS cost']
+        ],
+        reasons: [
+          '<strong>L2b — Guarded Fast-Loop Versioning:</strong> For non-stepped exclusive <code>each</code> loops with affine slice/array indexing (<code>s[j]</code>, <code>s[off + j]</code>, <code>s[off - j]</code>), codegen verifies bounds and signed overflow once in the loop preheader using <code>vela__rt__add_overflows</code> / <code>sub_overflows</code>.',
+          '<strong>Unlocked GCC 32-byte AVX2 SIMD:</strong> Stripping per-iteration <code>vela__rt__add</code> overflow checks (proved the primary SIMD blocker) and bounds traps from the fast copy lets GCC auto-vectorize the 1-billion-op inner loop into 4-wide AVX2 instructions.',
+          '<strong>Zero safety loss:</strong> Whenever any guard fails (out-of-bounds, overflow, zero-trip), execution runs the exact original checked fallback preserving trap order, source location, and partial writes.'
+        ],
+        note: 'Controlled same-host ablation measured 4.03x speedup (654.1 → 162.2 ms). In the Dec 29 suite, Vela runs at 160.7 ms vs C 154.1 ms and Rust 159.6 ms with zero stripped binary size increase (18.1 KB).'
+      },
+      '05_prime_sieve': {
+        title: '05 Prime Sieve — Partial L2b (Counting Loop Only)',
+        badge: 'L2b Partial',
+        partial: true,
+        shortTag: 'Δ L2b*',
+        oldLabel: '180.2 ms',
+        newLabel: '117.5 ms',
+        delta: '1.53x faster raw',
+        normDelta: '0.91x C → 1.00x C (tied C!)',
+        oldSub: 'Dec 25 capture • 1.73x vs Rust (104.1 ms)',
+        newSub: 'Dec 29 capture • 1.11x vs Rust (105.7 ms)',
+        rows: [
+          ['Vela Median', '180.2 ms', '117.5 ms', '1.53x faster (mixed)'],
+          ['vs C (gcc -O3)', '1.10x slower (164.4 ms)', '1.00x tied (117.1 ms)', 'Caught up to C'],
+          ['vs Go / Zig', '1.32x / 1.34x slower', '1.02x / 1.07x slower', 'Closed ~25% gap'],
+          ['vs Rust', '1.73x slower (104.1 ms)', '1.11x slower (105.7 ms)', 'L4 targets marking loop'],
+          ['RSS / Binary', '30.0 MB / 14.1 KB', '30.0 MB / 14.1 KB', 'Unchanged footprint']
+        ],
+        reasons: [
+          '<strong>Partial L2b effect:</strong> The final <code>each idx in 0..limit</code> counting loop is guarded and unchecked by <code>L2b</code>, reducing overhead during the 30M-byte count pass.',
+          '<strong>Not yet optimized:</strong> The dominant hot marking loop uses <code>loop p * p &lt; limit</code> and <code>loop multiple &lt; limit</code> rather than <code>each</code>, so it still pays checked arithmetic until Track <code>L4</code> (while-loop induction proofs) lands.'
+        ],
+        note: 'Host-variance note: a large share of the raw drop (180.2 → 117.5 ms) reflects the quieter Dec 29 host (C 164.4 → 117.1 ms, Go 136.1 → 114.8 ms). Vela’s relative gap to C narrowed from 1.10x to 1.00x (tied).'
+      }
+    };
+
+    /* === Tooltip & Modal Controller === */
+    (function () {
+      const tip = document.createElement('div');
+      tip.id = 'vela-opt-tip';
+      tip.setAttribute('role', 'tooltip');
+      document.body.appendChild(tip);
+
+      const modalBg = document.createElement('div');
+      modalBg.id = 'vela-opt-modal-bg';
+      modalBg.setAttribute('role', 'dialog');
+      modalBg.setAttribute('aria-modal', 'true');
+      modalBg.innerHTML = '<div class="vela-opt-modal" id="vela-opt-modal-content"></div>';
+      document.body.appendChild(modalBg);
+
+      const modalContent = document.getElementById('vela-opt-modal-content');
+      let lastTrigger = null;
+
+      function posTip(el) {
+        const r = el.getBoundingClientRect();
+        const tw = tip.offsetWidth || 280;
+        const th = tip.offsetHeight || 110;
+        let left = r.left + r.width / 2 - tw / 2;
+        left = Math.max(12, Math.min(window.innerWidth - tw - 12, left));
+        let top = r.top - th - 10;
+        if (top < 12) top = Math.min(window.innerHeight - th - 12, r.bottom + 10);
+        tip.style.left = left + 'px';
+        tip.style.top = top + 'px';
+      }
+
+      function showTip(el) {
+        const id = el.getAttribute('data-opt');
+        const d = OPT_DETAILS[id];
+        if (!d) return;
+        tip.innerHTML = `
+          <div class="tip-title">${d.badge} &bull; ${d.delta}</div>
+          <div class="tip-row"><span class="tip-k">Old (Dec 25):</span><span class="tip-old">${d.oldLabel}</span></div>
+          <div class="tip-row"><span class="tip-k">New (Dec 29):</span><span class="tip-new">${d.newLabel}</span></div>
+          <div class="tip-row"><span class="tip-k">Peer-norm:</span><span>${d.normDelta}</span></div>
+          <div class="tip-foot">Click for full comparison &amp; why it improved &rarr;</div>
+        `;
+        tip.classList.add('show');
+        posTip(el);
+      }
+
+      function hideTip() { tip.classList.remove('show'); }
+
+      function openModal(id, trigger) {
+        const d = OPT_DETAILS[id];
+        if (!d) return;
+        hideTip();
+        lastTrigger = trigger || null;
+        modalContent.innerHTML = `
+          <div class="vela-opt-modal-head">
+            <div>
+              <span class="vela-opt-badge ${d.partial ? 'partial' : ''}">${d.badge}</span>
+              <h3>${d.title}</h3>
+              <div class="vela-opt-modal-sub">${d.normDelta}</div>
+            </div>
+            <button type="button" class="vela-opt-close" id="vela-opt-close-btn" aria-label="Close modal">&times;</button>
+          </div>
+          <div class="vela-cmp-hero">
+            <div class="vela-cmp-box old">
+              <div class="vela-cmp-label">Before (Dec 25, 5 runs)</div>
+              <div class="vela-cmp-val">${d.oldLabel}</div>
+              <div class="vela-cmp-meta">${d.oldSub}</div>
+            </div>
+            <div class="vela-cmp-arrow">
+              <span class="big">&rarr;</span>
+              <span>${d.delta}</span>
+            </div>
+            <div class="vela-cmp-box new">
+              <div class="vela-cmp-label">After (Dec 29, 7 runs)</div>
+              <div class="vela-cmp-val">${d.newLabel}</div>
+              <div class="vela-cmp-meta">${d.newSub}</div>
+            </div>
+          </div>
+          <div class="vela-opt-section-title">Side-by-Side Metrics</div>
+          <table class="vela-opt-table">
+            <thead><tr><th>Metric</th><th>Old (Dec 25)</th><th>New (Dec 29)</th><th>Impact</th></tr></thead>
+            <tbody>
+              ${d.rows.map(r => `<tr><td><strong>${r[0]}</strong></td><td>${r[1]}</td><td style="color:#6ee7b7;font-weight:600;">${r[2]}</td><td>${r[3]}</td></tr>`).join('')}
+            </tbody>
+          </table>
+          <div class="vela-opt-section-title">Which Optimizations Caused This &amp; Why</div>
+          <ul class="vela-opt-list">
+            ${d.reasons.map(x => `<li>${x}</li>`).join('')}
+          </ul>
+          <div class="vela-opt-note">${d.note}</div>
+        `;
+        modalBg.classList.add('open');
+        document.body.style.overflow = 'hidden';
+        const cb = document.getElementById('vela-opt-close-btn');
+        if (cb) {
+          cb.addEventListener('click', closeModal);
+          cb.focus();
+        }
+      }
+
+      function closeModal() {
+        if (!modalBg.classList.contains('open')) return;
+        modalBg.classList.remove('open');
+        document.body.style.overflow = '';
+        if (lastTrigger && typeof lastTrigger.focus === 'function') lastTrigger.focus();
+      }
+
+      modalBg.addEventListener('click', e => { if (e.target === modalBg) closeModal(); });
+      document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
+
+      document.addEventListener('mouseover', e => {
+        const el = e.target.closest('[data-opt]');
+        if (el) showTip(el);
+      });
+      document.addEventListener('mouseout', e => {
+        const el = e.target.closest('[data-opt]');
+        if (el && !el.contains(e.relatedTarget)) hideTip();
+      });
+      document.addEventListener('focusin', e => {
+        const el = e.target.closest('[data-opt]');
+        if (el) showTip(el);
+      });
+      document.addEventListener('focusout', e => {
+        const el = e.target.closest('[data-opt]');
+        if (el && !el.contains(e.relatedTarget)) hideTip();
+      });
+      document.addEventListener('click', e => {
+        const el = e.target.closest('[data-opt]');
+        if (el) openModal(el.getAttribute('data-opt'), el);
+      });
+      document.addEventListener('keydown', e => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          const el = e.target.closest('[data-opt]');
+          if (el && el.tagName !== 'BUTTON') {
+            e.preventDefault();
+            openModal(el.getAttribute('data-opt'), el);
+          }
+        }
+      });
+      window.addEventListener('scroll', hideTip, { passive: true });
     })();
   </script>
 </body>

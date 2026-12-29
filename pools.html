@@ -1139,20 +1139,61 @@ pool enemies of <span class="type">Enemy</span> <span class="keyword">at</span> 
         </p>
       </div>
 
-      <div class="card">
-        <h3>5. Hybrid Ownership: Weak Handles + Linear <code>own</code> Handles <span class="badge b-blue">Unification</span></h3>
+      <div class="card" id="own-and-channels">
+        <h3>5. Hybrid Ownership (<code>own</code> Refactor) &amp; Cross-Thread Regional Data <span class="badge b-blue">Unification</span></h3>
         <p>
-          What if a pool supports <em>both</em> ordinary copyable handles (weak observers) and an optional
-          <strong><code>own</code> handle</strong> (using Vela's existing <code>own</code> keyword)?
+          Vela <em>already</em> has <code>own x</code> and a local-variable move tracker (<code>self.moved</code> in
+          <code>src/check.rs</code>) used for <code>Chan[own T]</code> and single-await <code>Commitment[T]</code>.
+          Today, that <code>own</code> is <strong>logical-only</strong>: moving <code>own x</code> bans reading
+          <code>x</code> again at compile time, while C codegen emits a plain value copy with no per-value
+          <code>free()</code> (the enclosing lexical <code>region r</code> frees everything once at block exit, so
+          moving never causes double-free).
+        </p>
+        <p>
+          <strong>Does implementing Pools refactor <code>own</code> into &ldquo;real&rdquo; reclaiming moves?</strong>
+          It splits cleanly into two tiers:
         </p>
         <ul>
-          <li>A single parent/owner holds <code>own Id[Conn]@conns</code>; when that owner goes out of scope (or calls <code>conns.remove(own h)</code>), the slot is deterministically removed.</li>
-          <li>Meanwhile, timers, caches, and metrics hold ordinary copyable <code>Id[Conn]@conns</code> weak handles that instantly observe <code>none</code> the moment the owner drops!</li>
+          <li><strong>Basic Pools (Stage 1&ndash;2) need <em>zero</em> <code>own</code> refactor:</strong> ordinary handles are plain copyable 64-bit values, which is why basic pools are fast to ship.</li>
+          <li><strong>Extended <code>own</code> Handles (optional Stage 3 upgrade) unlock <em>real</em> reclaiming moves:</strong> extending <code>self.moved</code> with field/container tracking and conditional branch drop flags lets a pool hand out a linear <code>own Id[Conn]@conns</code> alongside copyable weak <code>Id[Conn]@conns</code> handles. Moving <code>own h</code> transfers sole reclamation authority to another task or channel; if an unmoved <code>own h</code> leaves scope, it deterministically calls <code>conns.remove(h)</code>. Even better, that same refactored move-checker infrastructure directly powers future <code>own ^T@r</code> + <code>drop</code> &mdash; while generational <code>remove(h)</code> stays idempotent at runtime (zero double-free hazard).</li>
         </ul>
-        <p>
-          That unifies RAII single-ownership and safe cyclic/weak aliasing inside <em>one</em> mechanism &mdash; without
-          adding reference counts.
-        </p>
+
+        <h4>What Pools Do &mdash; and Do Not &mdash; Fix for Regional Values in <code>Chan[T]</code></h4>
+        <div class="table-wrap" style="margin:0.75rem 0;">
+          <table>
+            <thead>
+              <tr>
+                <th>Cross-Thread Scenario</th>
+                <th>Solved by Pools?</th>
+                <th>How It Works / What Else Is Needed</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>Sharing or handing off large mutable/pooled objects over <code>Chan[T]</code></strong></td>
+                <td><span class="badge b-green">Yes (O(1), 8 bytes)</span></td>
+                <td>Send a 64-bit <code>Handle&lt;Job&gt;</code> (or <code>own Handle&lt;Job&gt;</code>) over <code>Chan[own Handle&lt;Job&gt;]</code> instead of deep-copying the payload. Because handles hold no raw <code>@r</code> address, they cross threads freely; the receiver accesses the item through a <code>safe pool</code> (or by messaging the pool's owning <code>actor</code>). If the item was removed before receipt, lookup cleanly yields <code>none</code>.</td>
+              </tr>
+              <tr>
+                <td><strong>Sending raw <code>^T@r</code>, <code>text@r</code>, or <code>[int]@r</code> directly over <code>Chan[T]</code> without a pool</strong></td>
+                <td><span class="badge b-red">No (separate feature)</span></td>
+                <td>Pools do <em>not</em> make arbitrary raw regional pointers safe to send directly across threads, because the sender's lexical region <code>r</code> can still close first. Zero-copy transfer of arbitrary raw regional graphs still requires <a href="future.html#concurrency-extras"><code>Chan[own region]</code></a> (O(1) region-chunk ownership transfer, like <code>rush</code> region splicing).</td>
+              </tr>
+              <tr>
+                <td><strong>Pooled items whose fields hold <code>text@r</code> or <code>[int]@r</code></strong></td>
+                <td><span class="badge b-amber">Only while pool's <code>r</code> is shared/alive</span></td>
+                <td>The handle can cross a channel safely, but dereferencing regional fields inside that slot requires the receiver to access the same <code>safe pool</code> (inside a region outliving the workers, e.g. via <code>rush</code>) or ask the pool's owning actor to operate on it.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <pre><code><span class="comment">; Design sketch: O(1) 8-byte ownership handoff over a channel via safe pool</span>
+<span class="keyword">safe</span> pool jobs of Job <span class="keyword">at</span> server_region
+<span class="keyword">fixed</span> q = <span class="keyword">new</span> Chan[<span class="keyword">own</span> Id[Job]@jobs](<span class="number">64</span>)
+
+<span class="keyword">fixed</span> j = &amp;{ jobs.add(Job { payload_size: <span class="number">4096</span> }) }   <span class="comment">; returns own Id[Job]@jobs</span>
+<span class="keyword">own</span> j -&gt;&gt; q                                         <span class="comment">; moves reclamation authority in 8 bytes!</span>
+<span class="comment">; 'j' is now moved; worker receives it, processes via &amp;{ jobs[#j] }, and auto-removes on scope exit.</span></code></pre>
       </div>
 
       <div class="card">
@@ -1642,10 +1683,10 @@ pool enemies of <span class="type">Enemy</span> <span class="keyword">at</span> 
               <td>Two pointers holding the same address bypass static place-uniqueness. Pool handles can be checked in <em>O(1)</em> via <code>h1 == h2</code> before dual borrows (e.g., <code>pool.borrow_two(h1, h2)</code>), though raw <code>^T@r</code> aliasing still needs its own checker/runtime check.</td>
             </tr>
             <tr>
-              <td><strong>7. Cross-region references (younger &rarr; older data)</strong></td>
-              <td>Ergonomic / copying cost<br><a href="regions.html#limit-younger">Regions</a></td>
+              <td><strong>7. Cross-region references (younger &rarr; older data) &amp; regional values in <code>Chan[T]</code></strong></td>
+              <td>Ergonomic / copying cost<br><a href="regions.html#limit-younger">Regions</a>, <a href="channels.html">Channels</a></td>
               <td><span class="badge b-amber">Partially Mitigated</span></td>
-              <td>A shape in an inner region cannot store <code>^Node@outer</code> directly. Storing a plain <code>Handle&lt;Node&gt;</code> works across regions without deep-copying, while lookups still require passing the outer pool.</td>
+              <td>A shape in an inner region cannot store <code>^Node@outer</code>, and <code>Chan[T]</code> rejects raw regional values (<code>^T@r</code>, <code>text@r</code>, <code>[T]@r</code>). Storing or sending a 64-bit <code>Handle&lt;T&gt;</code> (or <code>own Handle&lt;T&gt;</code>) works across regions and channels in <em>O(1)</em> when backed by an outer/actor/<code>safe</code> pool &mdash; while sending arbitrary raw regional graphs directly still requires <a href="future.html#concurrency-extras"><code>Chan[own region]</code></a>.</td>
             </tr>
             <tr>
               <td><strong>8. Uncaught stack overflow (infinite recursion or huge stack arrays &rarr; SIGSEGV)</strong></td>
