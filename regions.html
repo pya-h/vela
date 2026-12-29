@@ -2033,7 +2033,8 @@ entities.remove(player)
             is detected at run time because its generation no longer matches, so <code>get</code> gives a
             <code>maybe</code>.</li>
           <li>Safe without a move checker, and a good fit for long-lived, changing collections (games, caches, graphs being
-            edited). The cost is a small run-time check on every access, and handles instead of pointers.</li>
+            edited). The cost is a small run-time check on every access, and handles instead of pointers. See
+            <a href="pools.html">Generational Handle Pools</a> for the full blueprint, syntax proposals, and safety audit.</li>
         </ul>
       </div>
       <div class="idea">

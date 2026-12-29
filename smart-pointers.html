@@ -550,7 +550,9 @@
       <h2><span aria-hidden="true">🏊</span> 6. What Are Generational Handle Pools?</h2>
       <p>
         In <a href="regions.html#ideas-free">Regions &mdash; Freeing one value early</a>, <strong>pools with checked handles</strong>
-        are listed as a <em>&ldquo;Worth trying&rdquo;</em> alternative to smart pointers. If you haven't worked with
+        are listed as a <em>&ldquo;Worth trying&rdquo;</em> alternative to smart pointers. For the full deep-dive &mdash;
+        paged-slab internals, Vela-specific innovations, syntax proposals, implementation cautions, and an audit of Vela's
+        current safety gaps &mdash; see <a href="pools.html">Generational Handle Pools</a>. If you haven't worked with
         slot maps / generational arenas (common in game engines, ECS architectures, and compilers), the idea is very simple:
       </p>
 
@@ -709,7 +711,7 @@ entities.remove(player)                              <span class="comment">; bum
   <footer>
     <p>
       Vela — Smart Pointers, Shared Pointers &amp; Generational Pools Evaluation.
-      See also <a href="regions.html">Regions</a>, <a href="safety.html">Safety</a>,
+      See also <a href="pools.html">Generational Handle Pools</a>, <a href="regions.html">Regions</a>, <a href="safety.html">Safety</a>,
       <a href="safeblocks.html">SafeBlocks</a>, <a href="channel-lifecycle.html">Channel Lifecycle</a>,
       and <a href="future.html#memory">Future Directions</a>.
     </p>
