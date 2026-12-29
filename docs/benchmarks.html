@@ -1437,7 +1437,7 @@
             <li><strong>Blocked SIMD Auto-Vectorization (<code>09_matmul</code>, <code>04_quicksort</code>):</strong> The stored capture shows Vela at <code>688.5 ms</code> vs C's <code>150.8 ms</code> because per-iteration overflow (<code>vela__rt__add</code>) and bounds (<code>vela__rt__index</code>) trap branches blocked GCC AVX2 vectorization. <strong>L2b is implemented</strong> for non-stepped exclusive <code>each</code> loops with affine indexing (guarded fast path + exact checked fallback), cutting same-host Matmul from <code>654.1 ms</code> to <strong><code>162.2 ms</code></strong> (<strong>4.03x faster</strong>; C <code>138.5 ms</code>, Rust <code>147.5 ms</code>, Zig <code>241.4 ms</code>, Go <code>463.1 ms</code>).</li>
             <li><strong>Missing <code>sqrt</code> Lowering (<code>08_nbody</code>):</strong> The stored capture shows Vela at <code>708.2 ms</code> vs Rust <code>186.9 ms</code> because <code>dist2 ** 0.5</code> emitted software <code>pow(dist2, 0.5)</code>. <strong>L1 is implemented</strong>: constant exponent <code>0.5</code> now lowers to branchless <code>sqrt(x) + 0.0</code> (preserving <code>-0.0 &rarr; +0.0</code>, <code>-inf &rarr; +inf</code>, <code>errno</code>, and <code>FE_INVALID</code>), cutting same-host N-Body from <code>649.4 ms</code> to <strong><code>167.8 ms</code></strong> (<strong>3.87x faster</strong>; C <code>156.7 ms</code>, Rust <code>144.3 ms</code>, Zig <code>145.6 ms</code>, Go <code>280.3 ms</code>).</li>
             <li><strong>Checked Loops in Sieve (<code>05_prime_sieve</code>):</strong> Hot <code>loop</code> induction updates and bool-slice accesses pay bounds/overflow traps, costing <code>180.2 ms</code> vs Rust's <code>104.1 ms</code> (1.73x).</li>
-            <li><strong>Single-Acceptor Funnel in <code>serve_concurrent</code> (<code>07_web_server</code>):</strong> All incoming sockets route through a single <code>poll(1, 20)</code> acceptor loop into a bounded <code>Chan[int]</code> with blocking reads/drains, trailing Zig by <strong>1.96x</strong> and C/Rust by ~15–18%, while using <code>3.3 MB</code> vs C <code>1.7 MB</code> and limiting high-connection C10K concurrency.</li>
+            <li><strong>Single-Acceptor Funnel in <code>serve_concurrent</code> (<code>07_web_server</code> &mdash; <code>W1&ndash;W3</code> Implemented, Pending Re-Run):</strong> In the stored pre-optimization capture, all incoming sockets routed through a single <code>poll(1, 20)</code> acceptor loop into a bounded <code>Chan[int]</code> with blocking reads/drains, trailing Zig by <strong>1.96x</strong> and C/Rust by ~15–18% at <code>3.3 MB</code> RSS. <code>W1</code> (<code>SO_REUSEPORT</code> + <code>accept4</code>), <code>W2</code> (lock-free socket table + thread-local dynamic <code>epoll</code>/<code>poll</code> + 16,384-conn loop), and <code>W3</code> (<code>sendmsg(iovec[2])</code>, zero-copy helpers, keep-alive, RFC 9112 checks) are now implemented; quiet-host measurement is pending.</li>
             <li><strong>Hash Map Growth Retention &amp; Duplicate Probing (<code>06_hashmap</code>):</strong> Vela's map uses <code>16.3 MB</code> Peak RSS vs Rust/Go/Zig at <code>8.3–8.8 MB</code>: old growth tables remain in the region while the final table stays live, and <code>counts[key] = counts[#key] {0}+1</code> hashes/probes twice. Runtime is <code>175.5 ms</code> vs C <code>131.8 ms</code>.</li>
             <li><strong>SafeBlocks Entry Overhead (<code>10_safeblock</code>):</strong> Generic request setup, sorting/dedup, TLS held-lock scans, and <code>pthread_rwlock_t</code> put Vela at <code>28.6 ms</code> vs Rust <code>16.9 ms</code> (1.69x) and C pthread <code>24.2 ms</code>.</li>
           </ul>
@@ -1579,7 +1579,7 @@ double* vela__place__23 = &amp;(*vela__at__slice__float(
           </div>
         </div>
         <p>
-          In <code>std/web.vela</code> (<code>run_concurrent_server</code>), one central <code>serve_accept_loop</code> wakes via <code>poll(1, 20)</code>, accepts every socket, and dispatches FDs over <code>Chan[int]</code> into 4 blocking workers with <code>keep_alive_enabled: false</code> and synchronous <code>drain()</code>. Removing that cross-thread channel funnel and combining per-worker <code>SO_REUSEPORT</code> with non-blocking <code>Poll</code>/<code>epoll</code> unlocks both higher peak RPS and 50,000+ concurrent keep-alive sockets in tiny RAM. Today the workload beats Go by 74% but trails C/Rust by ~15–18% and Zig by 1.96x; RSS is <code>3.3 MB</code> vs C <code>1.7 MB</code>, Rust <code>2.3 MB</code>, Zig <code>3.1 MB</code>.
+          In the stored pre-optimization capture, <code>std/web.vela</code> (<code>run_concurrent_server</code>) routed every connection through one central <code>serve_accept_loop</code> with <code>poll(1, 20)</code> and a <code>Chan[int]</code> handoff into 4 blocking workers with <code>keep_alive_enabled: false</code> and synchronous <code>drain()</code> (beating Go by 74%, trailing C/Rust by ~15–18% and Zig by 1.96x at <code>3.3 MB</code> RSS). <strong>Now implemented (<code>W1&ndash;W3</code>, pending quiet-host re-run):</strong> per-worker <code>SO_REUSEPORT</code> listeners + Linux <code>accept4</code>, lock-free pinned paged socket table, thread-local dynamic <code>epoll</code> (with dynamic <code>poll()</code> fallback) and a 16,384-conn dynamic <code>run_event_loop</code>, <code>sendmsg(iovec[2])</code> single-syscall response flush, <code>memchr</code>/scan-first zero-copy helpers, HTTP/1.1 keep-alive with pipelining stash, and RFC 9112 &sect;6.3 smuggling checks. Optional <code>io_uring</code> and M:N fiber integration remain deferred follow-ups.
         </p>
       </div>
 
@@ -1668,33 +1668,33 @@ double* vela__place__23 = &amp;(*vela__at__slice__float(
         </div>
       </div>
 
-      <h3>Track B: Web Servers &amp; <code>std/web</code> (Passing C/Rust/Zig &amp; Unlocking C10K)</h3>
+      <h3>Track B: Web Servers &amp; <code>std/web</code> (W1&ndash;W3 Implemented; Measurement Pending)</h3>
       <div class="imp-grid cols-3">
         <div class="imp-card">
           <div>
-            <div class="imp-top"><span class="imp-id">W1</span><span class="badge-tag tag-win">std/web &bull; High ROI</span></div>
+            <div class="imp-top"><span class="imp-id">W1</span><span class="badge-tag tag-win">Implemented &bull; Pending Re-Run</span></div>
             <div class="imp-name"><code>SO_REUSEPORT</code> Per-Worker Listeners</div>
-            <p class="imp-desc"><strong>How &amp; Why:</strong> Let each <code>serve_concurrent</code> worker bind and accept on its own kernel-load-balanced listening socket, deleting the central 20 ms <code>poll()</code> loop and <code>Chan[int]</code> handoff per TCP connection.<br><strong>Consequences:</strong> <code>SO_REUSEPORT</code> is Linux/BSD-centric and gives kernel-level load balance that can be uneven under bursty connections; platforms without it need a single-listener fallback. Error handling and graceful shutdown now span multiple sockets.</p>
+            <p class="imp-desc"><strong>What Shipped:</strong> Removed <code>serve_accept_loop</code> and the per-connection <code>Chan[int]</code> hop; <code>workers = N</code> now runs exactly N workers draining <code>accept4</code> (Linux) directly on per-worker <code>SO_REUSEPORT</code> listeners (backlog <code>1024</code>), with single-listener fallback when <code>port == 0</code> or unsupported. Only Worker 0 polls <code>stop</code>, cascading <code>worker.cancel()</code> cleanly across all sockets.</p>
           </div>
-          <div class="imp-meta"><span>Est. Impact: <strong>+15%&ndash;22% RPS</strong></span><span>~35.9k &rarr; <strong>~42.7k+ req/s</strong></span></div>
+          <div class="imp-meta"><span>Status: <strong>Implemented &amp; tested</strong></span><span>Quiet-host RPS pending (pre-opt: 35.9k)</span></div>
         </div>
 
         <div class="imp-card">
           <div>
-            <div class="imp-top"><span class="imp-id">W2</span><span class="badge-tag tag-info">std/web + RT &bull; C10K</span></div>
+            <div class="imp-top"><span class="imp-id">W2</span><span class="badge-tag tag-info">epoll Done &bull; Fibers Deferred</span></div>
             <div class="imp-name">Per-Worker <code>epoll</code> / <code>io_uring</code> Fiber Reactor</div>
-            <p class="imp-desc"><strong>How &amp; Why:</strong> Multiplex non-blocking read/write events per worker thread (reusing <code>std/web</code>'s existing <code>Poll</code> architecture across N cores) instead of tying one OS thread to blocking reads and synchronous socket drains.<br><strong>Consequences:</strong> requires non-blocking state machines, backpressure and partial-write buffers; <code>io_uring</code> is Linux-only, so epoll/poll fallbacks and cancellation ownership must be explicit. More per-connection state can raise RSS in exchange for C10K scale.</p>
+            <p class="imp-desc"><strong>What Shipped:</strong> Replaced the global mutex socket table with a paged lock-free pinned table (O(1) free list, safe concurrent close) and replaced the global 256-slot <code>poll()</code> table with a <code>_Thread_local</code> dynamic <code>epoll</code> backend (dynamic <code>poll()</code> fallback via <code>VELA_RT_DISABLE_EPOLL</code>, <code>pthread_key_t</code> cleanup, O(1) handle index). <code>run_event_loop</code> scales dynamically up to 16,384 conns.<br><strong>Deferred:</strong> Linux-only <code>io_uring</code> backend, timer wheel in <code>event_loop_tick_dyn</code>, and M:N user-space fiber integration (<code>C3</code>).</p>
           </div>
-          <div class="imp-meta"><span>Est. Impact: <strong>10x C10K scale</strong></span><span>+18%&ndash;30% under high concurrency</span></div>
+          <div class="imp-meta"><span>Status: <strong>epoll + dynamic loop done</strong></span><span>Verified 2&times;320 concurrent sockets</span></div>
         </div>
 
         <div class="imp-card">
           <div>
-            <div class="imp-top"><span class="imp-id">W3</span><span class="badge-tag tag-win">std/web &bull; Quick Win</span></div>
-            <div class="imp-name">Zero-Copy Parser Views, Keep-Alive &amp; <code>writev()</code></div>
-            <p class="imp-desc"><strong>How &amp; Why:</strong> Enable HTTP/1.1 keep-alive inside <code>serve_concurrent</code>, slice request paths/headers in place without string concatenation copies, pre-format common headers, and flush response status + headers + body in one <code>writev()</code> syscall.<br><strong>Consequences:</strong> keep-alive needs idle/request-size timeouts, connection caps, and smuggling/desync defenses to avoid slowloris and memory-growth attacks; zero-copy views must stay valid until flush, and partial <code>writev()</code> results need retry loops.</p>
+            <div class="imp-top"><span class="imp-id">W3</span><span class="badge-tag tag-win">Implemented &bull; Pending Re-Run</span></div>
+            <div class="imp-name">Zero-Copy Parser Views, Keep-Alive &amp; <code>sendmsg()</code></div>
+            <p class="imp-desc"><strong>What Shipped:</strong> Added <code>native_socket_queue_pair</code> using <code>sendmsg(iovec[2], MSG_NOSIGNAL)</code> (plus direct-send fast path for <code>native_socket_queue</code>), <code>memchr</code> <code>text_find</code>, region-sound scan-first zero-copy helpers (<code>is_lower</code>, <code>has_crlf</code>, <code>needs_decode</code>), immediate <code>read()</code>-before-<code>poll()</code>, HTTP/1.1 keep-alive inside <code>serve_concurrent</code> (1,000-req cap, pipelining stash), and RFC 9112 &sect;6.3 smuggling checks in <code>parse_request</code>.</p>
           </div>
-          <div class="imp-meta"><span>Est. Impact: <strong>+14%</strong> close / <strong>3x+</strong> keep-alive</span><span>-35% request region bytes</span></div>
+          <div class="imp-meta"><span>Status: <strong>Implemented &amp; tested</strong></span><span>Close-mode RPS pending (note: <code>http_load</code> sends <code>close</code>)</span></div>
         </div>
       </div>
 

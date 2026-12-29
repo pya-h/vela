@@ -1,0 +1,262 @@
+  1 | ; Guarded fast path for affine indexing in non-stepped exclusive `each` loops.
+    | comment:; Guarded fast path for affine indexing in non-stepped exclusive `each` loops.
+  3 | #OFFSET = 2
+    | keyword:#  variant:OFFSET  operator:=  number:2
+  5 | task fill_and_sum(n: int) -> int
+    | keyword:task  task:fill_and_sum  punctuation:(  parameter:n  punctuation::  type-builtin:int  punctuation:)  operator:->  type-builtin:int
+  6 |     region r
+    | keyword:region  region:r
+  7 |     flex a = new [int]([0 # n]) at r
+    | keyword:flex  variable:a  operator:=  keyword:new  punctuation:[  type-builtin:int  punctuation:]  punctuation:(  punctuation:[  number:0  punctuation:#  parameter:n  punctuation:]  punctuation:)  keyword:at  region:r
+  8 |     flex b = new [int]([0 # n]) at r
+    | keyword:flex  variable:b  operator:=  keyword:new  punctuation:[  type-builtin:int  punctuation:]  punctuation:(  punctuation:[  number:0  punctuation:#  parameter:n  punctuation:]  punctuation:)  keyword:at  region:r
+  9 |     flex c = new [int]([0 # n]) at r
+    | keyword:flex  variable:c  operator:=  keyword:new  punctuation:[  type-builtin:int  punctuation:]  punctuation:(  punctuation:[  number:0  punctuation:#  parameter:n  punctuation:]  punctuation:)  keyword:at  region:r
+ 10 |     flex off = 0
+    | keyword:flex  variable:off  operator:=  number:0
+ 12 |     each j in 0..n
+    | keyword:each  variable:j  keyword:in  number:0  operator:..  parameter:n
+ 13 |         a[j] = j + 1
+    | variable:a  punctuation:[  variable:j  punctuation:]  operator:=  variable:j  operator:+  number:1
+ 14 |         b[off + j] = (j + 1) * 2
+    | variable:b  punctuation:[  variable:off  operator:+  variable:j  punctuation:]  operator:=  punctuation:(  variable:j  operator:+  number:1  punctuation:)  operator:*  number:2
+ 15 |         c[j + off] += a[j] + b[j]
+    | variable:c  punctuation:[  variable:j  operator:+  variable:off  punctuation:]  operator:+=  variable:a  punctuation:[  variable:j  punctuation:]  operator:+  variable:b  punctuation:[  variable:j  punctuation:]
+ 16 |     fi
+    | keyword:fi
+ 18 |     flex sum = 0
+    | keyword:flex  variable:sum  operator:=  number:0
+ 19 |     each j in 0..n
+    | keyword:each  variable:j  keyword:in  number:0  operator:..  parameter:n
+ 20 |         sum += c[j]
+    | variable:sum  operator:+=  variable:c  punctuation:[  variable:j  punctuation:]
+ 21 |     fi
+    | keyword:fi
+ 22 |     <- sum
+    | keyword:<-  variable:sum
+ 23 | fi
+    | keyword:fi
+ 25 | task reverse_dot(n: int) -> int
+    | keyword:task  task:reverse_dot  punctuation:(  parameter:n  punctuation::  type-builtin:int  punctuation:)  operator:->  type-builtin:int
+ 26 |     region r
+    | keyword:region  region:r
+ 27 |     flex a = new [int]([0 # n]) at r
+    | keyword:flex  variable:a  operator:=  keyword:new  punctuation:[  type-builtin:int  punctuation:]  punctuation:(  punctuation:[  number:0  punctuation:#  parameter:n  punctuation:]  punctuation:)  keyword:at  region:r
+ 28 |     flex b = new [int]([0 # n]) at r
+    | keyword:flex  variable:b  operator:=  keyword:new  punctuation:[  type-builtin:int  punctuation:]  punctuation:(  punctuation:[  number:0  punctuation:#  parameter:n  punctuation:]  punctuation:)  keyword:at  region:r
+ 29 |     each j in 0..n
+    | keyword:each  variable:j  keyword:in  number:0  operator:..  parameter:n
+ 30 |         a[j] = j + 1
+    | variable:a  punctuation:[  variable:j  punctuation:]  operator:=  variable:j  operator:+  number:1
+ 31 |         b[j] = j + 10
+    | variable:b  punctuation:[  variable:j  punctuation:]  operator:=  variable:j  operator:+  number:10
+ 32 |     fi
+    | keyword:fi
+ 33 |     flex off = n - 1
+    | keyword:flex  variable:off  operator:=  parameter:n  operator:-  number:1
+ 34 |     flex acc = 0
+    | keyword:flex  variable:acc  operator:=  number:0
+ 35 |     each j in 0..n
+    | keyword:each  variable:j  keyword:in  number:0  operator:..  parameter:n
+ 36 |         acc += a[j] * b[off - j]
+    | variable:acc  operator:+=  variable:a  punctuation:[  variable:j  punctuation:]  operator:*  variable:b  punctuation:[  variable:off  operator:-  variable:j  punctuation:]
+ 37 |     fi
+    | keyword:fi
+ 38 |     <- acc
+    | keyword:<-  variable:acc
+ 39 | fi
+    | keyword:fi
+ 41 | task macro_and_neg_offset() -> int
+    | keyword:task  task:macro_and_neg_offset  punctuation:(  punctuation:)  operator:->  type-builtin:int
+ 42 |     region r
+    | keyword:region  region:r
+ 43 |     flex xs = new [int]([10, 20, 30, 40, 50]) at r
+    | keyword:flex  variable:xs  operator:=  keyword:new  punctuation:[  type-builtin:int  punctuation:]  punctuation:(  punctuation:[  number:10  punctuation:,  number:20  punctuation:,  number:30  punctuation:,  number:40  punctuation:,  number:50  punctuation:]  punctuation:)  keyword:at  region:r
+ 44 |     flex s1 = 0
+    | keyword:flex  variable:s1  operator:=  number:0
+ 45 |     each j in 0..3
+    | keyword:each  variable:j  keyword:in  number:0  operator:..  number:3
+ 46 |         s1 += xs[OFFSET + j]
+    | variable:s1  operator:+=  variable:xs  punctuation:[  variant:OFFSET  operator:+  variable:j  punctuation:]
+ 47 |     fi
+    | keyword:fi
+ 48 |     flex s2 = 0
+    | keyword:flex  variable:s2  operator:=  number:0
+ 49 |     each j in 1..4
+    | keyword:each  variable:j  keyword:in  number:1  operator:..  number:4
+ 50 |         s2 += xs[-1 + j]
+    | variable:s2  operator:+=  variable:xs  punctuation:[  operator:-  number:1  operator:+  variable:j  punctuation:]
+ 51 |     fi
+    | keyword:fi
+ 52 |     <- s1 * 1000 + s2
+    | keyword:<-  variable:s1  operator:*  number:1000  operator:+  variable:s2
+ 53 | fi
+    | keyword:fi
+ 55 | task fixed_array_fast() -> int
+    | keyword:task  task:fixed_array_fast  punctuation:(  punctuation:)  operator:->  type-builtin:int
+ 56 |     flex arr: [int#4] = [1, 2, 3, 4]
+    | keyword:flex  variable:arr  punctuation::  punctuation:[  type-builtin:int  punctuation:#  number:4  punctuation:]  operator:=  punctuation:[  number:1  punctuation:,  number:2  punctuation:,  number:3  punctuation:,  number:4  punctuation:]
+ 57 |     flex acc = 0
+    | keyword:flex  variable:acc  operator:=  number:0
+ 58 |     each j in 0..4
+    | keyword:each  variable:j  keyword:in  number:0  operator:..  number:4
+ 59 |         acc += arr[j]
+    | variable:acc  operator:+=  variable:arr  punctuation:[  variable:j  punctuation:]
+ 60 |     fi
+    | keyword:fi
+ 61 |     <- acc
+    | keyword:<-  variable:acc
+ 62 | fi
+    | keyword:fi
+ 64 | task zero_trip_loops() -> int
+    | keyword:task  task:zero_trip_loops  punctuation:(  punctuation:)  operator:->  type-builtin:int
+ 65 |     region r
+    | keyword:region  region:r
+ 66 |     flex xs = new [int]() at r
+    | keyword:flex  variable:xs  operator:=  keyword:new  punctuation:[  type-builtin:int  punctuation:]  punctuation:(  punctuation:)  keyword:at  region:r
+ 67 |     flex acc = 0
+    | keyword:flex  variable:acc  operator:=  number:0
+ 68 |     each j in 0..0
+    | keyword:each  variable:j  keyword:in  number:0  operator:..  number:0
+ 69 |         acc += xs[j]
+    | variable:acc  operator:+=  variable:xs  punctuation:[  variable:j  punctuation:]
+ 70 |     fi
+    | keyword:fi
+ 71 |     each j in 5..2
+    | keyword:each  variable:j  keyword:in  number:5  operator:..  number:2
+ 72 |         acc += xs[j]
+    | variable:acc  operator:+=  variable:xs  punctuation:[  variable:j  punctuation:]
+ 73 |     fi
+    | keyword:fi
+ 74 |     <- acc
+    | keyword:<-  variable:acc
+ 75 | fi
+    | keyword:fi
+ 77 | task nested_matmul_tiny(n: int) -> int
+    | keyword:task  task:nested_matmul_tiny  punctuation:(  parameter:n  punctuation::  type-builtin:int  punctuation:)  operator:->  type-builtin:int
+ 78 |     region r
+    | keyword:region  region:r
+ 79 |     flex size = n * n
+    | keyword:flex  variable:size  operator:=  parameter:n  operator:*  parameter:n
+ 80 |     flex a = new [int]([0 # size]) at r
+    | keyword:flex  variable:a  operator:=  keyword:new  punctuation:[  type-builtin:int  punctuation:]  punctuation:(  punctuation:[  number:0  punctuation:#  variable:size  punctuation:]  punctuation:)  keyword:at  region:r
+ 81 |     flex b = new [int]([0 # size]) at r
+    | keyword:flex  variable:b  operator:=  keyword:new  punctuation:[  type-builtin:int  punctuation:]  punctuation:(  punctuation:[  number:0  punctuation:#  variable:size  punctuation:]  punctuation:)  keyword:at  region:r
+ 82 |     flex c = new [int]([0 # size]) at r
+    | keyword:flex  variable:c  operator:=  keyword:new  punctuation:[  type-builtin:int  punctuation:]  punctuation:(  punctuation:[  number:0  punctuation:#  variable:size  punctuation:]  punctuation:)  keyword:at  region:r
+ 83 |     each i in 0..n
+    | keyword:each  variable:i  keyword:in  number:0  operator:..  parameter:n
+ 84 |         fixed row = i * n
+    | keyword:fixed  variable:row  operator:=  variable:i  operator:*  parameter:n
+ 85 |         each j in 0..n
+    | keyword:each  variable:j  keyword:in  number:0  operator:..  parameter:n
+ 86 |             a[row + j] = i + j + 1
+    | variable:a  punctuation:[  variable:row  operator:+  variable:j  punctuation:]  operator:=  variable:i  operator:+  variable:j  operator:+  number:1
+ 87 |             b[row + j] = i * 2 + j
+    | variable:b  punctuation:[  variable:row  operator:+  variable:j  punctuation:]  operator:=  variable:i  operator:*  number:2  operator:+  variable:j
+ 88 |         fi
+    | keyword:fi
+ 89 |     fi
+    | keyword:fi
+ 90 |     each i in 0..n
+    | keyword:each  variable:i  keyword:in  number:0  operator:..  parameter:n
+ 91 |         fixed row = i * n
+    | keyword:fixed  variable:row  operator:=  variable:i  operator:*  parameter:n
+ 92 |         each k in 0..n
+    | keyword:each  variable:k  keyword:in  number:0  operator:..  parameter:n
+ 93 |             fixed av = a[row + k]
+    | keyword:fixed  variable:av  operator:=  variable:a  punctuation:[  variable:row  operator:+  variable:k  punctuation:]
+ 94 |             fixed brow = k * n
+    | keyword:fixed  variable:brow  operator:=  variable:k  operator:*  parameter:n
+ 95 |             each j in 0..n
+    | keyword:each  variable:j  keyword:in  number:0  operator:..  parameter:n
+ 96 |                 c[row + j] += av * b[brow + j]
+    | variable:c  punctuation:[  variable:row  operator:+  variable:j  punctuation:]  operator:+=  variable:av  operator:*  variable:b  punctuation:[  variable:brow  operator:+  variable:j  punctuation:]
+ 97 |             fi
+    | keyword:fi
+ 98 |         fi
+    | keyword:fi
+ 99 |     fi
+    | keyword:fi
+100 |     flex tr = 0
+    | keyword:flex  variable:tr  operator:=  number:0
+101 |     each i in 0..n
+    | keyword:each  variable:i  keyword:in  number:0  operator:..  parameter:n
+102 |         tr += c[i * n + i]
+    | variable:tr  operator:+=  variable:c  punctuation:[  variable:i  operator:*  parameter:n  operator:+  variable:i  punctuation:]
+103 |     fi
+    | keyword:fi
+104 |     <- tr
+    | keyword:<-  variable:tr
+105 | fi
+    | keyword:fi
+107 | task mutated_offset_uses_fallback() -> int
+    | keyword:task  task:mutated_offset_uses_fallback  punctuation:(  punctuation:)  operator:->  type-builtin:int
+108 |     region r
+    | keyword:region  region:r
+109 |     flex xs = new [int]([10, 20, 30, 40]) at r
+    | keyword:flex  variable:xs  operator:=  keyword:new  punctuation:[  type-builtin:int  punctuation:]  punctuation:(  punctuation:[  number:10  punctuation:,  number:20  punctuation:,  number:30  punctuation:,  number:40  punctuation:]  punctuation:)  keyword:at  region:r
+110 |     flex off = 0
+    | keyword:flex  variable:off  operator:=  number:0
+111 |     flex acc = 0
+    | keyword:flex  variable:acc  operator:=  number:0
+112 |     each j in 0..2
+    | keyword:each  variable:j  keyword:in  number:0  operator:..  number:2
+113 |         acc += xs[off + j]
+    | variable:acc  operator:+=  variable:xs  punctuation:[  variable:off  operator:+  variable:j  punctuation:]
+114 |         off = 2
+    | variable:off  operator:=  number:2
+115 |     fi
+    | keyword:fi
+116 |     <- acc
+    | keyword:<-  variable:acc
+117 | fi
+    | keyword:fi
+119 | task mutated_slice_uses_fallback() -> int
+    | keyword:task  task:mutated_slice_uses_fallback  punctuation:(  punctuation:)  operator:->  type-builtin:int
+120 |     region r
+    | keyword:region  region:r
+121 |     flex a = new [int]([1, 2, 3]) at r
+    | keyword:flex  variable:a  operator:=  keyword:new  punctuation:[  type-builtin:int  punctuation:]  punctuation:(  punctuation:[  number:1  punctuation:,  number:2  punctuation:,  number:3  punctuation:]  punctuation:)  keyword:at  region:r
+122 |     flex b = new [int]([100, 200, 300]) at r
+    | keyword:flex  variable:b  operator:=  keyword:new  punctuation:[  type-builtin:int  punctuation:]  punctuation:(  punctuation:[  number:100  punctuation:,  number:200  punctuation:,  number:300  punctuation:]  punctuation:)  keyword:at  region:r
+123 |     flex acc = 0
+    | keyword:flex  variable:acc  operator:=  number:0
+124 |     each j in 0..3
+    | keyword:each  variable:j  keyword:in  number:0  operator:..  number:3
+125 |         acc += a[j]
+    | variable:acc  operator:+=  variable:a  punctuation:[  variable:j  punctuation:]
+126 |         when j == 0
+    | keyword:when  variable:j  operator:==  number:0
+127 |             a = b
+    | variable:a  operator:=  variable:b
+128 |         fi
+    | keyword:fi
+129 |     fi
+    | keyword:fi
+130 |     <- acc
+    | keyword:<-  variable:acc
+131 | fi
+    | keyword:fi
+133 | task main()
+    | keyword:task  task:main  punctuation:(  punctuation:)
+134 |     show(fill_and_sum(5))
+    | builtin-fn:show  punctuation:(  task:fill_and_sum  punctuation:(  number:5  punctuation:)  punctuation:)
+135 |     show(fill_and_sum(0))
+    | builtin-fn:show  punctuation:(  task:fill_and_sum  punctuation:(  number:0  punctuation:)  punctuation:)
+136 |     show(reverse_dot(4))
+    | builtin-fn:show  punctuation:(  task:reverse_dot  punctuation:(  number:4  punctuation:)  punctuation:)
+137 |     show(macro_and_neg_offset())
+    | builtin-fn:show  punctuation:(  task:macro_and_neg_offset  punctuation:(  punctuation:)  punctuation:)
+138 |     show(fixed_array_fast())
+    | builtin-fn:show  punctuation:(  task:fixed_array_fast  punctuation:(  punctuation:)  punctuation:)
+139 |     show(zero_trip_loops())
+    | builtin-fn:show  punctuation:(  task:zero_trip_loops  punctuation:(  punctuation:)  punctuation:)
+140 |     show(nested_matmul_tiny(4))
+    | builtin-fn:show  punctuation:(  task:nested_matmul_tiny  punctuation:(  number:4  punctuation:)  punctuation:)
+141 |     show(mutated_offset_uses_fallback())
+    | builtin-fn:show  punctuation:(  task:mutated_offset_uses_fallback  punctuation:(  punctuation:)  punctuation:)
+142 |     show(mutated_slice_uses_fallback())
+    | builtin-fn:show  punctuation:(  task:mutated_slice_uses_fallback  punctuation:(  punctuation:)  punctuation:)
+143 | fi
+    | keyword:fi

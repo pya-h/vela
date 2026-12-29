@@ -14,49 +14,89 @@
     | keyword:#  variant:ROOT_TWO  operator:=  number:2.0  operator:**  number:0.5
   9 | #HALF = 2 ** -1
     | keyword:#  variant:HALF  operator:=  number:2  operator:**  operator:-  number:1
- 10 | #BYTE = unit(2) ** 7
+ 10 | #EXP_HALF = 0.5
+    | keyword:#  variant:EXP_HALF  operator:=  number:0.5
+ 11 | #NEG_ZERO_ROOT = (-0.0) ** 0.5
+    | keyword:#  variant:NEG_ZERO_ROOT  operator:=  punctuation:(  operator:-  number:0.0  punctuation:)  operator:**  number:0.5
+ 12 | #BYTE = unit(2) ** 7
     | keyword:#  variant:BYTE  operator:=  type-builtin:unit  punctuation:(  number:2  punctuation:)  operator:**  number:7
- 12 | task cube(x: float) -> float
+ 14 | task cube(x: float) -> float
     | keyword:task  task:cube  punctuation:(  parameter:x  punctuation::  type-builtin:float  punctuation:)  operator:->  type-builtin:float
- 13 |     <- x ** 3
+ 15 |     <- x ** 3
     | keyword:<-  parameter:x  operator:**  number:3
- 14 | fi
+ 16 | fi
     | keyword:fi
- 16 | task main()
+ 18 | task main()
     | keyword:task  task:main  punctuation:(  punctuation:)
- 17 |     show(2 ** 10, " ", -2 ** 2, " ", -2 ** 3, " ", 2 ** 3 ** 2, " ", 2 * 3 ** 2, " ", (2 * 3) ** 2)
+ 19 |     show(2 ** 10, " ", -2 ** 2, " ", -2 ** 3, " ", 2 ** 3 ** 2, " ", 2 * 3 ** 2, " ", (2 * 3) ** 2)
     | builtin-fn:show  punctuation:(  number:2  operator:**  number:10  punctuation:,  string:" "  punctuation:,  operator:-  number:2  operator:**  number:2  punctuation:,  string:" "  punctuation:,  operator:-  number:2  operator:**  number:3  punctuation:,  string:" "  punctuation:,  number:2  operator:**  number:3  operator:**  number:2  punctuation:,  string:" "  punctuation:,  number:2  operator:*  number:3  operator:**  number:2  punctuation:,  string:" "  punctuation:,  punctuation:(  number:2  operator:*  number:3  punctuation:)  operator:**  number:2  punctuation:)
- 18 |     show(0 ** 0, " ", 0 ** 5, " ", (-1) ** 7, " ", 1 ** 1000000, " ", 10 ** 18)
+ 20 |     show(0 ** 0, " ", 0 ** 5, " ", (-1) ** 7, " ", 1 ** 1000000, " ", 10 ** 18)
     | builtin-fn:show  punctuation:(  number:0  operator:**  number:0  punctuation:,  string:" "  punctuation:,  number:0  operator:**  number:5  punctuation:,  string:" "  punctuation:,  punctuation:(  operator:-  number:1  punctuation:)  operator:**  number:7  punctuation:,  string:" "  punctuation:,  number:1  operator:**  number:1000000  punctuation:,  string:" "  punctuation:,  number:10  operator:**  number:18  punctuation:)
- 19 |     ; An int to the power of an int that may be negative is a float.
+ 21 |     ; An int to the power of an int that may be negative is a float.
     | comment:; An int to the power of an int that may be negative is a float.
- 20 |     flex k = 3
+ 22 |     flex k = 3
     | keyword:flex  variable:k  operator:=  number:3
- 21 |     show(2 ** k, " ", (2 ** k).type, " ", 2 ** -1, " ", 2 ** -k)
+ 23 |     show(2 ** k, " ", (2 ** k).type, " ", 2 ** -1, " ", 2 ** -k)
     | builtin-fn:show  punctuation:(  number:2  operator:**  variable:k  punctuation:,  string:" "  punctuation:,  punctuation:(  number:2  operator:**  variable:k  punctuation:)  punctuation:.  keyword:type  punctuation:,  string:" "  punctuation:,  number:2  operator:**  operator:-  number:1  punctuation:,  string:" "  punctuation:,  number:2  operator:**  operator:-  variable:k  punctuation:)
- 22 |     ; A unit exponent is never negative, so the power is an int.
+ 24 |     ; A unit exponent is never negative, so the power is an int.
     | comment:; A unit exponent is never negative, so the power is an int.
- 23 |     flex u: unit = 5
+ 25 |     flex u: unit = 5
     | keyword:flex  variable:u  punctuation::  type-builtin:unit  operator:=  number:5
- 24 |     show(3 ** u, " ", (3 ** u).type, " ", unit(3) ** u, " ", (unit(3) ** u).type)
+ 26 |     show(3 ** u, " ", (3 ** u).type, " ", unit(3) ** u, " ", (unit(3) ** u).type)
     | builtin-fn:show  punctuation:(  number:3  operator:**  variable:u  punctuation:,  string:" "  punctuation:,  punctuation:(  number:3  operator:**  variable:u  punctuation:)  punctuation:.  keyword:type  punctuation:,  string:" "  punctuation:,  type-builtin:unit  punctuation:(  number:3  punctuation:)  operator:**  variable:u  punctuation:,  string:" "  punctuation:,  punctuation:(  type-builtin:unit  punctuation:(  number:3  punctuation:)  operator:**  variable:u  punctuation:)  punctuation:.  keyword:type  punctuation:)
- 25 |     flex b: unit = 2
+ 27 |     flex b: unit = 2
     | keyword:flex  variable:b  punctuation::  type-builtin:unit  operator:=  number:2
- 26 |     show(b ** 7, " ", (b ** 7).type)
+ 28 |     show(b ** 7, " ", (b ** 7).type)
     | builtin-fn:show  punctuation:(  variable:b  operator:**  number:7  punctuation:,  string:" "  punctuation:,  punctuation:(  variable:b  operator:**  number:7  punctuation:)  punctuation:.  keyword:type  punctuation:)
- 27 |     ; Floats: C's pow.
+ 29 |     ; Floats: C's pow.
     | comment:; Floats: C's pow.
- 28 |     show(2.0 ** 3, " ", 9 ** 0.5, " ", 2.0 ** 0.5, " ", 4.0 ** -0.5, " ", cube(1.5))
+ 30 |     show(2.0 ** 3, " ", 9 ** 0.5, " ", 2.0 ** 0.5, " ", 4.0 ** -0.5, " ", cube(1.5))
     | builtin-fn:show  punctuation:(  number:2.0  operator:**  number:3  punctuation:,  string:" "  punctuation:,  number:9  operator:**  number:0.5  punctuation:,  string:" "  punctuation:,  number:2.0  operator:**  number:0.5  punctuation:,  string:" "  punctuation:,  number:4.0  operator:**  operator:-  number:0.5  punctuation:,  string:" "  punctuation:,  task:cube  punctuation:(  number:1.5  punctuation:)  punctuation:)
- 29 |     show((-8.0) ** (1.0 / 3.0))
+ 31 |     show((-8.0) ** (1.0 / 3.0))
     | builtin-fn:show  punctuation:(  punctuation:(  operator:-  number:8.0  punctuation:)  operator:**  punctuation:(  number:1.0  operator:/  number:3.0  punctuation:)  punctuation:)
- 30 |     ; Big exact powers, by squaring.
+ 32 |     ; Big exact powers, by squaring.
     | comment:; Big exact powers, by squaring.
- 31 |     flex three = 3
+ 33 |     flex three = 3
     | keyword:flex  variable:three  operator:=  number:3
- 32 |     show(three ** 39)
+ 34 |     show(three ** 39)
     | builtin-fn:show  punctuation:(  variable:three  operator:**  number:39  punctuation:)
- 33 |     show(KILO, " ", ROOT_TWO, " ", HALF, " ", BYTE)
+ 35 |     show(KILO, " ", ROOT_TWO, " ", HALF, " ", BYTE)
     | builtin-fn:show  punctuation:(  variant:KILO  punctuation:,  string:" "  punctuation:,  variant:ROOT_TWO  punctuation:,  string:" "  punctuation:,  variant:HALF  punctuation:,  string:" "  punctuation:,  variant:BYTE  punctuation:)
- 34 | fi
+ 36 |     ; `** 0.5` uses sqrt while keeping pow's special values (-0 -> +0, -inf -> +inf).
+    | comment:; `** 0.5` uses sqrt while keeping pow's special values (-0 -> +0, -inf -> +inf).
+ 37 |     flex neg_zero = -0.0
+    | keyword:flex  variable:neg_zero  operator:=  operator:-  number:0.0
+ 38 |     flex pos_zero = 0.0
+    | keyword:flex  variable:pos_zero  operator:=  number:0.0
+ 39 |     flex neg_inf = -1.0 / 0.0
+    | keyword:flex  variable:neg_inf  operator:=  operator:-  number:1.0  operator:/  number:0.0
+ 40 |     flex pos_inf = 1.0 / 0.0
+    | keyword:flex  variable:pos_inf  operator:=  number:1.0  operator:/  number:0.0
+ 41 |     flex neg_one = -1.0
+    | keyword:flex  variable:neg_one  operator:=  operator:-  number:1.0
+ 42 |     flex nan_val = 0.0 / 0.0
+    | keyword:flex  variable:nan_val  operator:=  number:0.0  operator:/  number:0.0
+ 43 |     show(1.0 / (neg_zero ** 0.5), " ", 1.0 / (pos_zero ** 0.5), " ", 1.0 / NEG_ZERO_ROOT)
+    | builtin-fn:show  punctuation:(  number:1.0  operator:/  punctuation:(  variable:neg_zero  operator:**  number:0.5  punctuation:)  punctuation:,  string:" "  punctuation:,  number:1.0  operator:/  punctuation:(  variable:pos_zero  operator:**  number:0.5  punctuation:)  punctuation:,  string:" "  punctuation:,  number:1.0  operator:/  variant:NEG_ZERO_ROOT  punctuation:)
+ 44 |     show(neg_inf ** 0.5, " ", pos_inf ** 0.5)
+    | builtin-fn:show  punctuation:(  variable:neg_inf  operator:**  number:0.5  punctuation:,  string:" "  punctuation:,  variable:pos_inf  operator:**  number:0.5  punctuation:)
+ 45 |     show(neg_one ** 0.5, " ", nan_val ** 0.5, " ", 4.0 ** 0.5)
+    | builtin-fn:show  punctuation:(  variable:neg_one  operator:**  number:0.5  punctuation:,  string:" "  punctuation:,  variable:nan_val  operator:**  number:0.5  punctuation:,  string:" "  punctuation:,  number:4.0  operator:**  number:0.5  punctuation:)
+ 46 |     flex f32: float32 = 9.0
+    | keyword:flex  variable:f32  punctuation::  type-builtin:float32  operator:=  number:9.0
+ 47 |     flex f32_nz: float32 = -0.0
+    | keyword:flex  variable:f32_nz  punctuation::  type-builtin:float32  operator:=  operator:-  number:0.0
+ 48 |     flex f32_ni: float32 = float32(-1.0) / float32(0.0)
+    | keyword:flex  variable:f32_ni  punctuation::  type-builtin:float32  operator:=  type-builtin:float32  punctuation:(  operator:-  number:1.0  punctuation:)  operator:/  type-builtin:float32  punctuation:(  number:0.0  punctuation:)
+ 49 |     show(f32 ** 0.5, " ", float32(1.0) / (f32_nz ** 0.5), " ", f32_ni ** 0.5)
+    | builtin-fn:show  punctuation:(  variable:f32  operator:**  number:0.5  punctuation:,  string:" "  punctuation:,  type-builtin:float32  punctuation:(  number:1.0  punctuation:)  operator:/  punctuation:(  variable:f32_nz  operator:**  number:0.5  punctuation:)  punctuation:,  string:" "  punctuation:,  variable:f32_ni  operator:**  number:0.5  punctuation:)
+ 50 |     flex s = 25.0
+    | keyword:flex  variable:s  operator:=  number:25.0
+ 51 |     s **= 0.5
+    | variable:s  operator:**=  number:0.5
+ 52 |     flex dyn = 0.5
+    | keyword:flex  variable:dyn  operator:=  number:0.5
+ 53 |     show((16.0) ** EXP_HALF, " ", s, " ", 16.0 ** dyn)
+    | builtin-fn:show  punctuation:(  punctuation:(  number:16.0  punctuation:)  operator:**  variant:EXP_HALF  punctuation:,  string:" "  punctuation:,  variable:s  punctuation:,  string:" "  punctuation:,  number:16.0  operator:**  variable:dyn  punctuation:)
+ 54 | fi
     | keyword:fi
