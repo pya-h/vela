@@ -1,0 +1,1580 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Vela — Generational Handle Pools: Deep Dive, Design &amp; Safety Audit</title>
+  <style>
+    :root {
+      --bg: #0b0f19;
+      --bg-2: #111827;
+      --fg: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --accent-2: #a78bfa;
+      --accent-3: #34d399;
+      --accent-4: #f472b6;
+      --accent-warn: #fbbf24;
+      --accent-bad: #f87171;
+      --code-bg: #1e293b;
+      --card-bg: #151c2c;
+      --border: #334155;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--fg);
+      line-height: 1.66;
+    }
+    header {
+      padding: 4.75rem 1rem 3.75rem;
+      text-align: center;
+      background:
+        radial-gradient(circle at 18% 22%, rgba(56,189,248,0.16) 0%, transparent 42%),
+        radial-gradient(circle at 82% 72%, rgba(52,211,153,0.13) 0%, transparent 44%),
+        radial-gradient(circle at 52% 95%, rgba(167,139,250,0.11) 0%, transparent 40%),
+        var(--bg-2);
+      border-bottom: 1px solid var(--border);
+    }
+    h1 {
+      margin: 0;
+      font-size: clamp(2.25rem, 4.5vw, 3.25rem);
+      font-weight: 800;
+      letter-spacing: -0.03em;
+      background: linear-gradient(135deg, var(--accent), var(--accent-3), var(--accent-2));
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+    .tagline {
+      margin: 1rem auto 0;
+      font-size: 1.14rem;
+      color: var(--muted);
+      max-width: 810px;
+    }
+    main {
+      max-width: 980px;
+      margin: 0 auto;
+      padding: 2.5rem 1.1rem 5.5rem;
+    }
+    h2 {
+      margin-top: 4rem;
+      font-size: 1.88rem;
+      display: flex;
+      align-items: center;
+      gap: 0.7rem;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 0.52rem;
+    }
+    h3 {
+      margin-top: 2.1rem;
+      color: var(--accent);
+      font-size: 1.28rem;
+      display: flex;
+      align-items: center;
+      gap: 0.55rem;
+      flex-wrap: wrap;
+    }
+    h4 {
+      margin: 1.1rem 0 0.45rem;
+      color: var(--accent-3);
+      font-size: 1.05rem;
+    }
+    p { margin: 0.95rem 0; }
+    a { color: var(--accent); }
+    code {
+      font-family: "SF Mono", Monaco, "Cascadia Code", monospace;
+      background: var(--code-bg);
+      padding: 0.14rem 0.42rem;
+      border-radius: 0.35rem;
+      color: var(--accent);
+      font-size: 0.89rem;
+    }
+    pre {
+      background: var(--code-bg);
+      padding: 1.2rem;
+      border-radius: 0.75rem;
+      overflow-x: auto;
+      border: 1px solid var(--border);
+      line-height: 1.54;
+      margin: 1.1rem 0;
+    }
+    pre code { background: none; padding: 0; color: var(--fg); font-size: 0.87rem; }
+    .keyword { color: #f472b6; }
+    .type { color: #38bdf8; }
+    .string { color: #4ade80; }
+    .comment { color: var(--muted); font-style: italic; }
+    .number { color: #fbbf24; }
+    .badge {
+      display: inline-block;
+      padding: 0.2rem 0.62rem;
+      border-radius: 999px;
+      font-size: 0.73rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      margin: 0.12rem;
+      vertical-align: middle;
+    }
+    .b-blue { background: rgba(56,189,248,0.15); color: var(--accent); border: 1px solid rgba(56,189,248,0.34); }
+    .b-green { background: rgba(52,211,153,0.15); color: var(--accent-3); border: 1px solid rgba(52,211,153,0.34); }
+    .b-amber { background: rgba(251,191,36,0.15); color: var(--accent-warn); border: 1px solid rgba(251,191,36,0.34); }
+    .b-red { background: rgba(248,113,113,0.15); color: var(--accent-bad); border: 1px solid rgba(248,113,113,0.36); }
+    .b-purple { background: rgba(167,139,250,0.15); color: var(--accent-2); border: 1px solid rgba(167,139,250,0.36); }
+    .b-pink { background: rgba(244,114,182,0.15); color: var(--accent-4); border: 1px solid rgba(244,114,182,0.36); }
+    .note {
+      background: rgba(56,189,248,0.08);
+      border-left: 4px solid var(--accent);
+      padding: 1rem 1.25rem;
+      border-radius: 0 0.55rem 0.55rem 0;
+      margin: 1.45rem 0;
+    }
+    .warn {
+      background: rgba(251,191,36,0.08);
+      border-left: 4px solid var(--accent-warn);
+      padding: 1rem 1.25rem;
+      border-radius: 0 0.55rem 0.55rem 0;
+      margin: 1.45rem 0;
+    }
+    .good {
+      background: rgba(52,211,153,0.08);
+      border-left: 4px solid var(--accent-3);
+      padding: 1rem 1.25rem;
+      border-radius: 0 0.55rem 0.55rem 0;
+      margin: 1.45rem 0;
+    }
+    .bad {
+      background: rgba(248,113,113,0.08);
+      border-left: 4px solid var(--accent-bad);
+      padding: 1rem 1.25rem;
+      border-radius: 0 0.55rem 0.55rem 0;
+      margin: 1.45rem 0;
+    }
+    .quick-read {
+      background:
+        linear-gradient(135deg, rgba(56,189,248,0.09), rgba(52,211,153,0.06) 55%, rgba(167,139,250,0.08)),
+        var(--card-bg);
+      border: 1px solid rgba(56,189,248,0.38);
+      border-radius: 0.9rem;
+      padding: 1.5rem 1.6rem;
+      margin: 1.8rem 0 2.4rem;
+    }
+    .quick-read h2 {
+      margin-top: 0;
+      border-bottom-color: rgba(56,189,248,0.28);
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(265px, 1fr));
+      gap: 1rem;
+      margin: 1.4rem 0;
+    }
+    .two-col {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(330px, 1fr));
+      gap: 1.1rem;
+      margin: 1.4rem 0;
+    }
+    .card, .mini-card, .caution-card {
+      background: var(--card-bg);
+      border: 1px solid var(--border);
+      border-radius: 0.78rem;
+      padding: 1.25rem 1.4rem;
+      margin: 1.25rem 0;
+    }
+    .mini-card { margin: 0; }
+    .mini-card h4 { margin-top: 0; }
+    .pro-card { border-top: 3px solid var(--accent-3); }
+    .con-card { border-top: 3px solid var(--accent-bad); }
+    .caution-card { border-left: 4px solid var(--accent-warn); }
+    .caution-card h3, .card h3 { margin-top: 0; }
+    .diagram-box {
+      background: var(--card-bg);
+      border: 1px solid var(--border);
+      border-radius: 0.8rem;
+      padding: 1.25rem;
+      margin: 1.5rem 0;
+      overflow-x: auto;
+    }
+    .diagram-caption {
+      margin-top: 0.7rem;
+      color: var(--muted);
+      font-size: 0.88rem;
+      text-align: center;
+    }
+    .toc {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.45rem;
+      margin: 1.6rem 0 0.5rem;
+      padding: 0.9rem 1rem;
+      background: var(--card-bg);
+      border: 1px solid var(--border);
+      border-radius: 0.78rem;
+    }
+    .toc a {
+      font-size: 0.84rem;
+      font-weight: 500;
+      text-decoration: none;
+      padding: 0.24rem 0.62rem;
+      border-radius: 999px;
+      background: rgba(56,189,248,0.08);
+      border: 1px solid rgba(56,189,248,0.22);
+      transition: background 0.15s ease, border-color 0.15s ease;
+    }
+    .toc a:hover { background: rgba(56,189,248,0.18); border-color: rgba(56,189,248,0.45); }
+    .table-wrap {
+      border-radius: 10px;
+      overflow-x: auto;
+      margin: 1.35rem 0;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.93rem;
+    }
+    th, td {
+      border: 1px solid var(--border);
+      padding: 0.72rem 0.9rem;
+      text-align: left;
+      vertical-align: top;
+    }
+    th {
+      background: var(--card-bg);
+      color: var(--accent);
+    }
+    tr:nth-child(even) { background: rgba(255,255,255,0.02); }
+    ul, ol { padding-left: 1.35rem; }
+    li { margin: 0.45rem 0; }
+    footer {
+      border-top: 1px solid var(--border);
+      padding: 3rem 1rem;
+      text-align: center;
+      color: var(--muted);
+      font-size: 0.9rem;
+    }
+    /* === Vela Docs Unified Polish & Motion === */
+    html { scroll-behavior: smooth; }
+    nav.top-nav, .doc-nav {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 0.4rem 0.7rem;
+      max-width: 1120px;
+      margin: 0 auto 1.65rem;
+      padding: 0.55rem 0.85rem;
+      background: rgba(15, 23, 42, 0.7);
+      border: 1px solid rgba(51, 65, 85, 0.75);
+      border-radius: 999px;
+      backdrop-filter: blur(10px);
+    }
+    nav.top-nav a, .doc-nav a {
+      color: var(--muted, #94a3b8);
+      text-decoration: none;
+      font-size: 0.86rem;
+      font-weight: 500;
+      padding: 0.28rem 0.68rem;
+      border-radius: 999px;
+      transition: color 0.15s ease, background 0.15s ease, transform 0.15s ease;
+    }
+    nav.top-nav a:hover,
+    nav.top-nav a.active,
+    .doc-nav a:hover,
+    .doc-nav a[aria-current="page"] {
+      color: var(--accent, #38bdf8);
+      background: rgba(56, 189, 248, 0.14);
+      transform: translateY(-1px);
+    }
+    .card, .mini-card, .caution-card, .diagram-box {
+      transition: transform 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+    }
+    .card:hover, .mini-card:hover, .caution-card:hover {
+      transform: translateY(-2px);
+      border-color: rgba(56, 189, 248, 0.42);
+      box-shadow: 0 10px 26px rgba(2, 6, 23, 0.32);
+    }
+    tr { transition: background 0.12s ease; }
+    @keyframes velaFadeUp {
+      from { opacity: 0; transform: translateY(10px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    main section { animation: velaFadeUp 0.4s ease both; }
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      main section, .card, .mini-card, .caution-card, nav.top-nav a {
+        animation: none !important;
+        transition: none !important;
+        transform: none !important;
+      }
+    }
+    #vela-scroll-bar {
+      position: fixed; top: 0; left: 0; height: 3px; width: 0%;
+      background: linear-gradient(90deg, var(--accent-3, #34d399), var(--accent, #38bdf8));
+      z-index: 9999; pointer-events: none; transition: width 0.08s linear;
+    }
+    #vela-back-top {
+      position: fixed; bottom: 1.25rem; right: 1.25rem; z-index: 9998;
+      padding: 0.45rem 0.85rem; border-radius: 999px;
+      border: 1px solid var(--border, #334155);
+      background: rgba(17, 24, 39, 0.88);
+      color: var(--fg, #f8fafc); font-size: 0.82rem; font-weight: 600;
+      cursor: pointer; opacity: 0; pointer-events: none;
+      backdrop-filter: blur(8px); transition: opacity 0.2s ease, transform 0.15s ease, border-color 0.15s ease;
+    }
+    #vela-back-top.visible { opacity: 1; pointer-events: auto; }
+    #vela-back-top:hover { transform: translateY(-2px); border-color: var(--accent, #38bdf8); color: var(--accent, #38bdf8); }
+  </style>
+</head>
+<body>
+
+  <header>
+    <nav class="top-nav" aria-label="Vela documentation">
+      <a href="vela.html">Guide</a>
+      <a href="regions.html">Regions</a>
+      <a href="safety.html">Safety</a>
+      <a href="channels.html">Channels</a>
+      <a href="channel-lifecycle.html">Lifecycle</a>
+      <a href="actors.html">Actors</a>
+      <a href="events.html">Events</a>
+      <a href="concurrency.html">Concurrency</a>
+      <a href="commitment.html">Commitments</a>
+      <a href="safeblocks.html">SafeBlocks</a>
+      <a href="std.html">Library</a>
+      <a href="web.html">Web</a>
+      <a href="gui.html">GUI</a>
+      <a href="ide.html">Studio</a>
+      <a href="comparison.html">Comparison</a>
+      <a href="benchmarks.html">Benchmarks</a>
+      <a href="future.html">Future</a>
+      <a href="tricks.html">Tricks</a>
+      <a href="maywaste.html">May Waste</a>
+      <a href="review.html">Review</a>
+    </nav>
+    <h1>Generational Handle Pools</h1>
+    <p class="tagline">
+      Deep architecture, Vela-native innovations, syntax proposals, implementation hazards, and a candid audit of Vela's
+      current safety gaps &mdash; exploring how generational pools complete regions without reference counting or a GC.
+    </p>
+    <div style="margin-top: 1.45rem;">
+      <span class="badge b-purple">Design Blueprint</span>
+      <span class="badge b-blue">Memory Architecture</span>
+      <span class="badge b-green">Zero-GC Reclamation</span>
+      <span class="badge b-amber">Safety Audit</span>
+    </div>
+  </header>
+
+  <main>
+
+    <div class="toc" aria-label="Page contents">
+      <a href="#quick-read">0. Quick Read</a>
+      <a href="#deep-dive">1. Deep Dive &amp; Anatomy</a>
+      <a href="#problems">2. Problems Solved</a>
+      <a href="#innovations">3. Vela Innovations</a>
+      <a href="#syntax">4. Syntax Proposals</a>
+      <a href="#pros-cons">5. Pros &amp; Cons</a>
+      <a href="#metrics">6. Perf, Memory &amp; Metrics</a>
+      <a href="#cautions">7. Implementation Cautions</a>
+      <a href="#current-safety">8. Vela Safety Audit</a>
+      <a href="#related">9. Related Ideas</a>
+      <a href="#unlocked">10. What Pools Unlock</a>
+      <a href="#alternatives">11. Alternatives</a>
+    </div>
+
+    <!-- ============================================================ -->
+    <!-- SECTION 0: QUICK READ                                        -->
+    <!-- ============================================================ -->
+    <section id="quick-read" class="quick-read">
+      <h2><span aria-hidden="true">⚡</span> 0. Quick Read (2-Minute Summary)</h2>
+      <p>
+        <strong>What is a Pool?</strong> A generational handle pool is a typed container backed by a Vela
+        <a href="regions.html">region</a> that stores objects in reusable slots and hands back compact
+        <strong>handles</strong> &mdash; pairs of <code>(index, generation)</code> &mdash; instead of raw
+        <code>^T@r</code> pointers. When an item is removed, its slot's generation counter increments and the slot returns
+        to an <em>O(1)</em> free list. Any old handle still pointing at that slot fails the generation check and cleanly
+        yields <code>none</code> (<code>maybe</code>) instead of reading the wrong object or crashing.
+      </p>
+
+      <div class="grid">
+        <div class="mini-card">
+          <h4>Core Pitch</h4>
+          <ul>
+            <li><strong>Reclaims memory early</strong> inside long-lived regions (servers, games, caches, editors).</li>
+            <li><strong>Replaces <code>shared_ptr</code>/<code>Rc</code>/<code>Arc</code></strong> for cyclic graphs, trees, and shared entities &mdash; with zero cycle leaks and zero atomic refcount traffic.</li>
+            <li><strong>Already proven in Vela:</strong> Vela's own C11 runtime uses generational slot tables for <code>File</code>, <code>Socket</code>, and <code>Chan[T]</code>.</li>
+          </ul>
+        </div>
+        <div class="mini-card">
+          <h4>Syntax Snapshot <span class="badge b-amber">Proposal</span></h4>
+          <pre style="margin:0.4rem 0 0; padding:0.75rem;"><code><span class="comment">; Library-first (0 new keywords)</span>
+<span class="keyword">flex</span> world_objs = Pool&lt;<span class="type">Entity</span>&gt;.new() <span class="keyword">at</span> r
+<span class="keyword">fixed</span> h = world_objs.add(<span class="type">Entity</span> { hp: <span class="number">100</span> }) <span class="keyword">at</span> r
+world_objs.remove(h)
+<span class="keyword">when</span> world_objs.get(h) <span class="keyword">is</span> {e}
+    show(e.hp)
+<span class="keyword">fi</span>
+
+<span class="comment">; First-class branded form (long-term)</span>
+pool enemies of <span class="type">Enemy</span> <span class="keyword">at</span> r
+<span class="keyword">fixed</span> id = enemies.add(<span class="type">Enemy</span> { hp: <span class="number">50</span> })
+<span class="keyword">when</span> enemies[#id] <span class="keyword">is</span> {<span class="keyword">flex&amp;</span> e}
+    e.hp -= <span class="number">10</span>
+<span class="keyword">fi</span></code></pre>
+        </div>
+        <div class="mini-card">
+          <h4>Three Golden Rules</h4>
+          <ol>
+            <li><strong>Use paged slabs, never <code>realloc</code></strong> &mdash; so growing a pool never moves live slots or invalidates scoped references.</li>
+            <li><strong>Guard generation wrap &amp; sign bit</strong> &mdash; use odd=live / even=free parity and retire exhausted slots at <code>0xFFFFFFFE</code> (or <code>0x7FFFFFFE</code> if signed) so ABA can never happen.</li>
+            <li><strong>Keep regions as the default</strong> &mdash; use pools only when objects come and go independently inside a long-lived region.</li>
+          </ol>
+        </div>
+      </div>
+
+      <div class="table-wrap" style="margin-bottom:0.25rem;">
+        <table>
+          <thead>
+            <tr>
+              <th>Metric</th>
+              <th>Pool Verdict</th>
+              <th>Comparison Anchor</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Add / Remove</strong></td>
+              <td><em>O(1)</em> pop/push on intrusive free list (~3&ndash;5 ns)</td>
+              <td>Comparable to region bump; faster &amp; less fragmented than <code>malloc</code>/<code>free</code></td>
+            </tr>
+            <tr>
+              <td><strong>Lookup</strong></td>
+              <td>1 page lookup + 1 generation compare (~1&ndash;2 ns, hoistable in scoped borrow)</td>
+              <td>Slightly slower than raw <code>^T@r</code> (0 ns); much faster than <code>Arc</code> atomic RMW or hash maps</td>
+            </tr>
+            <tr>
+              <td><strong>Memory Safety</strong></td>
+              <td>Deterministic stale-handle miss (<code>maybe</code>), zero UB, zero cycle leaks</td>
+              <td>Beats plain <code>[T]</code> indices (no silent wrong-slot ABA) and <code>Rc</code> (no cycle leaks)</td>
+            </tr>
+            <tr>
+              <td><strong>Best Fit / Avoid For</strong></td>
+              <td><strong>Use:</strong> graphs, games, sessions, caches, observers. <strong>Skip:</strong> short-lived scratch data (use an inner <code>region</code>).</td>
+              <td>Complements <a href="regions.html">Regions</a>, <a href="safeblocks.html">SafeBlocks</a>, and future <code>own ^T@r</code></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ============================================================ -->
+    <!-- SECTION 1: DEEP DIVE & ANATOMY                               -->
+    <!-- ============================================================ -->
+    <section id="deep-dive">
+      <h2><span aria-hidden="true">🔬</span> 1. Deep Dive: What Are Pools &amp; How Do They Work?</h2>
+      <p>
+        A plain pointer <code>^T@r</code> conflates two completely different concepts into one 64-bit number:
+        <strong>where bytes sit in RAM</strong> and <strong>which logical object you mean</strong>. As long as memory is
+        only freed in bulk when region <code>r</code> ends, conflating those two is free and completely safe. The moment
+        you want to reuse one object's bytes <em>while region <code>r</code> is still alive</em>, conflating address with
+        identity breaks down: an old pointer still holds the address of a byte range that now belongs to someone else.
+      </p>
+      <p>
+        A <strong>generational handle pool</strong> splits those two concepts cleanly:
+      </p>
+      <ul>
+        <li><strong>The Pool</strong> owns the backing memory inside a lexical region <code>r</code>, organized as fixed-size <em>pages</em> (slabs) of slots plus an intrusive <em>O(1)</em> free list.</li>
+        <li><strong>The Handle</strong> is a small, copyable value (typically 64 bits) carrying a <code>slot_index</code> and a <code>generation</code> stamp &mdash; never a raw memory address.</li>
+        <li><strong>Every Slot</strong> stores its current <code>generation</code>, an occupancy state (or intrusive <code>next_free</code> link when empty), and the payload <code>T</code> (or a dense array index in dense mode).</li>
+      </ul>
+
+      <div class="diagram-box" role="img" aria-label="Internal memory architecture of a paged generational handle pool in Vela">
+        <svg viewBox="0 0 900 325" width="100%" style="display:block; max-width:880px; margin:0 auto;" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#94a3b8"/>
+            </marker>
+            <marker id="arrow-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#34d399"/>
+            </marker>
+            <marker id="arrow-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#38bdf8"/>
+            </marker>
+          </defs>
+
+          <!-- Handle Bit Layout -->
+          <rect x="16" y="16" width="380" height="82" rx="10" fill="#1e293b" stroke="#38bdf8" stroke-width="1.5"/>
+          <text x="206" y="38" text-anchor="middle" fill="#38bdf8" font-size="13" font-weight="700">Handle (opaque uint64_t, copyable, region-free)</text>
+          <rect x="32" y="50" width="174" height="34" rx="5" fill="#0f172a" stroke="#a78bfa"/>
+          <text x="119" y="71" text-anchor="middle" fill="#c4b5fd" font-size="11.5" font-family="monospace">gen: 32b (odd = live)</text>
+          <rect x="210" y="50" width="170" height="34" rx="5" fill="#0f172a" stroke="#34d399"/>
+          <text x="295" y="71" text-anchor="middle" fill="#6ee7b7" font-size="11.5" font-family="monospace">index: 32b (page|off)</text>
+
+          <!-- Pool Header -->
+          <rect x="434" y="16" width="450" height="82" rx="10" fill="#1e293b" stroke="#a78bfa" stroke-width="1.5"/>
+          <text x="659" y="38" text-anchor="middle" fill="#c4b5fd" font-size="13" font-weight="700">Pool&lt;T&gt;@r Header (lives inside region r)</text>
+          <rect x="450" y="50" width="132" height="34" rx="5" fill="#0f172a" stroke="#334155"/>
+          <text x="516" y="71" text-anchor="middle" fill="#f8fafc" font-size="11.5" font-family="monospace">pages[0..K]</text>
+          <rect x="590" y="50" width="134" height="34" rx="5" fill="#0f172a" stroke="#fbbf24"/>
+          <text x="657" y="71" text-anchor="middle" fill="#fde047" font-size="11.5" font-family="monospace">free_head = 1</text>
+          <rect x="732" y="50" width="136" height="34" rx="5" fill="#0f172a" stroke="#334155"/>
+          <text x="800" y="71" text-anchor="middle" fill="#cbd5e1" font-size="11.5" font-family="monospace">live: 2, cap: 256</text>
+
+          <!-- Arrow from Handle index to Page Directory -->
+          <path d="M 293 84 L 293 122 L 155 122 L 155 148" fill="none" stroke="#34d399" stroke-width="1.8" marker-end="url(#arrow-green)"/>
+          <text x="224" y="116" text-anchor="middle" fill="#34d399" font-size="10.5">page = idx &gt;&gt; 8, off = idx &amp; 255</text>
+
+          <!-- Arrow from Pool Header pages to Page Directory -->
+          <path d="M 516 84 L 516 122 L 265 122" fill="none" stroke="#38bdf8" stroke-width="1.6" stroke-dasharray="4 3"/>
+
+          <!-- Page Directory -->
+          <rect x="16" y="152" width="232" height="148" rx="10" fill="#1e293b" stroke="#334155" stroke-width="1.5"/>
+          <text x="132" y="174" text-anchor="middle" fill="#f8fafc" font-size="12.5" font-weight="700">Page Directory (No Realloc!)</text>
+          <rect x="34" y="186" width="196" height="28" rx="5" fill="#0f172a" stroke="#34d399"/>
+          <text x="132" y="204" text-anchor="middle" fill="#6ee7b7" font-size="11.5" font-family="monospace">page[0] -&gt; Slab (256 slots)</text>
+          <rect x="34" y="220" width="196" height="28" rx="5" fill="#0f172a" stroke="#38bdf8"/>
+          <text x="132" y="238" text-anchor="middle" fill="#7dd3fc" font-size="11.5" font-family="monospace">page[1] -&gt; Slab (256 slots)</text>
+          <rect x="34" y="254" width="196" height="28" rx="5" fill="#0f172a" stroke="#334155"/>
+          <text x="132" y="272" text-anchor="middle" fill="#64748b" font-size="11.5" font-family="monospace">page[2] -&gt; NULL (lazy)</text>
+
+          <!-- Arrow Page 0 -> Slab -->
+          <line x1="232" y1="200" x2="288" y2="200" stroke="#34d399" stroke-width="1.8" marker-end="url(#arrow-green)"/>
+
+          <!-- Slab 0 Slots -->
+          <rect x="292" y="152" width="592" height="148" rx="10" fill="#1e293b" stroke="#34d399" stroke-width="1.5"/>
+          <text x="588" y="174" text-anchor="middle" fill="#34d399" font-size="12.5" font-weight="700">Slab Page 0 (allocated from region r &mdash; addresses NEVER move)</text>
+
+          <!-- Slot 0 -->
+          <rect x="308" y="188" width="132" height="96" rx="7" fill="#0f172a" stroke="#34d399"/>
+          <text x="374" y="206" text-anchor="middle" fill="#34d399" font-size="11.5" font-weight="700">slot[0]: LIVE</text>
+          <text x="374" y="226" text-anchor="middle" fill="#c4b5fd" font-size="11" font-family="monospace">gen = 1 (odd)</text>
+          <text x="374" y="246" text-anchor="middle" fill="#f8fafc" font-size="11" font-family="monospace">Entity { hp:90 }</text>
+          <text x="374" y="268" text-anchor="middle" fill="#94a3b8" font-size="10">h=(0,1) -&gt; HIT</text>
+
+          <!-- Slot 1 (Free) -->
+          <rect x="450" y="188" width="132" height="96" rx="7" fill="#0f172a" stroke="#fbbf24" stroke-dasharray="4 3"/>
+          <text x="516" y="206" text-anchor="middle" fill="#fbbf24" font-size="11.5" font-weight="700">slot[1]: FREE</text>
+          <text x="516" y="226" text-anchor="middle" fill="#c4b5fd" font-size="11" font-family="monospace">gen = 2 (even)</text>
+          <text x="516" y="246" text-anchor="middle" fill="#fde047" font-size="11" font-family="monospace">next_free = 3</text>
+          <text x="516" y="268" text-anchor="middle" fill="#f87171" font-size="10">h=(1,1) -&gt; MISS</text>
+
+          <!-- Slot 2 -->
+          <rect x="592" y="188" width="132" height="96" rx="7" fill="#0f172a" stroke="#34d399"/>
+          <text x="658" y="206" text-anchor="middle" fill="#34d399" font-size="11.5" font-weight="700">slot[2]: LIVE</text>
+          <text x="658" y="226" text-anchor="middle" fill="#c4b5fd" font-size="11" font-family="monospace">gen = 5 (odd)</text>
+          <text x="658" y="246" text-anchor="middle" fill="#f8fafc" font-size="11" font-family="monospace">Entity { hp:40 }</text>
+          <text x="658" y="268" text-anchor="middle" fill="#94a3b8" font-size="10">reused twice</text>
+
+          <!-- Slot 3 (Retired / Free) -->
+          <rect x="734" y="188" width="134" height="96" rx="7" fill="#0f172a" stroke="#f87171"/>
+          <text x="801" y="206" text-anchor="middle" fill="#f87171" font-size="11.5" font-weight="700">slot[3]: RETIRED</text>
+          <text x="801" y="226" text-anchor="middle" fill="#fca5a5" font-size="11" font-family="monospace">gen = 0xFFFFFFFE</text>
+          <text x="801" y="246" text-anchor="middle" fill="#94a3b8" font-size="10.5">even &amp; never reused</text>
+          <text x="801" y="268" text-anchor="middle" fill="#94a3b8" font-size="10">0% ABA wrap</text>
+
+          <text x="450" y="317" text-anchor="middle" fill="#94a3b8" font-size="11">Parity trick: odd generation = occupied, even generation = free (zero extra tag bit needed; lookup is a single uint32 compare).</text>
+        </svg>
+        <div class="diagram-caption">
+          Paged generational pool layout with the odd/even generation parity trick, intrusive free list, and zero-ABA slot retirement.
+        </div>
+      </div>
+
+      <h3>Notice the Parity Trick (One Compare Instead of Two)</h3>
+      <p>
+        If every <em>live</em> handle is stamped with an <strong>odd</strong> generation (<code>1, 3, 5, ...</code>) and
+        removing an item increments the slot's generation to an <strong>even</strong> number (<code>2, 4, 6, ...</code>),
+        then:
+      </p>
+      <ul>
+        <li>No valid handle ever carries an even generation.</li>
+        <li>A lookup needs only <strong>one comparison</strong> (<code>slot-&gt;gen == handle_gen</code>) instead of checking both <code>slot-&gt;occupied</code> <em>and</em> <code>slot-&gt;gen == handle_gen</code>.</li>
+        <li>The payload memory and the free-list <code>next_free</code> link can share a C11 <code>union</code>, adding <strong>zero bytes</strong> of free-list overhead per slot (for any type <code>sizeof(T) &ge; sizeof(uint32_t)</code>).</li>
+      </ul>
+
+      <h3>Already Proven Inside Vela's Own C11 Runtime</h3>
+      <p>
+        Generational pools are not an untested academic import for Vela. Vela's single-header runtime
+        (<code>runtime/vela_rt.h</code>) already ships <strong>three</strong> generational slot tables &mdash; and reading
+        them in chronological order reveals the exact design evolution a general-purpose Vela pool should learn from:
+      </p>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Runtime Table</th>
+              <th>Location</th>
+              <th>Backing Layout</th>
+              <th>Free-Slot Policy</th>
+              <th>Generation &amp; Concurrency</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong><code>File</code> table</strong><br><code>vela__rt__file_slot</code></td>
+              <td><code>runtime/vela_rt.h</code><br>(line 2256)</td>
+              <td>Flat <code>realloc</code> array</td>
+              <td>Linear scan from index 0</td>
+              <td>Non-atomic <code>uint32_t generation++</code>; region closer hooks auto-close on exit</td>
+            </tr>
+            <tr>
+              <td><strong><code>Socket</code> table</strong><br><code>vela__rt__socket_slot</code></td>
+              <td><code>runtime/vela_rt.h</code><br>(line 3252)</td>
+              <td>Pointer-indirected array (<code>slots[i]</code> heap-allocated so pointers survive <code>realloc</code>)</td>
+              <td>Linear scan under table mutex</td>
+              <td>Mutex-guarded <code>uint32_t generation++</code>; region closer hooks auto-close sockets</td>
+            </tr>
+            <tr>
+              <td><strong><code>Chan[T]</code> table</strong><br><code>vela__rt__chan_slot</code></td>
+              <td><code>runtime/vela_rt.h</code><br>(line 6483)</td>
+              <td><strong>Paged directory</strong> (256 slots/page &times; 4,096 pages = 1,048,576 slots; zero pointer invalidation)</td>
+              <td><strong>O(1) intrusive free list</strong> (<code>free_head</code> + <code>next_free</code>)</td>
+              <td>Atomic generation clamped to <code>1..INT32_MAX</code> (<code>vela__rt__chan_next_gen</code>) + atomic pin count &amp; <code>DESTROYING</code> bit</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="good">
+        <strong>Design insight:</strong> <code>vela__rt__chan_slot</code> is already 80% of a production-grade
+        general-purpose pool runtime! Generalizing that paged, <em>O(1)</em> free-list, generation-guarded mechanism into
+        region-backed pools lets both Vela users <em>and</em> Vela's own runtime share one battle-tested foundation.
+      </div>
+    </section>
+
+    <!-- ============================================================ -->
+    <!-- SECTION 2: WHAT PROBLEMS POOLS SOLVE                         -->
+    <!-- ============================================================ -->
+    <section id="problems">
+      <h2><span aria-hidden="true">🧩</span> 2. What Problems Do Pools Solve?</h2>
+      <p>
+        Lexical regions solve ~85% of systems memory management cleanly and at peak speed. Pools specifically target the
+        remaining ~15% where scoped bulk-freeing is too coarse and reference counting is too slow or leak-prone:
+      </p>
+
+      <div class="grid">
+        <div class="mini-card">
+          <h4>1. The Smart-Pointer / Cyclic Graph Problem</h4>
+          <p>
+            Doubly-linked lists, parent-child UI trees, compiler CFGs, dependency graphs, and social networks all need
+            multiple aliases and cycles. Reference counting (<code>Rc</code>/<code>shared_ptr</code>) leaks cycles unless
+            you manually juggle <code>weak</code> pointers. In a pool, nodes simply store copyable handles to each other:
+            cycles cost zero extra work and free cleanly when the pool's region closes.
+          </p>
+        </div>
+        <div class="mini-card">
+          <h4>2. Long-Lived Region Churn (OOM Prevention)</h4>
+          <p>
+            A game server, WebSocket hub, LRU cache, or editor session runs for hours or days inside a long-lived region.
+            Allocating new entities with <code>new ... at world</code> without reclamation makes memory grow forever.
+            Pools recycle removed slots in <em>O(1)</em> so steady-state memory stays flat.
+          </p>
+        </div>
+        <div class="mini-card">
+          <h4>3. Free Weak References (Observers &amp; Targets)</h4>
+          <p>
+            In games ("enemy AI chasing a target") or UI ("event listener watching a widget"), the target can disappear at
+            any time. Every pool handle is <em>inherently</em> a safe weak reference: when the target is removed, all
+            existing handles to it automatically resolve to <code>none</code> with zero manual unregistration cascades.
+          </p>
+        </div>
+        <div class="mini-card">
+          <h4>4. Cross-Thread &amp; Actor References</h4>
+          <p>
+            Vela forbids sending regional <code>^T@r</code> pointers over <code>Chan[T]</code> or to an <code>actor</code>
+            because the sender's region could close first. A pool handle is a plain 64-bit value: an actor or worker can
+            pass <code>Handle[Session]</code> freely across channels and validate it safely against the owning actor's or
+            SafeBlock's pool.
+          </p>
+        </div>
+        <div class="mini-card">
+          <h4>5. Safe Replacement for Fragile Integer Indices</h4>
+          <p>
+            Today, Vela programmers who need dynamic graphs write <code>flex nodes = new [Node]() at r</code> and store
+            raw <code>int</code> indices. The moment you delete index <code>4</code> (either swap-removing or pushing to a
+            manual free list), old <code>int</code> indices silently point to the <em>wrong</em> node. Pools eliminate
+            that entire class of silent logic corruption.
+          </p>
+        </div>
+        <div class="mini-card">
+          <h4>6. Deterministic Real-Time Latencies</h4>
+          <p>
+            No stop-the-world GC pauses, no recursive destructor avalanches (unlike dropping the last <code>shared_ptr</code>
+            to a 100,000-node tree), and no general-purpose allocator lock contention. Every <code>add</code>,
+            <code>get</code>, and <code>remove</code> has tight, predictable latency bounds.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================================================ -->
+    <!-- SECTION 3: INNOVATIONS                                       -->
+    <!-- ============================================================ -->
+    <section id="innovations">
+      <h2><span aria-hidden="true">🚀</span> 3. Innovations: Making Pools Uniquely Great in Vela</h2>
+      <p>
+        A plain slot map library is useful on its own, but Vela's existing design &mdash; lexical <code>@r</code> regions,
+        <code>maybe</code> + Plan B, explicit <code>flex&amp;</code>/<code>fixed&amp;</code> references, <code>each</code>
+        fast loops, and two-tier <a href="safeblocks.html">SafeBlocks</a> &mdash; lets us push the pool idea significantly
+        further than standard libraries in C++, Rust, or Go can:
+      </p>
+
+      <div class="card">
+        <h3>1. Compile-Time Pool Branding (<code>@p</code>) &mdash; Zero-Cost Cross-Pool Safety <span class="badge b-green">High Impact</span></h3>
+        <p>
+          Classic slot maps in Rust/C++ share one notorious bug: if you have two pools of the same type
+          (<code>allies: Pool&lt;Unit&gt;</code> and <code>enemies: Pool&lt;Unit&gt;</code>), passing an ally's handle
+          into <code>enemies.get(h)</code> compiles cleanly &mdash; and if slot <code>3</code> happens to have generation
+          <code>1</code> in both pools, it returns an enemy!
+        </p>
+        <p>
+          Vela <em>already</em> has lexical tagging syntax in its type system: <code>^Node@r</code>. Extending the exact
+          same mental model so a lexically declared pool brands its handles &mdash; e.g., <code>Id[Unit]@allies</code>
+          &mdash; lets the compiler reject <code>enemies.get(ally_id)</code> <strong>at compile time with zero runtime
+          tag bits</strong>. For dynamic arrays of pools where lexical branding isn't possible, unbranded handles can
+          reserve a small 16-bit pool salt (or runtime pool ID) to catch mix-ups dynamically.
+        </p>
+      </div>
+
+      <div class="card">
+        <h3>2. Dual-Mode Storage: Paged-Sparse vs. Dense-Packed (<code>dense pool</code>) <span class="badge b-blue">Performance</span></h3>
+        <p>
+          Different workloads stress pools in opposite ways:
+        </p>
+        <ul>
+          <li><strong>Default Paged-Sparse Pool</strong> (slots live directly in fixed-size pages): 1 indirection on <code>get(h)</code>, stable addresses (never moves existing items when growing), ideal for random-access graphs, caches, and session tables.</li>
+          <li><strong>Opt-in Dense-Packed Pool</strong> (<code>sparse[slot] -&gt; dense_idx</code>, packed contiguous <code>values[]</code> + <code>back_slot[]</code>): <code>remove(h)</code> does an <em>O(1)</em> swap-remove in the dense array while updating only the moved element's sparse entry &mdash; handles never break! Iteration (<code>each v in entities</code>) sweeps a tight, hole-free contiguous array that auto-vectorizes under C11/AVX2 just like Vela's fast-loop slices!</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <h3>3. Scoped Borrow Windows (Check Generation Once, Mutate at Raw-Pointer Speed) <span class="badge b-purple">Ergonomics + Speed</span></h3>
+        <p>
+          A common criticism of pools is repeated generation checks when modifying several fields of one entity:
+          <code>pool.get(h).hp -= 10</code>, <code>pool.get(h).stamina -= 5</code>, <code>pool.get(h).pos += vel</code>.
+          Integrating pools with Vela's existing <code>when ... is {flex&amp; e}</code> pattern checks the handle
+          <strong>exactly once</strong> and binds a scoped <code>flex&amp;</code> or <code>fixed&amp;</code> directly into
+          the paged slot for the duration of the block &mdash; while the checker forbids removing from or destroying that
+          pool inside the borrow block. Inside the block, every field access is a zero-cost direct pointer dereference.
+        </p>
+      </div>
+
+      <div class="card">
+        <h3>4. Secondary Attribute Maps (<code>SidePool</code> / ECS Without Inheritance) <span class="badge b-pink">Architecture</span></h3>
+        <p>
+          Once entities have stable generational handles from a primary pool, you can attach optional data (e.g.,
+          <code>BurningEffect</code>, <code>DebugLabel</code>, <code>AiTarget</code>) to only 2% of entities without
+          bloating the main <code>Entity</code> shape &mdash; using a <strong>Secondary Map</strong> keyed directly by the
+          same handle's <code>(index, generation)</code>! Lookups are <em>O(1)</em> direct array indexing (no hashing!) and
+          automatically ignore stale handles from deleted entities.
+        </p>
+      </div>
+
+      <div class="card">
+        <h3>5. Hybrid Ownership: Weak Handles + Linear <code>own</code> Handles <span class="badge b-blue">Unification</span></h3>
+        <p>
+          What if a pool supports <em>both</em> ordinary copyable handles (weak observers) and an optional
+          <strong><code>own</code> handle</strong> (using Vela's existing <code>own</code> keyword)?
+        </p>
+        <ul>
+          <li>A single parent/owner holds <code>own Id[Conn]@conns</code>; when that owner goes out of scope (or calls <code>conns.remove(own h)</code>), the slot is deterministically removed.</li>
+          <li>Meanwhile, timers, caches, and metrics hold ordinary copyable <code>Id[Conn]@conns</code> weak handles that instantly observe <code>none</code> the moment the owner drops!</li>
+        </ul>
+        <p>
+          That unifies RAII single-ownership and safe cyclic/weak aliasing inside <em>one</em> mechanism &mdash; without
+          adding reference counts.
+        </p>
+      </div>
+
+      <div class="card">
+        <h3>6. SafeBlock-Native Concurrent Pools (<code>safe pool</code>) <span class="badge b-green">Concurrency</span></h3>
+        <p>
+          Pools pair naturally with Vela's shipped <a href="safeblocks.html">SafeBlocks</a>:
+        </p>
+        <ul>
+          <li><strong>Coarse-grained (zero effort):</strong> <code>safe flex sessions = Pool&lt;Session&gt;.new() at r</code> lets readers share concurrent read locks in <code>&amp;[fixed&amp; s = &amp;sessions] { ... }</code> and writers take exclusive locks automatically.</li>
+          <li><strong>Sharded / Per-Page Locks (high concurrency):</strong> Just like <code>[safe Account#256]</code> shards locks across stripes, a <code>safe</code> paged pool can lock per-page or use <code>vela__rt__chan_slot</code>-style atomic pins on reads while only locking a page/free-list mutex on <code>add</code>/<code>remove</code>.</li>
+          <li><strong>Compile-time guardrails:</strong> Reuses SafeBlock's Tier 1/Tier 2 rules &mdash; forbidding blocking <code>&lt;&lt;-</code> inside a locked pool borrow and warning when implicit <code>&amp;{ ... }</code> escalates a read borrow to a write lock.</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <h3>7. Debug-Hardened FIFO Free List &amp; Zero-ABA Slot Retirement <span class="badge b-amber">Hardening</span></h3>
+        <ul>
+          <li><strong>Zero-ABA retirement:</strong> Start fresh slots at <code>gen = 0</code> (even = free). Each <code>add()</code> increments to odd (<code>1, 3, ..., 0xFFFFFFFD</code> &mdash; 2<sup>31</sup>&minus;1 &asymp; 2.14 billion lifecycles per slot) and each <code>remove()</code> increments to even (<code>2, 4, ..., 0xFFFFFFFE</code>). Once a slot hits even <code>0xFFFFFFFE</code> (or <code>0x7FFFFFFE</code> if using a signed 31-bit generation), simply do <em>not</em> push it back to the free list. Because it stays even, no valid odd handle can ever match it &mdash; making generation-wrap ABA mathematically impossible.</li>
+          <li><strong>FIFO vs. LIFO free list:</strong> Debug/test builds can use a FIFO queue for freed slots so recently freed slots cool off before reuse (spreading generation wear evenly and exposing use-after-remove logic bugs immediately), while release builds can use a LIFO stack for L1 cache warmth.</li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- ============================================================ -->
+    <!-- SECTION 4: SYNTAX PROPOSALS                                  -->
+    <!-- ============================================================ -->
+    <section id="syntax">
+      <h2><span aria-hidden="true">✍️</span> 4. Syntax Proposals for Vela</h2>
+      <div class="warn">
+        <strong>Design Proposals Only:</strong> None of the pool syntax below is implemented in Vela today. All examples
+        follow Vela's real grammar conventions (<code>task</code>/<code>fi</code>, <code>shape</code>, <code>fixed</code>/<code>flex</code>,
+        <code>when ... is</code>, Plan B <code>{ ... }</code>, angle brackets <code>&lt;T&gt;</code> for stdlib/user generics,
+        square brackets <code>[T]</code> for built-in runtime types). Note that <code>pool</code> has <strong>zero</strong>
+        identifier collisions across Vela's existing <code>examples/</code>, <code>tests/</code>, and <code>src/stdlib/</code>.
+      </div>
+
+      <h3>Proposal A: Library-First (<code>std/pool</code>) <span class="badge b-green">0 New Keywords</span></h3>
+      <p>
+        Start with zero grammar changes: expose generic shapes <code>Pool&lt;T&gt;@r</code> and <code>Handle&lt;T&gt;</code>
+        in <code>std/pool</code>, matching Vela's existing generic shape syntax (<code>Box&lt;T&gt;</code>). Note a real
+        Vela constraint today: user-shape <code>alters</code> methods cannot allocate in <code>@this</code>
+        (<a href="regions.html#limit-method">Regions</a>), so pure-Vela <code>Pool&lt;T&gt;.add</code> takes <code>at r</code>
+        (until <a href="future.html#methods-in-this"><code>@this</code> allocation</a> lands or <code>Pool[T]@r</code> becomes a built-in container),
+        and updates pass a replacement value or callback rather than returning an escaping reference.
+      </p>
+      <pre><code><span class="keyword">include</span> std/pool {Pool, Handle}
+
+<span class="keyword">shape</span> Node
+    value: int
+    next: <span class="keyword">maybe</span> Handle&lt;Node&gt;
+    prev: <span class="keyword">maybe</span> Handle&lt;Node&gt;
+<span class="keyword">fi</span>
+
+<span class="keyword">task</span> main()
+    <span class="keyword">region</span> r
+    <span class="keyword">flex</span> nodes = Pool&lt;Node&gt;.new() <span class="keyword">at</span> r
+
+    <span class="keyword">fixed</span> a = nodes.add(Node { value: <span class="number">10</span>, next: <span class="keyword">none</span>, prev: <span class="keyword">none</span> }) <span class="keyword">at</span> r
+    <span class="keyword">fixed</span> b = nodes.add(Node { value: <span class="number">20</span>, next: <span class="keyword">none</span>, prev: a }) <span class="keyword">at</span> r
+
+    <span class="comment">; Cycle-safe linking: a &lt;-&gt; b with zero refcounts</span>
+    <span class="keyword">when</span> nodes.get(a) <span class="keyword">is</span> {<span class="keyword">flex</span> na}
+        na.next = b
+        nodes.set(a, na)
+    <span class="keyword">fi</span>
+
+    nodes.remove(b)                            <span class="comment">; bumps slot gen, recycles slot</span>
+
+    <span class="comment">; Stale handle cleanly falls through Vela's maybe Plan B</span>
+    <span class="keyword">fixed</span> val = nodes.get(b) { Node { value: <span class="number">-1</span>, next: <span class="keyword">none</span>, prev: <span class="keyword">none</span> } }
+    show(val.value)                            <span class="comment">; -1</span>
+<span class="keyword">fi</span></code></pre>
+
+      <h3>Proposal B: First-Class Built-In Container (<code>Pool[T]@r</code> + <code>#h</code>) <span class="badge b-blue">Mirrors Maps &amp; Channels</span></h3>
+      <p>
+        Promote pools alongside Vela's built-in containers (<code>[T]@r</code>, <code>[K: V]@r</code>, <code>Chan[T]</code>).
+        Because the compiler owns <code>Pool[T]@r</code>, <code>units.add(...)</code> grows in <code>r</code> automatically
+        (just like <code>xs.add(...)</code> on slices). It reuses Vela's existing safe-index sigil <code>#</code>
+        (<code>xs[#i]</code>, <code>m[#k]</code>): <code>p[#h]</code> returns <code>maybe</code>, while <code>p[h]</code>
+        traps with source location on a stale handle, and adds compiler-checked scoped reference binding
+        (<code>when units[#boss] is {flex&amp; b}</code>) for zero-copy in-place mutation.
+      </p>
+      <pre><code><span class="keyword">task</span> tick_world(r: <span class="keyword">region</span>)
+    <span class="keyword">flex</span> units: Pool[Unit]@r = <span class="keyword">new</span> Pool[Unit]() <span class="keyword">at</span> r
+    <span class="keyword">fixed</span> hero: Id[Unit] = units.add(Unit { hp: <span class="number">100</span>, x: <span class="number">0.0</span> })
+    <span class="keyword">fixed</span> boss: Id[Unit] = units.add(Unit { hp: <span class="number">500</span>, x: <span class="number">12.0</span> })
+
+    <span class="comment">; Safe checked borrow (generation verified once for the whole block)</span>
+    <span class="keyword">when</span> units[#boss] <span class="keyword">is</span> {<span class="keyword">flex&amp;</span> b}
+        b.hp -= <span class="number">45</span>
+        b.x -= <span class="number">1.5</span>
+    <span class="keyword">fi</span>
+
+    <span class="comment">; Direct indexing traps deterministically if hero was already removed</span>
+    show(units[hero].hp)
+
+    <span class="comment">; Live-entry iteration (automatically skips free/retired slots)</span>
+    <span class="keyword">each</span> id, u <span class="keyword">in</span> units
+        show(u.hp)
+    <span class="keyword">fi</span>
+<span class="keyword">fi</span></code></pre>
+
+      <h3>Proposal C: Lexical Branded Pools (<code>pool p of T at r</code>) <span class="badge b-purple">Max Static Safety</span></h3>
+      <p>
+        Extends the sketch in <a href="regions.html#ideas-free">Regions</a> with compile-time pool branding (<code>@p</code>).
+        Handles carry their pool's lexical name in their type, making cross-pool mix-ups a compile-time error &mdash; and
+        integrating cleanly with <code>safe</code> and <code>dense</code> modifiers:
+      </p>
+      <pre><code><span class="keyword">task</span> battle()
+    <span class="keyword">region</span> world
+    pool allies of Unit <span class="keyword">at</span> world
+    <span class="keyword">dense</span> pool enemies of Unit <span class="keyword">at</span> world       <span class="comment">; packed storage for fast SIMD ticks</span>
+    <span class="keyword">safe</span> pool sessions of Session <span class="keyword">at</span> world    <span class="comment">; SafeBlock-protected concurrent pool</span>
+
+    <span class="keyword">fixed</span> a: Id[Unit]@allies = allies.add(Unit { hp: <span class="number">100</span> })
+    <span class="keyword">fixed</span> e: Id[Unit]@enemies = enemies.add(Unit { hp: <span class="number">80</span> })
+
+    <span class="comment">; Compile-time error! Expected Id[Unit]@enemies, got Id[Unit]@allies</span>
+    <span class="comment">; enemies.remove(a)</span>
+
+    <span class="comment">; Scoped borrow with SafeBlock integration</span>
+    <span class="keyword">fixed</span> sid = &amp;{ sessions.add(Session { user_id: <span class="number">42</span> }) }
+    &amp;[<span class="keyword">fixed&amp;</span> s = &amp;sessions] {
+        <span class="keyword">when</span> s[#sid] <span class="keyword">is</span> {info}
+            show(info.user_id)
+        <span class="keyword">fi</span>
+    }
+<span class="keyword">fi</span></code></pre>
+
+      <h3>Proposal Comparison &amp; Recommended Rollout</h3>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Proposal</th>
+              <th>New Keywords</th>
+              <th>Compiler Effort</th>
+              <th>Cross-Pool Safety</th>
+              <th><code>each</code> &amp; Scoped Borrow</th>
+              <th>Recommendation</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>A. <code>std/pool</code></strong></td>
+              <td>0</td>
+              <td>Small (runtime helper + stdlib)</td>
+              <td>Runtime 16-bit pool salt</td>
+              <td>Method calls (<code>.get()</code>, <code>.for_each()</code>)</td>
+              <td><span class="badge b-green">Stage 1</span> Ship first to validate real workloads</td>
+            </tr>
+            <tr>
+              <td><strong>B. <code>Pool[T]@r</code></strong></td>
+              <td>0 (builtin type)</td>
+              <td>Medium (type, <code>#h</code>, <code>each</code>, borrow check)</td>
+              <td>Runtime salt (or typed newtype)</td>
+              <td>Native <code>p[#h]</code>, <code>p[h]</code>, <code>each id, v in p</code></td>
+              <td><span class="badge b-blue">Stage 2</span> Best balance of ergonomics &amp; simplicity</td>
+            </tr>
+            <tr>
+              <td><strong>C. <code>pool p of T</code></strong></td>
+              <td>1 (<code>pool</code>; 0 conflicts)</td>
+              <td>Large (pool-level region-like branding)</td>
+              <td><strong>Compile-time</strong> (<code>@p</code>)</td>
+              <td>Native + static branding + <code>dense</code>/<code>safe</code></td>
+              <td><span class="badge b-purple">Stage 3</span> Add branding only if Stage 2 shows need</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ============================================================ -->
+    <!-- SECTION 5: PROS & CONS                                       -->
+    <!-- ============================================================ -->
+    <section id="pros-cons">
+      <h2><span aria-hidden="true">⚖️</span> 5. Pros &amp; Cons of Generational Pools</h2>
+      <div class="two-col">
+        <div class="mini-card pro-card">
+          <h4>Pros (Why Pools Fit Vela)</h4>
+          <ul>
+            <li><strong>Solves long-lived region memory growth:</strong> Freed slots are recycled in <em>O(1)</em> without restarting the region.</li>
+            <li><strong>Zero reference cycles &amp; zero GC pauses:</strong> Graphs, trees, and mutual links free cleanly with the enclosing region.</li>
+            <li><strong>No borrow checker or move checker required:</strong> Handles are simple copyable integers, keeping Vela's learning curve low.</li>
+            <li><strong>Safe weak references built in:</strong> Stale handles deterministically return <code>none</code> (<code>maybe</code>) instead of crashing or silently reading a recycled object.</li>
+            <li><strong>Thread/actor friendly:</strong> 64-bit value handles cross <code>Chan[T]</code> and <code>actor</code> boundaries safely without copying whole objects.</li>
+            <li><strong>Cache-friendly &amp; zero-dep C11:</strong> Paged slabs (or dense packed arrays) stay contiguous and compile cleanly in Vela's single-header C11 runtime.</li>
+            <li><strong>Zero cost if unused:</strong> Plain <code>^T@r</code> pointers and lexical regions stay untouched and 100% zero-overhead.</li>
+          </ul>
+        </div>
+        <div class="mini-card con-card">
+          <h4>Cons &amp; Honest Trade-Offs</h4>
+          <ul>
+            <li><strong>Indirection &amp; runtime check on access:</strong> Every unhoisted <code>get(h)</code> pays a page lookup + generation compare (not literally zero like a raw <code>^T@r</code> dereference).</li>
+            <li><strong>Two-argument ergonomics:</strong> Accessing an item requires both the pool and the handle (<code>pool[#h]</code> instead of <code>p^</code>), and callers must handle <code>maybe</code>.</li>
+            <li><strong>Memory high-water mark:</strong> Unless empty pages are explicitly compacted/freed back to the OS, a temporary spike retains its slab capacity until the region exits.</li>
+            <li><strong>No automatic GC of unreferenced orphans:</strong> If you lose all handles to a live slot without calling <code>remove(h)</code>, that slot stays occupied until the region ends (a logical leak inside the pool, bounded by the region).</li>
+            <li><strong>Ephemeral identity:</strong> Handles depend on runtime slot indices and generations; they cannot be blindly persisted to disk/JSON as permanent database IDs.</li>
+            <li><strong>Dense mode complicates mutation during iteration:</strong> Swap-remove shifts the last element, requiring careful cursor handling or disallowing structural mutation inside <code>each</code>.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================================================ -->
+    <!-- SECTION 6: PERFORMANCE, MEMORY, SAFETY & LANGUAGE METRICS    -->
+    <!-- ============================================================ -->
+    <section id="metrics">
+      <h2><span aria-hidden="true">📊</span> 6. Effects on Performance, Memory, Safety &amp; Language Metrics</h2>
+
+      <h3>Performance Profile</h3>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Operation</th>
+              <th>Plain <code>^T@r</code></th>
+              <th>Paged Pool</th>
+              <th>Dense Pool</th>
+              <th><code>Rc</code> / <code>Arc</code></th>
+              <th><code>malloc</code> / <code>free</code></th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Allocate / Add</strong></td>
+              <td>Bump pointer (~1 ns)</td>
+              <td>Free-list pop (~3 ns)</td>
+              <td>Free-list pop + dense push (~4 ns)</td>
+              <td>Heap alloc + header (~25&ndash;60 ns)</td>
+              <td>Allocator bin search (~20&ndash;50 ns)</td>
+            </tr>
+            <tr>
+              <td><strong>Free / Remove</strong></td>
+              <td>Bulk region exit only</td>
+              <td>Gen++ + free-list push (~3 ns)</td>
+              <td>Gen++ + swap-remove (~5 ns)</td>
+              <td>Atomic dec + cascade drop</td>
+              <td>Allocator free + coalesce (~20&ndash;50 ns)</td>
+            </tr>
+            <tr>
+              <td><strong>Copy Reference</strong></td>
+              <td>Register copy (0 ns)</td>
+              <td>64-bit int copy (0 ns)</td>
+              <td>64-bit int copy (0 ns)</td>
+              <td>Non-atomic / atomic inc (+ cache bounce)</td>
+              <td>Raw pointer copy (unsafe!)</td>
+            </tr>
+            <tr>
+              <td><strong>Random Read</strong></td>
+              <td>1 deref (~1 ns)</td>
+              <td>Page load + gen cmp (~2 ns)</td>
+              <td>Page load + gen cmp + dense load (~3 ns)</td>
+              <td>1 deref (~1 ns)</td>
+              <td>1 deref (unsafe after free)</td>
+            </tr>
+            <tr>
+              <td><strong>Full Iteration (<code>each</code>)</strong></td>
+              <td>Pointer chasing (cache misses)</td>
+              <td>Linear scan skipping holes</td>
+              <td><strong>Packed contiguous SIMD/AVX2</strong></td>
+              <td>Pointer chasing (cache misses)</td>
+              <td>Pointer chasing (cache misses)</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3>Memory Footprint</h3>
+      <ul>
+        <li><strong>Per-slot overhead:</strong> With the odd/even generation parity trick and a <code>union { T payload; uint32_t next_free; }</code>, each slot adds only <strong>4 bytes</strong> (one <code>uint32_t generation</code>) plus alignment padding (e.g., 4 bytes for 4-byte-aligned shapes, 8 bytes for 8-byte-aligned shapes). A dense pool adds 4 bytes per slot for <code>dense_idx</code> + 4 bytes per live item for <code>back_slot</code>.</li>
+        <li><strong>Zero over-doubling waste:</strong> A dynamic slice that grows past 1,048,576 elements allocates a 2M-element array (and inside a region, leaves the old 1M array sitting until region exit!). A paged pool allocates fixed-size pages (e.g., 256 or 1,024 slots) on demand &mdash; <strong>zero old-buffer waste on growth</strong>.</li>
+        <li><strong>Handle compactness:</strong> Every handle is 8 bytes (same as a pointer), or even 4 bytes for small fixed-cap pools (16-bit index + 16-bit generation for &le; 65,535 items).</li>
+      </ul>
+
+      <h3>Safety Impact</h3>
+      <ul>
+        <li><strong>Zero memory corruption:</strong> Out-of-bounds indices, unallocated pages, stale handles, and double-removes are all caught deterministically.</li>
+        <li><strong>Eliminates silent ABA data corruption:</strong> Unlike manual integer indices into <code>flex [T]@r</code>, reusing a slot can never silently redirect an old reference to an unrelated new object.</li>
+        <li><strong>Preserves Vela's region invariant:</strong> Every pool still belongs to a lexical region <code>r</code>, so closing <code>r</code> reclaims 100% of pages deterministically with zero leaks across scope boundaries.</li>
+      </ul>
+
+      <h3>Language &amp; Ecosystem Metrics</h3>
+      <div class="grid">
+        <div class="mini-card">
+          <h4>Complexity Budget</h4>
+          <p><strong>Low.</strong> Stage 1 (<code>std/pool</code>) requires zero parser/syntax changes. Even Stage 2 (<code>Pool[T]@r</code>) fits cleanly beside maps and channels without adding borrow-checker lifetimes or destructors everywhere.</p>
+        </div>
+        <div class="mini-card">
+          <h4>C11 Portability &amp; Runtime</h4>
+          <p><strong>Tiny (~180&ndash;250 lines of ISO C11).</strong> Zero external dependencies, strict <code>-std=c11 -pedantic-errors -Wall -Wextra -Werror</code> clean, ASan/UBSan friendly.</p>
+        </div>
+        <div class="mini-card">
+          <h4>Learnability &amp; Studio IDE</h4>
+          <p><strong>High clarity.</strong> Handles show concrete types (<code>Handle&lt;Entity&gt;</code> / <code>Id[Entity]@p</code>) in Vela Studio hover tooltips, and <code>maybe</code> makes stale-handle handling self-documenting.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================================================ -->
+    <!-- SECTION 7: IMPLEMENTATION CAUTIONS                           -->
+    <!-- ============================================================ -->
+    <section id="cautions">
+      <h2><span aria-hidden="true">⚠️</span> 7. Things to Be Cautious About When Implementing Pools</h2>
+      <p>
+        Generational pools look deceptively simple on a whiteboard, yet subtle bugs in wraparound math, interior
+        borrowing, iteration, and concurrency have bitten real runtimes. Every item below should be treated as a hard
+        engineering checklist before shipping Pools in Vela:
+      </p>
+
+      <div class="caution-card">
+        <h3>1. Generation Wraparound, Sign Bit &amp; ABA <span class="badge b-red">Critical</span></h3>
+        <p>
+          <strong>Real lesson from Vela's own runtime:</strong> In <code>runtime/vela_rt.h</code>,
+          <code>vela__rt__file_slot</code> (line 2365) and <code>vela__rt__socket_slot</code> (line 3369) currently pack
+          <code>(int64_t)(((uint64_t)slot-&gt;generation &lt;&lt; 32) | index)</code> with raw <code>slot-&gt;generation++</code>.
+          If a single slot ever hits generation <code>2<sup>31</sup></code>, bit 63 turns on, making the signed
+          <code>int64_t</code> handle <em>negative</em> &mdash; which <code>handle &lt; 0</code> rejects!
+          <code>vela__rt__chan_slot</code> (line 6780) already fixed this with <code>vela__rt__chan_next_gen</code>
+          clamping generations to <code>1..INT32_MAX</code>.
+        </p>
+        <p>
+          <strong>Rule for Pools:</strong> Store handles as opaque <code>uint64_t</code> (never overload negative
+          <code>int64_t</code> as an error code), start fresh slots at <code>gen = 0</code> (even = free), increment by 1
+          on <code>add()</code> (odd = live) and by 1 on <code>remove()</code> (even = free), and <strong>retire a slot
+          permanently</strong> when <code>remove()</code> brings its generation to <code>0xFFFFFFFE</code> (after
+          2<sup>31</sup>&minus;1 &asymp; 2.14 billion reuses of that exact slot; or <code>0x7FFFFFFE</code> for signed
+          31-bit generations). Because the retired generation stays even, no valid odd handle can ever match it, making
+          generation-wrap ABA mathematically impossible.
+        </p>
+      </div>
+
+      <div class="caution-card">
+        <h3>2. Interior References vs. Mutation &amp; Removal <span class="badge b-red">Critical</span></h3>
+        <p>
+          Even with paged slabs (where growing never moves existing slots), handing out an unrestricted <code>^T@r</code>
+          pointer into a pool slot is dangerous: if the caller stores that <code>^T@r</code>, calls <code>pool.remove(h)</code>,
+          and then adds a new item into the same slot, the old <code>^T@r</code> now silently aliases the <em>new</em> item
+          &mdash; defeating the entire point of generational handles!
+        </p>
+        <p>
+          <strong>Rule for Pools:</strong> Never return raw escaping <code>^T@r</code> pointers to pool slots. Either:
+        </p>
+        <ul>
+          <li>Return values by copy (for small shapes) and mutate via <code>pool.set(h, val)</code> / closure callbacks, OR</li>
+          <li>Provide a <strong>compiler-checked scoped borrow</strong> (<code>when pool[#h] is {flex&amp; item} ... fi</code>) that forbids structural mutation (<code>add</code>/<code>remove</code>/<code>clear</code>) on <code>pool</code> while <code>item</code> is in scope (mirroring Vela's place-given-once rule).</li>
+        </ul>
+      </div>
+
+      <div class="caution-card">
+        <h3>3. Mutating a Pool Inside an <code>each</code> Loop <span class="badge b-amber">High</span></h3>
+        <p>
+          Iterating over live items while inserting or removing inside the loop body behaves very differently by layout:
+        </p>
+        <ul>
+          <li><strong>Dense-packed layout:</strong> Removing the current element swap-moves the <em>last</em> live element into the current slot. A naive <code>i++</code> skips the moved element completely!</li>
+          <li><strong>Sparse-paged layout:</strong> Inserting into an earlier recycled slot may be missed by the current scan, while inserting into a higher slot may be visited mid-loop (potentially causing infinite loops if every iteration adds a new item!).</li>
+        </ul>
+        <p>
+          <strong>Rule for Pools:</strong> Define and document exact iteration semantics upfront &mdash; either forbid
+          <code>add</code>/<code>remove</code> on the iterated pool inside <code>each</code> (checked statically or trapped
+          via an active-iterator counter in debug/runtime), or provide an explicit <code>pool.retain(pred)</code> helper
+          that handles dense swap-remove cursors safely in one place.
+        </p>
+      </div>
+
+      <div class="caution-card">
+        <h3>4. Cross-Pool Handle Confusion <span class="badge b-amber">High</span></h3>
+        <p>
+          Two separate <code>Pool&lt;Enemy&gt;</code> instances both start at slot <code>0</code>, generation <code>1</code>.
+          Without protection, a handle from Pool A will happily look up an unrelated object in Pool B.
+        </p>
+        <p>
+          <strong>Rule for Pools:</strong> For first-class branded pools (Proposal C), prevent it at compile time via
+          <code>@p</code>. For unbranded library pools (Proposal A/B), either split the 64-bit handle into e.g.
+          <code>[pool_salt: 12b | gen: 24b | idx: 28b]</code> (268M slots, 16M gens, 4,096 distinct pool tags) or use a
+          128-bit handle <code>(uint64_t pool_id_and_gen, uint32_t index, uint32_t gen_hi)</code> so cross-pool accidents
+          are caught cleanly at runtime.
+        </p>
+      </div>
+
+      <div class="caution-card">
+        <h3>5. Cleanup Hooks, Nested Resources &amp; Secret Scrubbing <span class="badge b-amber">Medium-High</span></h3>
+        <p>
+          If a pooled shape contains an open <code>File</code>, a <code>Socket</code>, a <code>Chan</code>, or sensitive
+          bytes (API tokens, session keys), simply incrementing <code>generation</code> on <code>remove(h)</code> is not
+          enough:
+        </p>
+        <ul>
+          <li>A region-registered <code>File</code> inside a removed slot would stay open until the <em>long-lived region</em> ends (leaking OS file descriptors!).</li>
+          <li>Sensitive bytes left in a free slot could be observed if uninitialized memory were ever exposed, or remain resident in RAM longer than expected.</li>
+        </ul>
+        <p>
+          <strong>Rule for Pools:</strong> Zero-wipe freed payload bytes (or offer a <code>remove_zero</code> / default wipe
+          for small slots), and support an optional per-pool cleanup callback (<code>on_remove</code>) until Vela adds
+          general <code>defer</code>/resource hooks.
+        </p>
+      </div>
+
+      <div class="caution-card">
+        <h3>6. Concurrent Pinning &amp; SafeBlock Interaction <span class="badge b-amber">Medium-High</span></h3>
+        <p>
+          If a pool is shared across threads:
+        </p>
+        <ul>
+          <li>Under a <code>safe</code> pool (SafeBlock RwLock), structural ops (<code>add</code>/<code>remove</code>) take a write lock and lookups take a read lock &mdash; simple and deadlock-free via SafeBlock's address sorting, with zero blocking <code>&lt;&lt;-</code> allowed inside the block.</li>
+          <li>If implementing a lock-free-read concurrent pool (like <code>vela__rt__chan_slot</code>), you <strong>must</strong> use atomic acquire/release ordering and per-slot pin counts + a <code>DESTROYING</code> bit so a writer cannot recycle a slot while a concurrent reader is halfway through copying its payload.</li>
+        </ul>
+      </div>
+
+      <div class="caution-card">
+        <h3>7. Strict ISO C11 Alignment, Strict Aliasing &amp; Overflow Guards <span class="badge b-blue">Implementation</span></h3>
+        <ul>
+          <li>Use <code>_Alignof(T)</code> / typed C structs generated per monomorphized <code>Pool&lt;T&gt;</code> (not raw <code>uint8_t*</code> casts) to preserve strict aliasing and natural alignment under <code>-std=c11 -pedantic-errors -Wall -Wextra -Werror</code>.</li>
+          <li>Guard all page-count and capacity multiplications against <code>size_t</code> overflow before allocating from the region, failing cleanly via <code>vela__rt__out_of_memory()</code>.</li>
+          <li>Never store raw C pointers to interior fields across page boundaries; keep page directory growth bounded or two-level so lookup stays <em>O(1)</em> without <code>realloc</code> races.</li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- ============================================================ -->
+    <!-- SECTION 8: VELA'S CURRENT SECURITY & SAFETY AUDIT            -->
+    <!-- ============================================================ -->
+    <section id="current-safety">
+      <h2><span aria-hidden="true">🛡️</span> 8. Vela's Current Security &amp; Safety Issues (Before Pools)</h2>
+      <p>
+        Before asking what Pools fix, we need an honest baseline. Today, Vela already eliminates the classic C/C++
+        memory-corruption vulnerabilities at compile time or via deterministic traps: <strong>no null dereferences</strong>,
+        <strong>no use-after-free</strong>, <strong>no double-free</strong>, <strong>no uninitialized reads</strong>,
+        <strong>no out-of-bounds reads/writes</strong>, <strong>no signed/unsigned wrap or shift UB</strong>, and
+        <strong>4-layer data-race defense + deadlock-free SafeBlocks</strong> (see <a href="safety.html">Safety</a> and
+        <a href="safeblocks.html">SafeBlocks</a>).
+      </p>
+      <p>
+        Below is a fact-checked inventory of the <strong>real safety, soundness, and security concerns that remain open
+        in Vela right now</strong> (sourced directly from <a href="safety.html#concerns">Safety</a>,
+        <a href="regions.html#limits">Regions</a>, <a href="safeblocks.html#wrapup">SafeBlocks</a>,
+        <a href="future.html#memory">Future Directions</a>, and <code>runtime/vela_rt.h</code>), marked by whether
+        Generational Pools solve them:
+      </p>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Current Issue in Vela</th>
+              <th>Severity &amp; Source</th>
+              <th>Impact of Pools</th>
+              <th>Detailed Explanation</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>1. Unbounded memory growth in long-lived regions (OOM / DoS)</strong></td>
+              <td>High (availability / server DoS)<br><a href="safety.html#temporaries">Safety</a>, <a href="regions.html#limit-memory">Regions</a></td>
+              <td><span class="badge b-green">Solved for dynamic data</span></td>
+              <td>Long-lived regions cannot reclaim individual objects until the block closes, so request/entity churn grows RAM until <code>vela: out of memory</code> aborts the process. Pools recycle freed slots in <em>O(1)</em>. <em>(Note: region byte caps &amp; recoverable OOM are still separate features.)</em></td>
+            </tr>
+            <tr>
+              <td><strong>2. Stale slice views &amp; silent wrong-element reads after <code>del()</code>/<code>add()</code></strong></td>
+              <td>Medium-High (silent logic corruption)<br><a href="safety.html#slice-views">Safety</a>, <a href="safety.html#slice-copies">Slice Copies</a></td>
+              <td><span class="badge b-green">Solved when using Pools</span></td>
+              <td>A slice view <code>v = xs[2..4]</code> or manual integer index shifts silently when <code>xs.del(0)</code> runs, reading the wrong item (currently warned for local slices, not across fields/calls). Pool handles never shift and detect removed slots cleanly.</td>
+            </tr>
+            <tr>
+              <td><strong>3. Lost writes on <code>alters</code> method called on a slice or map item that grows</strong></td>
+              <td>Medium (silent lost update)<br><a href="safety.html#method-on-a-slice-item">Safety</a>, <a href="safety.html#map-values">Map Values</a></td>
+              <td><span class="badge b-green">Solved for paged Pools</span></td>
+              <td>Calling <code>b^.items[0].poke(b, r)</code> when <code>poke</code> grows <code>items</code> writes <code>.n = 9</code> into the old abandoned slice buffer. Paged pools never relocate live slots on growth, and scoped borrows forbid structural mutation while held.</td>
+            </tr>
+            <tr>
+              <td><strong>4. Map iteration skipping/duplicating entries when mutated during <code>each</code></strong></td>
+              <td>Medium (logic bug)<br><a href="safety.html#map-values">Safety</a></td>
+              <td><span class="badge b-amber">Partially Mitigated</span></td>
+              <td>In-place map compaction during <code>each k, v in m</code> can revisit or skip entries. Sparse-paged pools never pack slots in place; however, dense-packed pools still require explicit mutation-during-iteration guards.</td>
+            </tr>
+            <tr>
+              <td><strong>5. Runtime <code>File</code> &amp; <code>Socket</code> generation sign-bit overflow</strong></td>
+              <td>Low-Medium (edge-case DoS)<br><code>runtime/vela_rt.h</code> (lines 2365, 3369)</td>
+              <td><span class="badge b-green">Solved if unified</span></td>
+              <td><code>vela__rt__file_slot</code> and <code>vela__rt__socket_slot</code> increment <code>uint32_t generation++</code> into a signed <code>int64_t</code> handle where <code>handle &lt; 0</code> means invalid &mdash; unlike <code>vela__rt__chan_slot</code>, which clamps to <code>1..INT32_MAX</code>. Unifying them onto a hardened pool primitive eliminates this gap.</td>
+            </tr>
+            <tr>
+              <td><strong>6. Pointer aliasing bypassing place-given-once (<code>f(&amp;p^, p)</code>, <code>two(&amp;p^.v, &amp;q^.v)</code>)</strong></td>
+              <td>Medium (unexpected mutation)<br><a href="safety.html#through-a-pointer">Safety</a></td>
+              <td><span class="badge b-amber">Partially Mitigated</span></td>
+              <td>Two pointers holding the same address bypass static place-uniqueness. Pool handles can be checked in <em>O(1)</em> via <code>h1 == h2</code> before dual borrows (e.g., <code>pool.borrow_two(h1, h2)</code>), though raw <code>^T@r</code> aliasing still needs its own checker/runtime check.</td>
+            </tr>
+            <tr>
+              <td><strong>7. Cross-region references (younger &rarr; older data)</strong></td>
+              <td>Ergonomic / copying cost<br><a href="regions.html#limit-younger">Regions</a></td>
+              <td><span class="badge b-amber">Partially Mitigated</span></td>
+              <td>A shape in an inner region cannot store <code>^Node@outer</code> directly. Storing a plain <code>Handle&lt;Node&gt;</code> works across regions without deep-copying, while lookups still require passing the outer pool.</td>
+            </tr>
+            <tr>
+              <td><strong>8. Uncaught stack overflow (infinite recursion or huge stack arrays &rarr; SIGSEGV)</strong></td>
+              <td>Medium-High (hard crash, no <code>vela:</code> trap)<br><a href="safety.html#stack">Safety</a></td>
+              <td><span class="badge b-amber">Tiny indirect help</span></td>
+              <td>Pools keep large dynamic collections off the C stack, but cannot catch infinite recursion or <code>[1#20000000]</code> stack arrays. Needs stack-array size limits and an alternate-stack <code>SIGSEGV</code> handler.</td>
+            </tr>
+            <tr>
+              <td><strong>9. Reference to a <code>shared flex</code> field mutated during a call</strong></td>
+              <td>Medium (aliasing surprise)<br><a href="safety.html#shared-fields">Safety</a></td>
+              <td><span class="badge b-red">Not Solved</span></td>
+              <td>A task taking <code>fixed&amp;</code> to a <code>shared flex</code> field can mutate that same field by name. Requires compiler effect tracking over shared fields (or migrating to <code>safe</code>).</td>
+            </tr>
+            <tr>
+              <td><strong>10. Lambda capturing <code>flex&amp; x</code> passed alongside <code>&amp;x</code></strong></td>
+              <td>Medium (hidden alias)<br><a href="safety.html#kept-places">Safety</a></td>
+              <td><span class="badge b-red">Not Solved</span></td>
+              <td>A closure keeping <code>[flex&amp; count, @s]</code> can be passed beside <code>&amp;count</code> to the same call. Requires capture-set alias checking in the type checker.</td>
+            </tr>
+            <tr>
+              <td><strong>11. Unread <code>T ~ E</code> error kept in a local variable</strong></td>
+              <td>Medium (silently ignored failure)<br><a href="safety.html#dropped-errors">Safety</a></td>
+              <td><span class="badge b-red">Not Solved</span></td>
+              <td><code>fixed x = int("oops")</code> compiles even if <code>x</code> is never checked. Requires must-use / unused-binding path analysis in the checker.</td>
+            </tr>
+            <tr>
+              <td><strong>12. TOCTOU logic races across separate SafeBlocks</strong></td>
+              <td>Medium (concurrency logic bug)<br><a href="safeblocks.html#wrapup">SafeBlocks</a></td>
+              <td><span class="badge b-red">Not Solved</span></td>
+              <td>Splitting a check and update into two separate <code>&amp;{ ... }</code> blocks allows another thread to interleave. Must keep check-and-act inside one SafeBlock.</td>
+            </tr>
+            <tr>
+              <td><strong>13. No general <code>defer</code> / static leak check for arbitrary OS resources</strong></td>
+              <td>Medium (resource exhaustion)<br><a href="future.html#defer-guards">Future</a></td>
+              <td><span class="badge b-amber">Partially Mitigated</span></td>
+              <td>Per-pool removal hooks can close pooled resources deterministically, but standalone OS handles or custom guards still need a general <code>defer</code> statement.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="note">
+        <strong>Honest takeaway:</strong> Pools do <em>not</em> replace compiler alias analysis, must-use error checking,
+        or stack-overflow guards &mdash; and we should never claim they do. What Pools <em>do</em> solve directly are
+        Vela's <strong>#1 memory-availability gap</strong> (long-lived region churn/OOM) and the <strong>container
+        aliasing/reallocation bugs</strong> (shifted slice views, lost writes on slice/map growth, fragile raw indices,
+        and runtime table generation wrap).
+      </div>
+    </section>
+
+    <!-- ============================================================ -->
+    <!-- SECTION 9: RELATED IDEAS                                     -->
+    <!-- ============================================================ -->
+    <section id="related">
+      <h2><span aria-hidden="true">🌐</span> 9. Related Ideas in Systems &amp; PL Design</h2>
+      <p>
+        Generational pools sit at a fertile intersection of systems programming techniques. Understanding its neighbors
+        helps keep Vela's design crisp and composable:
+      </p>
+      <div class="grid">
+        <div class="mini-card">
+          <h4>SlotMap, HopSlotMap &amp; SecondaryMap</h4>
+          <p>
+            Popularized in Rust (<code>slotmap</code>) and C++ (Sean Parent / Allan Deutsch's <code>std::slot_map</code>
+            proposals). <em>DenseSlotMap</em> keeps values packed for fast iteration; <em>SecondaryMap</em> lets external
+            subsystems attach optional fields to existing keys without touching the primary struct.
+          </p>
+        </div>
+        <div class="mini-card">
+          <h4>Sparse Sets &amp; ECS (Entity-Component-System)</h4>
+          <p>
+            Game engines (EnTT, Bevy, Flecs) pair generational entity IDs with dense component arrays (Struct-of-Arrays)
+            so physics, rendering, and AI iterate contiguous columns at peak cache bandwidth. A <code>dense pool</code> +
+            <code>SidePool</code> gives Vela a clean mini-ECS out of the box.
+          </p>
+        </div>
+        <div class="mini-card">
+          <h4>Generational References (Vale Language)</h4>
+          <p>
+            Vale builds generation checks into <em>every</em> heap allocation and reference automatically, paired with
+            compile-time region analysis to elide checks when safe. Vela takes the opposite, opt-in stance: keep
+            <code>^T@r</code> raw and zero-cost by default, and pay generation checks only inside explicit Pools.
+          </p>
+        </div>
+        <div class="mini-card">
+          <h4>Kernel Slab Allocators (<code>kmem_cache</code>)</h4>
+          <p>
+            Operating systems allocate same-sized objects (inodes, sockets, task structs) from typed slab pages to kill
+            fragmentation and keep allocation <em>O(1)</em>. A paged Vela pool is essentially a memory-safe,
+            generation-checked slab allocator scoped to a region.
+          </p>
+        </div>
+        <div class="mini-card">
+          <h4>Capability Handles &amp; Resource Tables</h4>
+          <p>
+            POSIX file descriptors, Vulkan/WebGPU resource handles, and Erlang PIDs all replace raw memory pointers with
+            opaque validated handles. Vela's <code>File</code>, <code>Socket</code>, and <code>Chan[T]</code> already
+            belong to this family.
+          </p>
+        </div>
+        <div class="mini-card">
+          <h4>Arena-Indexed Graphs</h4>
+          <p>
+            Compilers (rustc's HIR/MIR, LLVM, Zig's AST) and graph libraries (<code>petgraph</code>) store nodes in flat
+            arenas and link them by index. Adding generations turns static append-only arena graphs into <em>editable</em>
+            graphs that support safe node deletion!
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================================================ -->
+    <!-- SECTION 10: WHAT BECOMES POSSIBLE AFTER POOLS                -->
+    <!-- ============================================================ -->
+    <section id="unlocked">
+      <h2><span aria-hidden="true">🔓</span> 10. Features &amp; Systems Unlocked After Pools Land</h2>
+      <p>
+        Shipping generational pools doesn't just add one container &mdash; it unlocks an entire tier of libraries and
+        application architectures that are currently awkward or memory-leaky in pure lexical regions:
+      </p>
+
+      <div class="grid">
+        <div class="mini-card">
+          <h4>1. Rich Cyclic Data Structures in <code>std/</code></h4>
+          <p>
+            <code>std/graph</code> (directed/undirected graphs, topological sort, Dijkstra/A*, incremental CFGs),
+            <code>std/cache</code> (true <em>O(1)</em> LRU/LFU caches backed by a doubly-linked pool + hash map),
+            editable trees, ropes, and intrusive priority queues.
+          </p>
+        </div>
+        <div class="mini-card">
+          <h4>2. Leak-Free Observer &amp; Pub-Sub Registries</h4>
+          <p>
+            UI widgets, game listeners, and reactive subscribers register a handle instead of a strong pointer. When a
+            subscriber is removed, dispatching simply skips and prunes stale handles automatically &mdash; no dangling
+            callbacks, no zombie memory leaks.
+          </p>
+        </div>
+        <div class="mini-card">
+          <h4>3. Production Long-Lived Servers &amp; Connection Pools</h4>
+          <p>
+            <code>std/web</code> HTTP/WebSocket session stores, database connection pools, in-memory rate-limiter
+            buckets, and hierarchical timer wheels that run indefinitely inside a server region with flat RSS.
+          </p>
+        </div>
+        <div class="mini-card">
+          <h4>4. Lock-Light Actor &amp; Job Registries</h4>
+          <p>
+            Pass 8-byte <code>Handle&lt;Job&gt;</code> or <code>Handle&lt;Room&gt;</code> IDs across <code>Chan[T]</code>
+            and <code>actor</code> mailboxes. Actors own their local pools without locks; workers reference entities by
+            safe handle rather than copying megabytes of state across channels.
+          </p>
+        </div>
+        <div class="mini-card">
+          <h4>5. Real-Time Games, Simulations &amp; GUI Scene Graphs</h4>
+          <p>
+            <code>std/gui</code> widget trees with parent/child/focus handles, particle systems, spatial grids, and AI
+            target tracking where despawning an entity cleanly turns every targeting reference into <code>none</code>.
+          </p>
+        </div>
+        <div class="mini-card">
+          <h4>6. Undo/Redo, Incremental Compilers &amp; Hot Reload</h4>
+          <p>
+            Command logs store stable handles to edited document/AST nodes. Even if an earlier undo removed a node,
+            replaying a stale handle fails deterministically instead of corrupting an unrelated node.
+          </p>
+        </div>
+        <div class="mini-card">
+          <h4>7. Unified, Hardened Vela Runtime Internals</h4>
+          <p>
+            Consolidate <code>vela__rt__file_slot</code>, <code>vela__rt__socket_slot</code>,
+            <code>vela__rt__chan_slot</code>, and future <code>std/gui</code> handle tables onto one shared paged,
+            <em>O(1)</em> free-list, wrap-safe C11 slot-table template in <code>runtime/vela_rt.h</code>.
+          </p>
+        </div>
+        <div class="mini-card">
+          <h4>8. Safe Sharded Shared Graphs with SafeBlocks</h4>
+          <p>
+            Combining <code>safe pool</code> with Tier 2 SafeBlocks unlocks concurrent shared object graphs (caches,
+            multiplayer room registries) without global stop-the-world locks or atomic refcount contention.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============================================================ -->
+    <!-- SECTION 11: ALTERNATIVES TO POOLS                            -->
+    <!-- ============================================================ -->
+    <section id="alternatives">
+      <h2><span aria-hidden="true">🧭</span> 11. Alternatives to Pools (And When to Pick Each)</h2>
+      <p>
+        Pools are a sharp, specialized tool &mdash; not a replacement for every allocation in Vela. Here is how Pools
+        compare against every major alternative:
+      </p>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Alternative</th>
+              <th>How It Works</th>
+              <th>Advantages Over Pools</th>
+              <th>Why It Doesn't Replace Pools</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>1. Inner / Scratch Regions</strong><br><span class="badge b-green">Available Now</span></td>
+              <td>Declare <code>region pass</code> inside a loop or request handler; bulk-free at block end.</td>
+              <td>Zero lookup cost, raw <code>^T@r</code> pointers, bump-pointer speed.</td>
+              <td>Requires nested lifetimes; cannot free one item while siblings stay alive.</td>
+            </tr>
+            <tr>
+              <td><strong>2. Double-Buffered / Epoch Regions</strong><br><span class="badge b-green">Pattern Now</span></td>
+              <td>Keep two regions (<code>cur</code>, <code>next</code>); periodically <code>.copy()</code> live survivors into <code>next</code> and drop <code>cur</code>.</td>
+              <td>Compacts live data completely; raw <code>^T@r</code> pointers between swaps.</td>
+              <td>Copy pause scales with live set size; external pointers/handles break on every swap.</td>
+            </tr>
+            <tr>
+              <td><strong>3. <code>own ^T@r</code> + <code>drop</code></strong><br><span class="badge b-blue">Recommended Long-Term</span></td>
+              <td>Move-only single-owner pointer returning memory to a per-size free list inside region <code>r</code>.</td>
+              <td>Zero runtime generation check on reads/derefs; feels like a normal pointer.</td>
+              <td>Cannot represent cyclic graphs or multiple weak observers; requires a full compiler move checker.</td>
+            </tr>
+            <tr>
+              <td><strong>4. Plain <code>int</code> Indices into <code>flex [T]@r</code></strong><br><span class="badge b-amber">Manual Workaround</span></td>
+              <td>Store values in a slice and pass array indices around.</td>
+              <td>No extra library needed today; zero generation storage.</td>
+              <td>Silent wrong-element bugs on <code>del()</code> or manual slot reuse (classic ABA); growing <code>realloc</code> wastes old slice buffers in the region.</td>
+            </tr>
+            <tr>
+              <td><strong>5. Reference Counting (<code>Rc</code> / <code>Arc</code>)</strong><br><span class="badge b-red">Not Recommended</span></td>
+              <td>Every heap object carries a refcount incremented on copy and decremented on drop.</td>
+              <td>Automatic reclamation when the last strong handle disappears.</td>
+              <td>Cycle leaks, atomic cache-line contention, hidden destructor latency spikes; see <a href="smart-pointers.html">Smart Pointers</a>.</td>
+            </tr>
+            <tr>
+              <td><strong>6. Tracing / Region-Scoped GC</strong><br><span class="badge b-red">Not Recommended</span></td>
+              <td>Periodically trace roots inside a long-lived region and sweep unreachable objects.</td>
+              <td>Handles arbitrary cycles and unreferenced orphans automatically.</td>
+              <td>Requires stack maps / root scanning, GC pauses, and heavy runtime machinery that breaks Vela's tiny C11 runtime philosophy.</td>
+            </tr>
+            <tr>
+              <td><strong>7. Rust-Style Borrow Checker</strong><br><span class="badge b-red">Different Language</span></td>
+              <td>Enforce single mutable alias or many shared aliases with lifetime parameters at compile time.</td>
+              <td>Zero runtime checks for single-owner trees and slices.</td>
+              <td>High cognitive/syntactic complexity, and still pushes Rust users right back to <code>slotmap</code>/indices for graphs and games!</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3>Quick Decision Guide: Which Memory Tool Should I Use?</h3>
+      <div class="card">
+        <ol>
+          <li><strong>Short-lived or request-scoped work?</strong> &rarr; Use a plain lexical <strong><code>region r</code></strong> (fastest, simplest, zero overhead).</li>
+          <li><strong>Fixed-size static buffers or known-lifetime single owners (future)?</strong> &rarr; Use stack arrays or <strong><code>own ^T@r</code> + <code>drop</code></strong>.</li>
+          <li><strong>Long-lived dynamic objects, graphs, caches, game entities, sessions, or weak observers?</strong> &rarr; Use a <strong>Generational Pool</strong> (and add <code>dense</code> for tight <code>each</code> sweeps, or <code>safe</code> for multi-threaded sharing).</li>
+          <li><strong>Cross-thread isolated ownership of dynamic state?</strong> &rarr; Wrap the pool inside an <strong><code>actor</code></strong> and pass its 64-bit handles over <strong><code>Chan[T]</code></strong>.</li>
+        </ol>
+      </div>
+
+      <div class="good">
+        <strong>Final Verdict:</strong> Generational handle pools are one of the highest-leverage additions Vela can make.
+        They require <em>no garbage collector</em>, <em>no reference counting</em>, and <em>no borrow checker</em>, build
+        directly on patterns already proven inside <code>runtime/vela_rt.h</code>, and fill the exact long-lived-churn and
+        cyclic-graph gap left by lexical regions. Starting with a paged, wrap-safe <code>std/pool</code> (Stage 1) and
+        evolving toward native <code>Pool[T]@r</code> / branded <code>pool</code> support (Stages 2&ndash;3) gives Vela a
+        clean, incremental, zero-regret path forward.
+      </div>
+    </section>
+
+  </main>
+
+  <footer>
+    <p>
+      Vela — Generational Handle Pools Blueprint &amp; Safety Audit.
+      See also <a href="smart-pointers.html">Smart Pointers &amp; Pools</a>,
+      <a href="regions.html">Regions</a>, <a href="safety.html">Safety</a>,
+      <a href="safeblocks.html">SafeBlocks</a>, <a href="channel-lifecycle.html">Channel Lifecycle</a>,
+      and <a href="future.html#memory">Future Directions</a>.
+    </p>
+  </footer>
+
+  <div id="vela-scroll-bar" aria-hidden="true"></div>
+  <button id="vela-back-top" type="button" aria-label="Back to top">&uarr; Top</button>
+  <script>
+    (function () {
+      const bar = document.getElementById('vela-scroll-bar');
+      const btn = document.getElementById('vela-back-top');
+      if (!bar || !btn) return;
+      function updateScroll() {
+        const doc = document.documentElement;
+        const max = doc.scrollHeight - doc.clientHeight;
+        bar.style.width = (max > 0 ? Math.min(100, (window.scrollY / max) * 100) : 0) + '%';
+        btn.classList.toggle('visible', window.scrollY > 360);
+      }
+      window.addEventListener('scroll', updateScroll, { passive: true });
+      btn.addEventListener('click', () => window.scrollTo({ top: 0, behavior: 'smooth' }));
+      updateScroll();
+    })();
+  </script>
+</body>
+</html>
