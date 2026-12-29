@@ -1,0 +1,148 @@
+; Tests Track B std/web optimizations:
+; - W1: SO_REUSEPORT per-worker serve_concurrent with single-value stop channel shutdown
+; - W3: HTTP/1.1 keep-alive reuse, pipelined trailing bytes, sendmsg/iovec response path,
+;       and RFC 9112 §6.3 request-smuggling/desync hardening in parse_request
+include std/web { Server, Socket, Request, Response, WebError, parse_request, text_response, text_find, trim, sleep_ms }
+
+task app_handler(req: Request@r, r: region default) -> Response@r ~ WebError@r
+    when req.path == "/health"
+        <- text_response("ok", r)
+    else when req.path == "/a"
+        <- text_response("alpha", r)
+    else when req.path == "/b"
+        <- text_response("beta", r)
+    else when req.path == "/echo"
+        <- text_response(req.body_data, r)
+    fi
+    <- Response.with_status(404, r).set_body("nope")
+fi
+
+task check_parse_reject(label: text, raw: text@r, r: region default)
+    fixed res = parse_request(raw, r) { failure _
+        show(label, ": rejected")
+        <-
+    }
+    show(label, ": accepted body=", res.body_data)
+fi
+
+task read_all_short(sock: Socket, r: region default) -> text@r
+    flex out: text@r = ""
+    flex attempts = 0
+    loop attempts < 20
+        fixed ready = sock.poll(1, 50) { 0 }
+        when ready == 0
+            when out.len > 0
+                break
+            fi
+            attempts++
+            continue
+        fi
+        fixed chunk = sock.read(4096, r) { failure _
+            break
+        }
+        when chunk.len == 0
+            break
+        fi
+        out = "{out}{chunk}" at r
+        attempts++
+    fi
+    <- out
+fi
+
+task wait_up(port: int) -> bool
+    flex i = 0
+    loop i < 200
+        region pr default
+        flex s = Socket.open(pr) { failure _
+            sleep_ms(10)
+            i++
+            continue
+        }
+        s.connect("127.0.0.1", port) { failure _
+            s.close() { failure _ }
+            sleep_ms(10)
+            i++
+            continue
+        }
+        fixed wr = s.poll(2, 50) { 0 }
+        when wr > 0
+            s.write("GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n") { failure _
+                s.close() { failure _ }
+                sleep_ms(10)
+                i++
+                continue
+            }
+            fixed resp = read_all_short(s, pr)
+            s.close() { failure _ }
+            when text_find(resp, "200 OK", 0) >= 0 and text_find(resp, "ok", 0) >= 0
+                <- true
+            fi
+        else
+            s.close() { failure _ }
+        fi
+        sleep_ms(10)
+        i++
+    fi
+    <- false
+fi
+
+task main()
+    region r default
+
+    ; 1. RFC 9112 §6.3 smuggling & desync checks
+    check_parse_reject("te+cl", "POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\nContent-Length: 4\r\n\r\n0\r\n\r\n", r)
+    check_parse_reject("cl-conflict", "POST / HTTP/1.1\r\nContent-Length: 4\r\nContent-Length: 8\r\n\r\nabcd", r)
+    check_parse_reject("cl-same", "POST / HTTP/1.1\r\nContent-Length: 4\r\nContent-Length: 4\r\n\r\nabcd", r)
+    check_parse_reject("cl-neg", "POST / HTTP/1.1\r\nContent-Length: -5\r\n\r\n", r)
+    check_parse_reject("cl-bad", "POST / HTTP/1.1\r\nContent-Length: 12abc\r\n\r\n", r)
+
+    ; 2. Start 4-worker SO_REUSEPORT keep-alive concurrent server with stop channel
+    fixed port = 18125
+    fixed stop_ch = chan_new<int>(1)
+    fixed srv = rush Server.new("127.0.0.1:18125").keep_alive(true).timeouts(1000, 1000).serve_concurrent(app_handler, 4, stop_ch)
+    show("server up: ", wait_up(port))
+
+    ; 3. Keep-alive reuse across two sequential requests on one socket
+    flex c1 = Socket.open(r) { failure _
+        <-
+    }
+    c1.connect("127.0.0.1", port) { failure _
+        <-
+    }
+    c1.poll(2, 500) { 0 }
+    c1.write("GET /a HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n") { failure _
+        0
+    }
+    c1.poll(1, 500) { 0 }
+    fixed r1 = c1.read(4096, r) { "" }
+    show("ka1 ok: ", text_find(r1, "200 OK", 0) >= 0 and text_find(r1, "keep-alive", 0) >= 0 and text_find(r1, "alpha", 0) >= 0)
+
+    c1.write("GET /b HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n") { failure _
+        0
+    }
+    fixed r2 = read_all_short(c1, r)
+    c1.close() { failure _ }
+    show("ka2 ok: ", text_find(r2, "200 OK", 0) >= 0 and text_find(r2, "close", 0) >= 0 and text_find(r2, "beta", 0) >= 0)
+
+    ; 4. Pipelined POST + GET in one write()
+    flex c2 = Socket.open(r) { failure _
+        <-
+    }
+    c2.connect("127.0.0.1", port) { failure _
+        <-
+    }
+    c2.poll(2, 500) { 0 }
+    c2.write("POST /echo HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 5\r\n\r\nhelloGET /b HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n") { failure _
+        0
+    }
+    fixed rp = read_all_short(c2, r)
+    c2.close() { failure _ }
+    fixed p1 = text_find(rp, "hello", 0)
+    fixed p2 = text_find(rp, "beta", 0)
+    show("pipeline ok: ", p1 >= 0 and p2 > p1)
+
+    ; 5. Deterministic single-value stop channel shutdown
+    1 ->> stop_ch
+    <<- srv { failure _ }
+    show("stopped cleanly")
+fi

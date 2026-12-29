@@ -1,0 +1,10 @@
+te+cl: rejected
+cl-conflict: rejected
+cl-same: accepted body=abcd
+cl-neg: rejected
+cl-bad: rejected
+server up: true
+ka1 ok: true
+ka2 ok: true
+pipeline ok: true
+stopped cleanly

@@ -1145,7 +1145,7 @@ priv task dispatch_connection_request(flex client: Socket, raw: text@r, handler:
     fi
 
     flex will_keep = keep_alive_enabled
-    when req.header("connection") is {c}
+    when req.headers[#"connection"] is {c}
         when text_eq_ignore_case(c, "close")
             will_keep = false
         fi
@@ -1326,6 +1326,148 @@ task cleanup_event_loop(server_sock: Socket, flex& conns: [ActiveConn#64])
     Poll.clear()
 fi
 
+; Closes a connection and frees its slot; what its socket kept goes with it.
+priv task drop_conn_dyn(flex& conns: [ActiveConn]@s, index: int, server_sock: Socket)
+    Poll.unwatch(conns[index].sock)
+    flex cs = conns[index].sock
+    cs.close() { failure _ }
+    conns[index] = ActiveConn { sock: server_sock, active: false }
+fi
+
+priv task after_response_dyn(flex& conns: [ActiveConn]@s, index: int, sock: Socket, keep: bool, server_sock: Socket)
+    fixed queued = native_socket_queued(sock.raw_handle())
+    when queued == 0 and not keep
+        drop_conn_dyn(&conns, index, server_sock)
+        <-
+    fi
+    Poll.watch(sock, when queued > 0 2 else 1 fi)
+    conns[index] = ActiveConn { sock: sock, active: true, last_active: time_ms(), reading: false, closing: not keep }
+fi
+
+priv task event_loop_tick_dyn(server: Server@p, server_sock: Socket, flex& conns: [ActiveConn]@s, s: region, handler: (Request@r, @r) -> Response@r ~ WebError@r, timeout_ms: int, max_conns: int)
+    fixed now = time_ms()
+
+    flex c_idx = 0
+    loop c_idx < conns.len
+        fixed conn = conns[c_idx]
+        when conn.active
+            fixed elapsed = now - conn.last_active
+            when conn.reading and elapsed > server.read_timeout_ms
+                region err_r default
+                put_error(conn.sock, 408, "Request Timeout", "408 Request Timeout\n", err_r)
+                drop_conn_dyn(&conns, c_idx, server_sock)
+            else when not conn.reading and elapsed > server.idle_timeout_ms
+                drop_conn_dyn(&conns, c_idx, server_sock)
+            fi
+        fi
+        c_idx++
+    fi
+
+    when ServerState.should_stop
+        <-
+    fi
+
+    Poll.wait(timeout_ms)
+
+    when Poll.is_readable(server_sock)
+        endless
+            fixed handle = native_socket_accept_owned(server_sock.raw_handle())
+            when handle < 0
+                break
+            fi
+            fixed client_sock = Socket { handle: handle }
+            flex slot_idx = 0
+            flex placed = false
+            loop slot_idx < conns.len
+                when not conns[slot_idx].active
+                    conns[slot_idx] = ActiveConn { sock: client_sock, active: true, last_active: now, reading: false }
+                    Poll.watch(client_sock, 1)
+                    placed = true
+                    break
+                fi
+                slot_idx++
+            fi
+            when not placed and conns.len < max_conns
+                fixed new_idx = conns.len
+                flex grow = when conns.len < 64 64 else conns.len fi
+                when conns.len + grow > max_conns
+                    grow = max_conns - conns.len
+                fi
+                flex g = 0
+                loop g < grow
+                    conns.add(ActiveConn { sock: server_sock })
+                    g++
+                fi
+                conns[new_idx] = ActiveConn { sock: client_sock, active: true, last_active: now, reading: false }
+                Poll.watch(client_sock, 1)
+                placed = true
+            fi
+            when not placed
+                region err_r default
+                put_error(client_sock, 503, "Service Unavailable", "503 Server Busy\n", err_r)
+                flex cs = client_sock
+                cs.close() { failure _ }
+            fi
+        fi
+    fi
+
+    flex i = 0
+    loop i < conns.len
+        fixed conn = conns[i]
+        fixed handle = conn.sock.raw_handle()
+        when conn.active and native_socket_queued(handle) > 0
+            when Poll.is_writable(conn.sock) or Poll.is_readable(conn.sock)
+                fixed left = native_socket_flush(handle)
+                when left < 0
+                    drop_conn_dyn(&conns, i, server_sock)
+                else
+                    after_response_dyn(&conns, i, conn.sock, not conn.closing, server_sock)
+                fi
+            fi
+        else when conn.active and conn.closing
+            drop_conn_dyn(&conns, i, server_sock)
+        else when conn.active and Poll.is_readable(conn.sock)
+            region req_r default
+            fixed chunk = conn.sock.read(65536, req_r) { failure _
+                drop_conn_dyn(&conns, i, server_sock)
+                i++
+                continue
+            }
+            when chunk.len == 0
+                drop_conn_dyn(&conns, i, server_sock)
+            else
+                fixed held = native_socket_stash(handle, chunk)
+                fixed whole = native_socket_stashed(handle, req_r)
+                when is_request_complete(whole)
+                    native_socket_unstash(handle)
+                    fixed keep = process_connection_request(conn.sock, whole, handler, server.max_body_size, server.keep_alive_enabled, server.error_handler, req_r)
+                    after_response_dyn(&conns, i, conn.sock, keep, server_sock)
+                else when held > server.max_body_size + 65536
+                    native_socket_unstash(handle)
+                    put_error(conn.sock, 413, "Payload Too Large", "413 Payload Too Large\n", req_r)
+                    after_response_dyn(&conns, i, conn.sock, false, server_sock)
+                else
+                    conns[i] = ActiveConn { sock: conn.sock, active: true, last_active: time_ms(), reading: true }
+                fi
+            fi
+        fi
+        i++
+    fi
+fi
+
+priv task cleanup_event_loop_dyn(server_sock: Socket, flex& conns: [ActiveConn]@s)
+    flex j = 0
+    loop j < conns.len
+        when conns[j].active
+            drop_conn_dyn(&conns, j, server_sock)
+        fi
+        j++
+    fi
+    flex s_close = server_sock
+    s_close.close() { failure _ }
+    Poll.clear()
+fi
+
 task run_event_loop(server: Server@p, handler: (Request@r, @r) -> Response@r ~ WebError@r) -> nothing ~ WebError
     region srv_r default
     ServerState.reset()
@@ -1336,48 +1478,29 @@ task run_event_loop(server: Server@p, handler: (Request@r, @r) -> Response@r ~ W
     server_sock.bind_to(host, port) { failure e
         <- fail WebError.ListenFailed
     }
-    server_sock.listen(128) { failure e
+    server_sock.listen(1024) { failure e
         <- fail WebError.ListenFailed
     }
 
-    flex conns: [ActiveConn#64] = [ActiveConn { sock: server_sock }#64]
+    flex conns = new [ActiveConn]() at srv_r
+    flex init_i = 0
+    loop init_i < 64
+        conns.add(ActiveConn { sock: server_sock })
+        init_i++
+    fi
     Poll.clear()
     Poll.watch(server_sock, 1)
 
     loop not ServerState.should_stop
-        event_loop_tick(server, server_sock, &conns, handler, 50)
+        event_loop_tick_dyn(server, server_sock, &conns, srv_r, handler, 50, 16384)
     fi
 
-    cleanup_event_loop(server_sock, &conns)
+    cleanup_event_loop_dyn(server_sock, &conns)
 fi
 
 task serve(addr: text@p, handler: (Request@r, @r) -> Response@r ~ WebError@r = default_route) -> nothing ~ WebError
     fixed s = Server.new(addr)
     <- s.serve(handler)
-fi
-
-priv task serve_worker(queue: Chan[int], handler: (Request@r, @r) -> Response@r ~ WebError@r, max_body: int, err_handler: maybe (WebError@r, Request@r, @r) -> Response@r)
-    endless
-        when cancelled()
-            <-
-        fi
-        select
-            case client_handle <<- queue
-                region req_r default
-                flex client = Socket { handle: client_handle }
-                fixed raw = read_http_request(client, max_body, req_r) { failure _
-                    send_error_response(client, 400, "Bad Request", "Malformed HTTP request\n", req_r)
-                    client.close() { failure _ }
-                    continue
-                }
-                dispatch_connection_request(client, raw, handler, max_body, false, err_handler, req_r)
-                drain(client, 5000)
-                client.close() { failure _ }
-            case none <<- queue
-                <-
-            case after 25
-        fi
-    fi
 fi
 
 priv task stop_requested(stop: maybe Chan[int]) -> bool
@@ -1395,58 +1518,133 @@ priv task stop_requested(stop: maybe Chan[int]) -> bool
     <- false
 fi
 
-priv task serve_accept_loop(server_sock: Socket, queue: Chan[int], stop: maybe Chan[int])
-    loop not stop_requested(stop)
-        fixed ready = server_sock.poll(1, 20) { 0 }
-        when ready > 0
-            fixed client_handle = native_socket_accept_owned(server_sock.raw_handle())
-            when client_handle >= 0
-                flex sent = false
-                loop not stop_requested(stop)
-                    select
-                        case client_handle ->> queue
-                            sent = true
-                            break
-                        case after 20
-                    fi
-                fi
-                when not sent
-                    native_socket_close(client_handle)
-                fi
+priv task serve_connection(flex client: Socket, handler: (Request@r, @r) -> Response@r ~ WebError@r, max_body: int, keep_alive_enabled: bool, read_timeout_ms: int, idle_timeout_ms: int, err_handler: maybe (WebError@r, Request@r, @r) -> Response@r, stop: maybe Chan[int], is_primary: bool)
+    flex reqs = 0
+    fixed max_reqs = when keep_alive_enabled 1000 else 1 fi
+    loop reqs < max_reqs
+        when reqs > 0
+            when is_primary and stop_requested(stop)
+                break
+            fi
+            when not is_primary and cancelled()
+                break
             fi
         fi
+        region req_r default
+        fixed wait_ms = when reqs == 0 read_timeout_ms else idle_timeout_ms fi
+        fixed raw = read_http_request_with_stash(client, max_body, wait_ms, req_r) { failure e
+            when reqs == 0
+                fixed is_empty = match e
+                case WebError.BadRequest why = why == "empty request" or why == "failed reading from client"
+                case _ = false
+                fi
+                when not is_empty
+                    send_error_response(client, 400, "Bad Request", "Malformed HTTP request\n", req_r)
+                fi
+            fi
+            break
+        }
+        fixed keep = dispatch_connection_request(client, raw, handler, max_body, keep_alive_enabled and (reqs + 1 < max_reqs), err_handler, req_r)
+        fixed drained = drain(client, 5000)
+        when not keep or not drained
+            break
+        fi
+        reqs++
     fi
-    queue.close()
+    client.close() { failure _ }
 fi
 
-priv task spawn_worker_pool(remaining: int, queue: Chan[int], handler: (Request@r, @r) -> Response@r ~ WebError@r, max_body: int, err_handler: maybe (WebError@r, Request@r, @r) -> Response@r, server_sock: Socket, stop: maybe Chan[int])
+priv task serve_worker(listen_sock: Socket, handler: (Request@r, @r) -> Response@r ~ WebError@r, max_body: int, keep_alive_enabled: bool, read_timeout_ms: int, idle_timeout_ms: int, err_handler: maybe (WebError@r, Request@r, @r) -> Response@r, stop: maybe Chan[int], is_primary: bool, owns_sock: bool)
+    fixed listen_handle = listen_sock.raw_handle()
+    flex accept_count = 0
+    endless
+        fixed client_handle = native_socket_accept_owned(listen_handle)
+        when client_handle < 0
+            when is_primary and stop_requested(stop)
+                break
+            fi
+            when not is_primary and cancelled()
+                break
+            fi
+            listen_sock.poll(1, 25) { 0 }
+            continue
+        fi
+        accept_count++
+        when accept_count >= 64
+            accept_count = 0
+            when is_primary and stop_requested(stop)
+                native_socket_close(client_handle)
+                break
+            fi
+            when not is_primary and cancelled()
+                native_socket_close(client_handle)
+                break
+            fi
+        fi
+        flex client = Socket { handle: client_handle }
+        serve_connection(client, handler, max_body, keep_alive_enabled, read_timeout_ms, idle_timeout_ms, err_handler, stop, is_primary)
+    fi
+    when owns_sock
+        native_socket_close(listen_handle)
+    fi
+fi
+
+priv task open_worker_listener(host: text@p, port: int, fallback: Socket) -> (Socket, bool)
+    fixed h = native_socket_open_owned()
+    when h < 0
+        <- (fallback, false)
+    fi
+    when not native_socket_set_reuseport(h)
+        native_socket_close(h)
+        <- (fallback, false)
+    fi
+    fixed sock = Socket { handle: h }
+    sock.bind_to(host, port) { failure _
+        native_socket_close(h)
+        <- (fallback, false)
+    }
+    sock.listen(1024) { failure _
+        native_socket_close(h)
+        <- (fallback, false)
+    }
+    <- (sock, true)
+fi
+
+priv task spawn_worker_pool(remaining: int, server_sock: Socket, host: text@p, port: int, use_reuseport: bool, handler: (Request@r, @r) -> Response@r ~ WebError@r, max_body: int, keep_alive_enabled: bool, read_timeout_ms: int, idle_timeout_ms: int, err_handler: maybe (WebError@r, Request@r, @r) -> Response@r, stop: maybe Chan[int])
     when remaining <= 0
-        serve_accept_loop(server_sock, queue, stop)
+        serve_worker(server_sock, handler, max_body, keep_alive_enabled, read_timeout_ms, idle_timeout_ms, err_handler, stop, true, false)
         <-
     fi
-    fixed worker = rush serve_worker(queue, handler, max_body, err_handler)
-    spawn_worker_pool(remaining - 1, queue, handler, max_body, err_handler, server_sock, stop)
+    fixed (worker_sock, owns_sock) = when use_reuseport
+        open_worker_listener(host, port, server_sock)
+    else
+        (server_sock, false)
+    fi
+    fixed worker = rush serve_worker(worker_sock, handler, max_body, keep_alive_enabled, read_timeout_ms, idle_timeout_ms, err_handler, none, false, owns_sock)
+    spawn_worker_pool(remaining - 1, server_sock, host, port, use_reuseport, handler, max_body, keep_alive_enabled, read_timeout_ms, idle_timeout_ms, err_handler, stop)
     worker.cancel()
     <<- worker
 fi
 
 task run_concurrent_server(server: Server@p, handler: (Request@r, @r) -> Response@r ~ WebError@r, workers: int = 4, stop: maybe Chan[int] = none) -> nothing ~ WebError
-    region srv_r default
     fixed (host, port) = parse_addr(server.addr)
-    fixed server_sock = Socket.open(srv_r) { failure _
+    fixed h = native_socket_open_owned()
+    when h < 0
         <- fail WebError.ListenFailed
-    }
+    fi
+    fixed use_reuseport = port != 0 and native_socket_set_reuseport(h)
+    fixed server_sock = Socket { handle: h }
     server_sock.bind_to(host, port) { failure _
+        native_socket_close(h)
         <- fail WebError.ListenFailed
     }
-    server_sock.listen(128) { failure _
+    server_sock.listen(1024) { failure _
+        native_socket_close(h)
         <- fail WebError.ListenFailed
     }
     fixed count = when workers < 1 1 else workers fi
-    fixed queue = chan_new<int>(count * 4)
-    spawn_worker_pool(count, queue, handler, server.max_body_size, server.error_handler, server_sock, stop)
-    flex s_close = server_sock
-    s_close.close() { failure _ }
+    spawn_worker_pool(count - 1, server_sock, host, port, use_reuseport, handler, server.max_body_size, server.keep_alive_enabled, server.read_timeout_ms, server.idle_timeout_ms, server.error_handler, stop)
+    native_socket_close(h)
 fi
 
 task serve_concurrent(addr: text@p, handler: (Request@r, @r) -> Response@r ~ WebError@r = default_route, workers: int = 4, stop: maybe Chan[int] = none) -> nothing ~ WebError
@@ -1509,8 +1707,11 @@ priv task drain(client: Socket, wait_ms: int) -> bool
 fi
 
 ; 't' with each line break made a space: a header or reason holding one would end it early and
-; start a header, or a response, its text chose.
-priv task one_line(t: text@p, r: region) -> text@r
+; start a header, or a response, its text chose. Returns 't' without allocating when clean.
+priv task one_line(t: text@r, r: region) -> text@r
+    when not native_text_has_crlf(t)
+        <- t
+    fi
     flex out: text@r = ""
     flex from = 0
     flex i = 0
@@ -1568,23 +1769,40 @@ priv task put_response(client: Socket, resp: Response@r, keep_alive: bool, r: re
         put_bytes(client, "0\r\n\r\n")
         <-
     fi
-    flex wire = "HTTP/1.1 {resp.status} {one_line(resp.reason, r)}\r\n"
-    when not resp.headers.has("content-length")
-        wire = "{wire}Content-Length: {resp.body_data.len}\r\n"
-    fi
-    when not resp.headers.has("connection")
-        fixed conn_val = when keep_alive "keep-alive" else "close" fi
-        wire = "{wire}Connection: {conn_val}\r\n"
+    fixed has_cl = resp.headers.has("content-length")
+    fixed has_conn = resp.headers.has("connection")
+    fixed conn_val = when keep_alive "keep-alive" else "close" fi
+    flex wire: text@r = when not has_cl and not has_conn
+        "HTTP/1.1 {resp.status} {one_line(resp.reason, r)}\r\nContent-Length: {resp.body_data.len}\r\nConnection: {conn_val}\r\n" at r
+    else when not has_cl
+        "HTTP/1.1 {resp.status} {one_line(resp.reason, r)}\r\nContent-Length: {resp.body_data.len}\r\n" at r
+    else when not has_conn
+        "HTTP/1.1 {resp.status} {one_line(resp.reason, r)}\r\nConnection: {conn_val}\r\n" at r
+    else
+        "HTTP/1.1 {resp.status} {one_line(resp.reason, r)}\r\n" at r
     fi
     each k, v in resp.headers
-        wire = "{wire}{one_line(k, r)}: {one_line(v, r)}\r\n"
+        wire = "{wire}{one_line(k, r)}: {one_line(v, r)}\r\n" at r
     fi
-    wire = "{wire}\r\n{resp.body_data}"
-    put_bytes(client, wire)
+    wire = "{wire}\r\n" at r
+    native_socket_queue_pair(client.raw_handle(), wire, resp.body_data)
 fi
 
-; Reads from a non-blocking socket, waiting until readable (or timeout) on WouldBlock.
+; Reads from a non-blocking socket: tries one immediate read before falling back to poll/timeout.
 priv task read_chunk_blocking(client: Socket, max_bytes: int, timeout_ms: int, r: region default) -> text@r ~ SocketError
+    fixed first = client.read(max_bytes, r) { failure err
+        fixed is_wb = match err
+        case SocketError.WouldBlock = true
+        case _ = false
+        fi
+        when not is_wb
+            <- fail err
+        fi
+        ""
+    }
+    when first.len > 0 or native_socket_status() == 0
+        <- first
+    fi
     fixed deadline = time_ms() + timeout_ms
     endless
         fixed now = time_ms()
@@ -1613,22 +1831,29 @@ priv task read_chunk_blocking(client: Socket, max_bytes: int, timeout_ms: int, r
     fi
 fi
 
-task read_http_request(client: Socket, max_body: int, r: region default) -> text@r ~ WebError
-    flex chunk = read_chunk_blocking(client, 4096, 5000, r) { failure e
-        <- fail WebError.BadRequest("failed reading from client")
-    }
+priv task read_http_request_with_stash(client: Socket, max_body: int, timeout_ms: int, r: region default) -> text@r ~ WebError
+    fixed handle = client.raw_handle()
+    flex chunk = native_socket_stashed(handle, r)
+    when chunk.len > 0
+        native_socket_unstash(handle)
+    else
+        chunk = read_chunk_blocking(client, 8192, timeout_ms, r) { failure e
+            <- fail WebError.BadRequest("failed reading from client")
+        }
+    fi
     when chunk.len == 0
         <- fail WebError.BadRequest("empty request")
     fi
-    fixed hdr_end = text_find(chunk, "\r\n\r\n", 0)
-    when hdr_end < 0
+    flex body_start = text_find(chunk, "\r\n\r\n", 0)
+    when body_start < 0
         endless
-            fixed more = read_chunk_blocking(client, 4096, 5000, r) { "" }
+            fixed more = read_chunk_blocking(client, 8192, timeout_ms, r) { "" }
             when more.len == 0
                 break
             fi
-            chunk = "{chunk}{more}"
-            when text_find(chunk, "\r\n\r\n", 0) >= 0
+            chunk = "{chunk}{more}" at r
+            body_start = text_find(chunk, "\r\n\r\n", 0)
+            when body_start >= 0
                 break
             fi
             when chunk.len > 65536
@@ -1637,8 +1862,23 @@ task read_http_request(client: Socket, max_body: int, r: region default) -> text
         fi
     fi
 
-    fixed body_start = text_find(chunk, "\r\n\r\n", 0)
     when body_start >= 0
+        fixed te_idx = text_find(chunk, "transfer-encoding:", 0)
+        fixed te_idx_upper = when te_idx >= 0 te_idx else text_find(chunk, "Transfer-Encoding:", 0) fi
+        fixed is_chunked = te_idx_upper >= 0 and te_idx_upper < body_start and text_find(chunk, "chunked", te_idx_upper) >= 0
+        when is_chunked
+            loop text_find(chunk, "\r\n0\r\n\r\n", body_start) < 0 and not (chunk.len >= body_start + 9 and cut(chunk, body_start + 4, body_start + 9) == "0\r\n\r\n")
+                fixed more = read_chunk_blocking(client, 8192, timeout_ms, r) { "" }
+                when more.len == 0
+                    break
+                fi
+                chunk = "{chunk}{more}" at r
+                when chunk.len - body_start - 4 > max_body
+                    <- fail WebError.PayloadTooLarge
+                fi
+            fi
+            <- chunk
+        fi
         fixed cl_idx = text_find(chunk, "Content-Length:", 0)
         fixed cl_idx_lower = when cl_idx >= 0 cl_idx else text_find(chunk, "content-length:", 0) fi
         when cl_idx_lower >= 0 and cl_idx_lower < body_start
@@ -1648,22 +1888,39 @@ task read_http_request(client: Socket, max_body: int, r: region default) -> text
             when content_len > max_body
                 <- fail WebError.PayloadTooLarge
             fi
-            loop chunk.len - body_start - 4 < content_len
-                fixed more = read_chunk_blocking(client, 4096, 5000, r) { "" }
+            loop content_len >= 0 and chunk.len - body_start - 4 < content_len
+                fixed more = read_chunk_blocking(client, 8192, timeout_ms, r) { "" }
                 when more.len == 0
                     break
                 fi
-                chunk = "{chunk}{more}"
+                chunk = "{chunk}{more}" at r
             fi
+            when content_len >= 0 and chunk.len - body_start - 4 > content_len
+                fixed req_end = body_start + 4 + content_len
+                native_socket_stash(handle, cut(chunk, req_end, chunk.len))
+                chunk = cut(chunk, 0, req_end)
+            fi
+        else when chunk.len > body_start + 4
+            fixed req_end = body_start + 4
+            native_socket_stash(handle, cut(chunk, req_end, chunk.len))
+            chunk = cut(chunk, 0, req_end)
         fi
     fi
     <- chunk
+fi
+
+task read_http_request(client: Socket, max_body: int, r: region default) -> text@r ~ WebError
+    <- read_http_request_with_stash(client, max_body, 5000, r)
 fi
 
 task parse_request(raw: text@r, r: region default) -> Request@r ~ WebError
     fixed line_end = text_find(raw, "\r\n", 0)
     when line_end < 0
         <- fail WebError.BadRequest("missing request line")
+    fi
+    fixed hdr_end = text_find(raw, "\r\n\r\n", 0)
+    when hdr_end < 0
+        <- fail WebError.BadRequest("headers not terminated")
     fi
     fixed req_line = cut(raw, 0, line_end)
 
@@ -1683,20 +1940,23 @@ task parse_request(raw: text@r, r: region default) -> Request@r ~ WebError
     fixed q_mark = text_find(uri, "?", 0)
     fixed raw_path: text@r = when q_mark >= 0 cut(uri, 0, q_mark) else uri fi
     ; The path is decoded once, here, so routes and files see /café for /caf%C3%A9.
-    when not native_url_well_formed(raw_path)
-        <- fail WebError.BadRequest("a % in the path starts no %XX escape")
+    fixed path: text@r = when native_url_needs_decode(raw_path, false)
+        when not native_url_well_formed(raw_path)
+            <- fail WebError.BadRequest("a % in the path starts no %XX escape")
+        fi
+        native_url_decode(raw_path, false, r)
+    else
+        raw_path
     fi
-    fixed path = native_url_decode(raw_path, false, r)
     when not native_text_is_utf8(path)
         <- fail WebError.BadRequest("the path's escapes don't decode to UTF-8")
     fi
     fixed query: text@r = when q_mark >= 0 cut(uri, q_mark + 1, uri.len) else "" fi
 
     flex headers = new [text: text]() at r
-    fixed hdr_end = text_find(raw, "\r\n\r\n", 0)
-    when hdr_end < 0
-        <- fail WebError.BadRequest("headers not terminated")
-    fi
+    flex has_te = false
+    flex has_cl = false
+    flex cl_value = -1
 
     flex cursor = line_end + 2
     loop cursor < hdr_end
@@ -1711,10 +1971,29 @@ task parse_request(raw: text@r, r: region default) -> Request@r ~ WebError
         fi
         fixed colon = text_find(line, ":", 0)
         when colon > 0
-            fixed h_name = to_lower(trim(cut(line, 0, colon)), r)
+            fixed h_name_raw = trim(cut(line, 0, colon))
+            fixed h_name: text@r = when native_text_is_lower(h_name_raw) h_name_raw else to_lower(h_name_raw, r) fi
             fixed h_val = trim(cut(line, colon + 1, line.len))
+            when h_name == "transfer-encoding"
+                has_te = true
+            else when h_name == "content-length"
+                fixed parsed_cl = int(h_val) { -1 }
+                when parsed_cl < 0
+                    <- fail WebError.BadRequest("invalid content-length")
+                fi
+                when has_cl and parsed_cl != cl_value
+                    <- fail WebError.BadRequest("conflicting content-length headers")
+                fi
+                has_cl = true
+                cl_value = parsed_cl
+            fi
             headers[h_name] = h_val
         fi
+    fi
+
+    ; RFC 9112 §6.3: reject ambiguous Transfer-Encoding + Content-Length combinations.
+    when has_te and has_cl
+        <- fail WebError.BadRequest("both transfer-encoding and content-length present")
     fi
 
     fixed raw_body = cut(raw, hdr_end + 4, raw.len)
@@ -1724,8 +2003,7 @@ task parse_request(raw: text@r, r: region default) -> Request@r ~ WebError
         false
     fi
     ; A body is as long as its Content-Length says, and bytes after it aren't part of it.
-    fixed declared = when headers[#"content-length"] is {cl} int(cl) { -1 } else -1 fi
-    fixed sized_body = when declared >= 0 and declared < raw_body.len cut(raw_body, 0, declared) else raw_body fi
+    fixed sized_body = when has_cl and cl_value < raw_body.len cut(raw_body, 0, cl_value) else raw_body fi
     fixed body = when is_chunked decode_chunked_body(raw_body, r) else sized_body fi
     <- Request { method: method, path: path, raw_query: query, headers: headers, body_data: body, params: new [text: text]() at r, socket_handle: -1 }
 fi
@@ -2929,6 +3207,8 @@ task rpc_notify(url: text@p, method: text@p, params: Json@r, r: region default) 
 fi
 
 priv native task native_socket_open(within: region) -> int
+priv native task native_socket_open_owned() -> int
+priv native task native_socket_set_reuseport(handle: int) -> bool
 priv native task native_socket_bind(handle: int, host: text@p, port: int) -> int
 priv native task native_socket_listen(handle: int, backlog: int) -> int
 priv native task native_socket_accept(handle: int, within: region) -> int
@@ -2940,15 +3220,19 @@ priv native task native_socket_poll(handle: int, events: int, timeout_ms: int) -
 priv native task native_socket_status() -> int
 priv native task native_text_find(haystack: text@p, needle: text@q, from: int) -> int
 priv native task native_text_lower(s: text@p, into: region) -> text@into
+priv native task native_text_is_lower(s: text@p) -> bool
+priv native task native_text_has_crlf(s: text@p) -> bool
 priv native task native_socket_stash(handle: int, data: text@p) -> int
 priv native task native_socket_stashed(handle: int, into: region) -> text@into
 priv native task native_socket_unstash(handle: int)
 priv native task native_socket_flush(handle: int) -> int
 priv native task native_socket_queue(handle: int, data: text@p) -> int
+priv native task native_socket_queue_pair(handle: int, head: text@p, body: text@q) -> int
 priv native task native_socket_queued(handle: int) -> int
 priv native task native_socket_accept_owned(handle: int) -> int
 priv native task native_url_well_formed(s: text@p) -> bool
 priv native task native_url_decode(s: text@p, plus: bool, into: region) -> text@into
+priv native task native_url_needs_decode(s: text@p, plus: bool) -> bool
 priv native task native_text_is_utf8(s: text@p) -> bool
 priv native task native_text_trim(s: text@p) -> text@p
 ; The path with all symbolic links expanded, or empty text when it can't be resolved.
