@@ -1898,7 +1898,7 @@ double* vela__place__23 = &amp;(*vela__at__slice__float(
     <section id="improvements">
       <h2><span class="sec-num">4</span>Engineering Optimization Catalog (Concurrency, Web, Loops &amp; Memory)</h2>
       <p>
-        Sixteen targeted improvements across Vela's C runtime, <code>std/web</code>, SafeBlocks, and compiler codegen. Every card preserves Vela's region isolation and safety checks without unsafe global toggles.
+        Twenty targeted improvements across Vela's C runtime, <code>std/web</code>, SafeBlocks, and compiler codegen. Every card preserves Vela's region isolation and safety checks without unsafe global toggles.
       </p>
 
       <h3>Track A: Concurrency &amp; Channels (C1+C2 Implemented; C3/C4 Remaining)</h3>
@@ -2054,9 +2054,45 @@ double* vela__place__23 = &amp;(*vela__at__slice__float(
           <div>
             <div class="imp-top"><span class="imp-id">S1</span><span class="badge-tag tag-win">Runtime + Codegen &bull; Quick Win</span></div>
             <div class="imp-name">Specialized Single/Dual-Lock SafeBlock Fast Path</div>
-            <p class="imp-desc"><strong>How &amp; Why:</strong> For the common one-lock block, emit a direct lock/poison/reentrancy-check path with no request array, sort, or dedup; for two locks, compare/order at most two request entries once. Add a top-of-stack fast check for TLS held-lock LIFO cases and skip timeout/cancel bookkeeping when the block is provably non-fallible. Keep the general sorted/dedup path for three or more or dynamically aliased locks.<br><strong>Consequences:</strong> must preserve address-sorted deadlock freedom, duplicate-lock promotion, reentrant read/region-lock rules, poisoning, timeout/cancel error codes, and stack-exit cleanup on every exit path. A custom futex/atomic rwlock is a later option for Rust's <code>16.3 ms</code>, but needs fairness, timeout/cancel, and portability tests.</p>
+            <p class="imp-desc"><strong>How &amp; Why:</strong> For non-fallible, non-region one-lock blocks, emit a direct <code>vela__rt__safeblock_enter_1</code> / <code>leave_1</code> call with no request array, sort, or dedup; for two locks, emit <code>enter_2</code> / <code>leave_2</code> comparing two addresses once and deduplicating with read&rarr;write promotion. Keep the general sorted/dedup path for 3+ locks, region locks, or fallible (<code>after</code> / Plan B) blocks.<br><strong>Consequences:</strong> must preserve address-sorted deadlock freedom, duplicate-lock promotion, reentrant read rules, poisoning, and cleanup on every control-flow exit path (<code>return</code>, <code>break</code>, <code>continue</code>, and <code>!</code> propagation).</p>
           </div>
-          <div class="imp-meta"><span>Est. Impact: <strong>~15%&ndash;20%</strong> SafeBlocks</span><span>34.4 &rarr; ~25&ndash;28 ms (near C pthread 26.5 ms)</span></div>
+          <div class="imp-meta"><span>Est. Impact: <strong>~15%&ndash;20%</strong> SafeBlocks</span><span>Skips req array, sort/dedup &amp; cancel/timeout setup</span></div>
+        </div>
+
+        <div class="imp-card">
+          <div>
+            <div class="imp-top"><span class="imp-id">S2</span><span class="badge-tag tag-win">Runtime &bull; High Impact</span></div>
+            <div class="imp-name">Compact 8-Byte Atomic + Linux Futex RwLock</div>
+            <p class="imp-desc"><strong>How &amp; Why:</strong> Replace the 64-byte <code>pthread_rwlock_t</code> + separate <code>_Atomic bool poisoned</code> in <code>vela__rt__safelock_t</code> with a compact 8-byte pair (<code>_Atomic uint32_t state</code> + <code>_Atomic uint32_t writer_notify</code>) on Linux (<code>VELA_RT_HAVE_FUTEX</code>), packing reader count, waiting flags, and the poison bit into one atomic word. Shrinks <code>Safe&lt;Account&gt;</code> from 80 B to 24 B (matching Rust&rsquo;s <code>RwLock&lt;Account&gt;</code> so 256 accounts fit in 6 KB L1D), eliminates PLT calls on uncontended locks, and uses <code>CLOCK_MONOTONIC</code> via <code>FUTEX_WAIT_BITSET_PRIVATE</code> for timeouts.<br><strong>Consequences:</strong> must prevent writer starvation (<code>WRITERS_WAITING</code> blocks new non-reentrant readers), allow reentrant read locks even while a writer waits, clear wait bits on timed-out/cancelled writer exit, and keep the portable <code>pthread_rwlock_t</code> fallback when futex is unavailable or disabled (<code>-DVELA_RT_DISABLE_FUTEX</code>).</p>
+          </div>
+          <div class="imp-meta"><span>Est. Impact: <strong>Targets Rust 16.3 ms</strong></span><span>Lock struct 64 B &rarr; 8 B; inline 1-CAS fast path</span></div>
+        </div>
+
+        <div class="imp-card">
+          <div>
+            <div class="imp-top"><span class="imp-id">S3</span><span class="badge-tag tag-info">Runtime &bull; Micro-Opt</span></div>
+            <div class="imp-name">LIFO Held-Lock Stack &amp; Single-TLS-Lookup Entry/Exit</div>
+            <p class="imp-desc"><strong>How &amp; Why:</strong> Remove the lazy <code>held.items == NULL</code> branch on every TLS held-lock call by keeping <code>inline_buf[16]</code> active until heap spill, add a LIFO top-of-stack fast path in <code>vela__rt__thread_remove_lock_in</code> (matching lexical SafeBlock nesting), and pass the single TLS pointer through <code>enter_1</code> / <code>enter_2</code> / <code>leave_2</code> instead of looking up TLS three times per block.<br><strong>Consequences:</strong> keeps the reverse-scan fallback when locks are removed out of order, and preserves the <code>pthread_key_t</code> destructor on heap spill (&gt;16 nested locks) so threads never leak.</p>
+          </div>
+          <div class="imp-meta"><span>Est. Impact: <strong>3&rarr;1 TLS lookups</strong></span><span>O(1) LIFO pop &amp; zero lazy-init branch</span></div>
+        </div>
+
+        <div class="imp-card">
+          <div>
+            <div class="imp-top"><span class="imp-id">S4</span><span class="badge-tag tag-info">Compiler &bull; Deferred</span></div>
+            <div class="imp-name">Non-Escaping Single-Threaded <code>safe</code> Lock Elision</div>
+            <p class="imp-desc"><strong>How &amp; Why:</strong> If a local <code>safe</code> binding is proven never to escape to <code>rush</code>, <code>spawn</code>, <code>actor</code>, channels, or unknown cross-task calls, the compiler could omit runtime lock acquisition inside its SafeBlocks entirely (0 ns overhead).<br><strong>Consequences:</strong> deferred because sound elision requires inter-procedural escape analysis across closures, methods, aliases, and references; unsafe heuristics would risk silent data races.</p>
+          </div>
+          <div class="imp-meta"><span>Est. Impact: <strong>0 ns</strong> on unshared locals</span><span>Future compiler pass (not in this phase)</span></div>
+        </div>
+
+        <div class="imp-card">
+          <div>
+            <div class="imp-top"><span class="imp-id">S5</span><span class="badge-tag tag-warn">Layout &bull; Deferred / Tradeoff</span></div>
+            <div class="imp-name">Opt-In Cache-Line Padding for Contended <code>safe</code> Objects</div>
+            <p class="imp-desc"><strong>How &amp; Why:</strong> Blindly padding every <code>safe</code> value to 64 B would bloat <code>Safe&lt;int&gt;</code> from 16 B to 64 B and hurt L1D density on lightly-contended arrays like <code>10_safeblock</code> (256 accounts, 4 threads). An opt-in padding or lock-striping attribute would isolate false sharing only for small sets of intensely-written hot locks.<br><strong>Consequences:</strong> deferred until profiling shows a false-sharing bottleneck on a real high-contention workload; requires careful memory-footprint documentation.</p>
+          </div>
+          <div class="imp-meta"><span>Est. Impact: <strong>Workload-dependent</strong></span><span>Avoids global 4&times;&ndash;8&times; struct bloat</span></div>
         </div>
       </div>
     </section>

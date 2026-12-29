@@ -51,6 +51,17 @@ impl CWriter {
 /// chain in C, which a C compiler nests (see `Generator::gen_when`).
 const ELSE_IF_ARMS: usize = 64;
 
+/// Cleanup emitted on every exit path from an active SafeBlock.
+#[derive(Clone)]
+enum SafeCleanup {
+    /// General sorted/deduped `vela__rt__safelock_req_t` array and length.
+    Reqs(String, String),
+    /// Specialized non-fallible, non-region single lock and compile-time write flag.
+    Single(String, bool),
+    /// Specialized non-fallible, non-region dual lock (`lk2` may be `NULL` if deduplicated).
+    Dual(String, String),
+}
+
 /// Generates ISO C11 from the checked AST; multi-statement expressions emit preludes prior to their host statement.
 pub struct Generator {
     quiet: bool,
@@ -114,7 +125,7 @@ pub struct Generator {
     safe_params: HashMap<String, Vec<bool>>,
     block_safe_vars: Vec<Vec<String>>,
     block_safe_arrays: Vec<Vec<(String, u64, bool)>>,
-    safe_cleanups: Vec<Vec<(String, String)>>,
+    safe_cleanups: Vec<Vec<SafeCleanup>>,
     global_vars: HashSet<String>,
     /// Local variables whose address is captured by a local reference binding,
     /// a ref-capturing closure, or an in-task event anywhere in the current
@@ -5097,15 +5108,30 @@ impl Generator {
         Ok(())
     }
 
+    fn emit_safeblock_leave(&mut self, cleanup: &SafeCleanup) {
+        match cleanup {
+            SafeCleanup::Reqs(reqs, count) => {
+                self.w
+                    .line(&format!("vela__rt__safeblock_leave({}, {});", reqs, count));
+            }
+            SafeCleanup::Single(lk, write) => {
+                let w = if *write { "true" } else { "false" };
+                self.w
+                    .line(&format!("vela__rt__safeblock_leave_1({}, {});", lk, w));
+            }
+            SafeCleanup::Dual(lk1, lk2) => {
+                self.w
+                    .line(&format!("vela__rt__safeblock_leave_2({}, {});", lk1, lk2));
+            }
+        }
+    }
+
     fn drop_and_free_from(&mut self, depth: usize) -> Result<()> {
-        let safe_blocks: Vec<Vec<(String, String)>> =
+        let safe_blocks: Vec<Vec<SafeCleanup>> =
             self.safe_cleanups.iter().skip(depth).cloned().collect();
         for group in safe_blocks.iter().rev() {
-            for (reqs, count) in group.iter().rev() {
-                self.w.line(&format!(
-                    "vela__rt__safeblock_leave({}, {});",
-                    reqs, count
-                ));
+            for cleanup in group.iter().rev() {
+                self.emit_safeblock_leave(cleanup);
             }
         }
         let scopes: Vec<String> = self
@@ -5228,11 +5254,8 @@ impl Generator {
         ) {
             return;
         }
-        for (reqs, count) in safe_blocks.iter().rev() {
-            self.w.line(&format!(
-                "vela__rt__safeblock_leave({}, {});",
-                reqs, count
-            ));
+        for cleanup in safe_blocks.iter().rev() {
+            self.emit_safeblock_leave(cleanup);
         }
         if let Some(cs) = commit_scope {
             self.w
@@ -5272,13 +5295,10 @@ impl Generator {
 
     fn free_all_regions(&mut self) -> bool {
         // Release active SafeBlocks (innermost first) before cancelling commitments or freeing regions.
-        let safe_blocks: Vec<Vec<(String, String)>> = self.safe_cleanups.clone();
+        let safe_blocks: Vec<Vec<SafeCleanup>> = self.safe_cleanups.clone();
         for group in safe_blocks.iter().rev() {
-            for (reqs, count) in group.iter().rev() {
-                self.w.line(&format!(
-                    "vela__rt__safeblock_leave({}, {});",
-                    reqs, count
-                ));
+            for cleanup in group.iter().rev() {
+                self.emit_safeblock_leave(cleanup);
             }
         }
         // Cancel and join any commitments before running `on drop` and freeing regions.
@@ -6154,11 +6174,8 @@ impl Generator {
                         self.w.line(&format!("{};", expr));
                     }
                     for group in self.safe_cleanups.clone().iter().rev() {
-                        for (reqs, count) in group.iter().rev() {
-                            self.w.line(&format!(
-                                "vela__rt__safeblock_leave({}, {});",
-                                reqs, count
-                            ));
+                        for cleanup in group.iter().rev() {
+                            self.emit_safeblock_leave(cleanup);
                         }
                     }
                     self.gen_task_hooks(false);
@@ -6181,11 +6198,8 @@ impl Generator {
                     self.w
                         .line(&format!("{} {} = {};", c_type(&self.ret), result, expr));
                     for group in self.safe_cleanups.clone().iter().rev() {
-                        for (reqs, count) in group.iter().rev() {
-                            self.w.line(&format!(
-                                "vela__rt__safeblock_leave({}, {});",
-                                reqs, count
-                            ));
+                        for cleanup in group.iter().rev() {
+                            self.emit_safeblock_leave(cleanup);
                         }
                     }
                     self.gen_task_hooks(false);
@@ -9267,13 +9281,9 @@ impl Generator {
             "0".to_string()
         };
 
-        let mut req_inits: Vec<String> = Vec::with_capacity(sb.resolved.len());
+        let mut req_specs: Vec<(String, bool, bool)> = Vec::with_capacity(sb.resolved.len());
         for lock in &sb.resolved {
-            let write = if lock.mode == LockMode::Write {
-                "true"
-            } else {
-                "false"
-            };
+            let write = lock.mode == LockMode::Write;
             let (lock_ptr, is_region) = match &lock.target {
                 ResolvedLockTarget::Var { name, .. } => (
                     if self.pointers.contains(name) {
@@ -9281,14 +9291,14 @@ impl Generator {
                     } else {
                         format!("&{}.lock", c_ident(name))
                     },
-                    "false",
+                    false,
                 ),
                 ResolvedLockTarget::Shared { shape, field, .. } => (
                     format!("&{}.lock", shared_name(shape, field)),
-                    "false",
+                    false,
                 ),
                 ResolvedLockTarget::Region { name } => {
-                    (format!("{}->lock", c_ident(name)), "true")
+                    (format!("{}->lock", c_ident(name)), true)
                 }
                 ResolvedLockTarget::ExplicitTarget { index, .. } => (
                     explicit_ptrs
@@ -9298,10 +9308,10 @@ impl Generator {
                         .ok_or_else(|| {
                             Error::internal_at(e.span, "missing Tier 2 safeblock target pointer")
                         })?,
-                    "false",
+                    false,
                 ),
             };
-            req_inits.push(format!("{{ {}, {}, false, {} }}", lock_ptr, write, is_region));
+            req_specs.push((lock_ptr, write, is_region));
         }
 
         let out_var = if out_ty == Type::Nothing {
@@ -9312,8 +9322,66 @@ impl Generator {
             tmp
         };
 
-        let req_count = req_inits.len();
-        let reqs_var = if req_count > 0 {
+        let req_count = req_specs.len();
+        let cleanup_entry = if let [(ptr, write, false)] = req_specs.as_slice()
+            && !fallible
+        {
+            let slk = self.fresh_temp("slk");
+            self.w
+                .line(&format!("vela__rt__safelock_t* {} = {};", slk, ptr));
+            let err_var = self.fresh_temp("lerr");
+            self.w.line(&format!(
+                "vela__rt__lock_err_t {} = vela__rt__safeblock_enter_1({}, {});",
+                err_var,
+                slk,
+                if *write { "true" } else { "false" }
+            ));
+            let loc = self.location(e.span);
+            self.w.open(&format!("if ({} != VELA__RT__LOCK_OK)", err_var));
+            self.w
+                .line(&format!("vela__rt__safeblock_trap({}, {});", err_var, loc));
+            self.w.close();
+            self.w.open("");
+            Some(SafeCleanup::Single(slk, *write))
+        } else if let [(ptr0, write0, false), (ptr1, write1, false)] = req_specs.as_slice()
+            && !fallible
+        {
+            let slk1 = self.fresh_temp("slk1");
+            let slk2 = self.fresh_temp("slk2");
+            self.w
+                .line(&format!("vela__rt__safelock_t* {} = NULL;", slk1));
+            self.w
+                .line(&format!("vela__rt__safelock_t* {} = NULL;", slk2));
+            let err_var = self.fresh_temp("lerr");
+            self.w.line(&format!(
+                "vela__rt__lock_err_t {} = vela__rt__safeblock_enter_2({}, {}, {}, {}, &{}, &{});",
+                err_var,
+                ptr0,
+                if *write0 { "true" } else { "false" },
+                ptr1,
+                if *write1 { "true" } else { "false" },
+                slk1,
+                slk2
+            ));
+            let loc = self.location(e.span);
+            self.w.open(&format!("if ({} != VELA__RT__LOCK_OK)", err_var));
+            self.w
+                .line(&format!("vela__rt__safeblock_trap({}, {});", err_var, loc));
+            self.w.close();
+            self.w.open("");
+            Some(SafeCleanup::Dual(slk1, slk2))
+        } else if req_count > 0 {
+            let req_inits: Vec<String> = req_specs
+                .iter()
+                .map(|(ptr, write, is_region)| {
+                    format!(
+                        "{{ {}, {}, false, {} }}",
+                        ptr,
+                        if *write { "true" } else { "false" },
+                        if *is_region { "true" } else { "false" }
+                    )
+                })
+                .collect();
             let rv = self.fresh_temp("reqs");
             self.w.line(&format!(
                 "vela__rt__safelock_req_t {}[{}] = {{ {} }};",
@@ -9356,17 +9424,17 @@ impl Generator {
                 self.w.close();
                 self.w.open("");
             }
-            Some(rv)
+            Some(SafeCleanup::Reqs(rv, req_count.to_string()))
         } else {
             self.w.open("");
             None
         };
 
         self.enter_block_for(&sb.body);
-        if let Some(rv) = &reqs_var
+        if let Some(cleanup) = cleanup_entry
             && let Some(group) = self.safe_cleanups.last_mut()
         {
-            group.push((rv.clone(), req_count.to_string()));
+            group.push(cleanup);
         }
 
         // Bind Tier 2 aliases to unwrapped inner pointers for the body scope.
@@ -10000,11 +10068,8 @@ impl Generator {
         self.w
             .line(&format!("{} {} = {};", c_type(err_task), err_tmp, err_val));
         for group in self.safe_cleanups.clone().iter().rev() {
-            for (reqs, count) in group.iter().rev() {
-                self.w.line(&format!(
-                    "vela__rt__safeblock_leave({}, {});",
-                    reqs, count
-                ));
+            for cleanup in group.iter().rev() {
+                self.emit_safeblock_leave(cleanup);
             }
         }
         self.gen_task_hooks(false);

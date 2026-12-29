@@ -791,10 +791,32 @@ typedef enum vela__rt__lock_err {
     VELA__RT__LOCK_POISONED = 3
 } vela__rt__lock_err_t;
 
+#if VELA_RT_HAVE_FUTEX && defined(FUTEX_WAIT_BITSET_PRIVATE) && defined(FUTEX_BITSET_MATCH_ANY)
+#  define VELA_RT_HAVE_FUTEX_RWLOCK 1
+#else
+#  define VELA_RT_HAVE_FUTEX_RWLOCK 0
+#endif
+
+#if VELA_RT_HAVE_FUTEX_RWLOCK
+/* Compact 8-byte atomic + Linux futex rwlock (writer-preferring on contention,
+   reentrant-read safe, poison bit packed into bit 31). */
+#define VELA__RT__RW_READ_MASK        UINT32_C(0x1fffffff)
+#define VELA__RT__RW_MAX_READERS      UINT32_C(0x1ffffffe)
+#define VELA__RT__RW_WRITE_LOCKED     UINT32_C(0x1fffffff)
+#define VELA__RT__RW_READERS_WAITING  UINT32_C(0x20000000)
+#define VELA__RT__RW_WRITERS_WAITING  UINT32_C(0x40000000)
+#define VELA__RT__RW_POISONED         UINT32_C(0x80000000)
+
+typedef struct vela__rt__safelock {
+    _Atomic uint32_t state;
+    _Atomic uint32_t writer_notify;
+} vela__rt__safelock_t;
+#else
 typedef struct vela__rt__safelock {
     pthread_rwlock_t rw;
     _Atomic bool poisoned;
 } vela__rt__safelock_t;
+#endif
 
 typedef struct vela__rt__safelock_req {
     vela__rt__safelock_t* lock;
@@ -810,7 +832,7 @@ typedef struct vela__rt__held_entry {
 } vela__rt__held_entry_t;
 
 typedef struct vela__rt__held_locks {
-    vela__rt__held_entry_t* items;
+    vela__rt__held_entry_t* heap_items;
     size_t len;
     size_t cap;
     vela__rt__held_entry_t inline_buf[16];
@@ -830,30 +852,41 @@ static inline void vela__rt__held_locks_init_key(void) {
 static inline bool vela__rt__commit_is_cancelled(void);
 
 static inline vela__rt__held_locks_t* vela__rt__held_locks(void) {
-    static _Thread_local vela__rt__held_locks_t held = { NULL, 0, 0, { { NULL, false, false } } };
-    if (held.items == NULL) {
-        held.items = held.inline_buf;
-        held.cap = sizeof(held.inline_buf) / sizeof(held.inline_buf[0]);
-    }
+    static _Thread_local vela__rt__held_locks_t held;
     return &held;
 }
 
-static inline bool vela__rt__thread_lock_state(
+static inline vela__rt__held_entry_t* vela__rt__held_items(vela__rt__held_locks_t* h) {
+    return h->heap_items != NULL ? h->heap_items : h->inline_buf;
+}
+
+static inline bool vela__rt__thread_lock_state_in(
+    vela__rt__held_locks_t* h,
     vela__rt__safelock_t* lk,
     bool* held_write,
     bool* held_region
 ) {
-    vela__rt__held_locks_t* h = vela__rt__held_locks();
+    size_t len = h->len;
+    if (len == 0) {
+        if (held_write != NULL) {
+            *held_write = false;
+        }
+        if (held_region != NULL) {
+            *held_region = false;
+        }
+        return false;
+    }
+    vela__rt__held_entry_t* items = vela__rt__held_items(h);
     bool found = false;
     bool any_write = false;
     bool any_region = false;
-    for (size_t i = 0; i < h->len; i++) {
-        if (h->items[i].lock == lk) {
+    for (size_t i = 0; i < len; i++) {
+        if (items[i].lock == lk) {
             found = true;
-            if (h->items[i].write) {
+            if (items[i].write) {
                 any_write = true;
             }
-            if (h->items[i].is_region) {
+            if (items[i].is_region) {
                 any_region = true;
             }
         }
@@ -867,11 +900,25 @@ static inline bool vela__rt__thread_lock_state(
     return found;
 }
 
-static inline void vela__rt__thread_push_lock(vela__rt__safelock_t* lk, bool write, bool is_region) {
-    vela__rt__held_locks_t* h = vela__rt__held_locks();
-    if (h->len == h->cap) {
-        size_t new_cap = h->cap * 2;
-        if (h->items == h->inline_buf) {
+static inline bool vela__rt__thread_lock_state(
+    vela__rt__safelock_t* lk,
+    bool* held_write,
+    bool* held_region
+) {
+    return vela__rt__thread_lock_state_in(vela__rt__held_locks(), lk, held_write, held_region);
+}
+
+static inline void vela__rt__thread_push_lock_in(
+    vela__rt__held_locks_t* h,
+    vela__rt__safelock_t* lk,
+    bool write,
+    bool is_region
+) {
+    size_t inline_cap = sizeof(h->inline_buf) / sizeof(h->inline_buf[0]);
+    size_t cap = h->heap_items != NULL ? h->cap : inline_cap;
+    if (h->len == cap) {
+        size_t new_cap = cap * 2;
+        if (h->heap_items == NULL) {
             vela__rt__held_entry_t* buf = malloc(new_cap * sizeof(vela__rt__held_entry_t));
             if (buf == NULL) {
                 fflush(stdout);
@@ -879,36 +926,401 @@ static inline void vela__rt__thread_push_lock(vela__rt__safelock_t* lk, bool wri
                 abort();
             }
             memcpy(buf, h->inline_buf, h->len * sizeof(vela__rt__held_entry_t));
-            h->items = buf;
+            h->heap_items = buf;
             (void)pthread_once(&vela__rt__held_locks_once, vela__rt__held_locks_init_key);
             (void)pthread_setspecific(vela__rt__held_locks_key, buf);
         } else {
-            vela__rt__held_entry_t* buf = realloc(h->items, new_cap * sizeof(vela__rt__held_entry_t));
+            vela__rt__held_entry_t* buf = realloc(h->heap_items, new_cap * sizeof(vela__rt__held_entry_t));
             if (buf == NULL) {
                 fflush(stdout);
                 fputs("vela: out of memory tracking held locks\n", stderr);
                 abort();
             }
-            h->items = buf;
+            h->heap_items = buf;
             (void)pthread_setspecific(vela__rt__held_locks_key, buf);
         }
         h->cap = new_cap;
     }
-    h->items[h->len].lock = lk;
-    h->items[h->len].write = write;
-    h->items[h->len].is_region = is_region;
+    vela__rt__held_entry_t* items = vela__rt__held_items(h);
+    items[h->len].lock = lk;
+    items[h->len].write = write;
+    items[h->len].is_region = is_region;
     h->len++;
 }
 
+static inline void vela__rt__thread_push_lock(vela__rt__safelock_t* lk, bool write, bool is_region) {
+    vela__rt__thread_push_lock_in(vela__rt__held_locks(), lk, write, is_region);
+}
+
+/* Removes one entry for lk, preferring the LIFO top-of-stack slot, and returns its write flag. */
+static inline bool vela__rt__thread_remove_lock_in(
+    vela__rt__held_locks_t* h,
+    vela__rt__safelock_t* lk
+) {
+    size_t len = h->len;
+    if (len == 0) {
+        return false;
+    }
+    vela__rt__held_entry_t* items = vela__rt__held_items(h);
+    if (items[len - 1].lock == lk) {
+        bool was_write = items[len - 1].write;
+        h->len = len - 1;
+        return was_write;
+    }
+    for (size_t i = len - 1; i > 0; i--) {
+        if (items[i - 1].lock == lk) {
+            bool was_write = items[i - 1].write;
+            items[i - 1] = items[len - 1];
+            h->len = len - 1;
+            return was_write;
+        }
+    }
+    return false;
+}
+
 static inline void vela__rt__thread_remove_lock(vela__rt__safelock_t* lk) {
-    vela__rt__held_locks_t* h = vela__rt__held_locks();
-    for (size_t i = h->len; i > 0; i--) {
-        if (h->items[i - 1].lock == lk) {
-            h->items[i - 1] = h->items[--h->len];
+    (void)vela__rt__thread_remove_lock_in(vela__rt__held_locks(), lk);
+}
+
+#if VELA_RT_HAVE_FUTEX_RWLOCK
+
+static inline void vela__rt__safelock_spin_pause(void) {
+#if defined(__x86_64__) || defined(__i386__)
+    __asm__ volatile("pause" ::: "memory");
+#elif defined(__aarch64__) || defined(__arm__)
+    __asm__ volatile("yield" ::: "memory");
+#else
+    (void)sched_yield();
+#endif
+}
+
+static inline void vela__rt__safelock_init(vela__rt__safelock_t* lock) {
+    atomic_init(&lock->state, 0u);
+    atomic_init(&lock->writer_notify, 0u);
+}
+
+static inline void vela__rt__safelock_destroy(vela__rt__safelock_t* lock) {
+    (void)lock;
+}
+
+static inline void vela__rt__safelock_close(int64_t handle) {
+    vela__rt__safelock_destroy((vela__rt__safelock_t*)(uintptr_t)handle);
+}
+
+static inline bool vela__rt__safelock_is_poisoned(vela__rt__safelock_t* lock) {
+    return (atomic_load_explicit(&lock->state, memory_order_acquire) & VELA__RT__RW_POISONED) != 0u;
+}
+
+static inline void vela__rt__safelock_wake_waiters(vela__rt__safelock_t* lk) {
+    uint32_t s = atomic_load_explicit(&lk->state, memory_order_relaxed);
+    for (;;) {
+        uint32_t wait_bits = s & (VELA__RT__RW_WRITERS_WAITING | VELA__RT__RW_READERS_WAITING);
+        if (wait_bits == 0u || (s & VELA__RT__RW_READ_MASK) != 0u) {
+            return;
+        }
+        if (atomic_compare_exchange_weak_explicit(
+                &lk->state, &s, s & ~wait_bits,
+                memory_order_acq_rel, memory_order_relaxed)) {
+            atomic_thread_fence(memory_order_seq_cst);
+            if ((wait_bits & VELA__RT__RW_WRITERS_WAITING) != 0u) {
+                atomic_fetch_add_explicit(&lk->writer_notify, 1u, memory_order_release);
+                (void)syscall(
+                    SYS_futex, (uint32_t*)&lk->writer_notify,
+                    FUTEX_WAKE_PRIVATE, 0x7fffffff, NULL, NULL, 0
+                );
+            }
+            if ((wait_bits & VELA__RT__RW_READERS_WAITING) != 0u) {
+                (void)syscall(
+                    SYS_futex, (uint32_t*)&lk->state,
+                    FUTEX_WAKE_PRIVATE, 0x7fffffff, NULL, NULL, 0
+                );
+            }
             return;
         }
     }
 }
+
+static inline vela__rt__lock_err_t vela__rt__safelock_futex_wait(
+    _Atomic uint32_t* word,
+    uint32_t expected,
+    bool has_timeout,
+    const struct timespec* deadline,
+    bool check_cancel
+) {
+    if (!has_timeout && !check_cancel) {
+        (void)syscall(
+            SYS_futex, (uint32_t*)word, FUTEX_WAIT_PRIVATE, (int)expected, NULL, NULL, 0
+        );
+        return VELA__RT__LOCK_OK;
+    }
+    struct timespec step;
+    const struct timespec* wait_until = deadline;
+    if (check_cancel) {
+        struct timespec now;
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        if (has_timeout && (now.tv_sec > deadline->tv_sec
+            || (now.tv_sec == deadline->tv_sec && now.tv_nsec >= deadline->tv_nsec))) {
+            return VELA__RT__LOCK_TIMED_OUT;
+        }
+        step = now;
+        step.tv_nsec += 10000000L;
+        if (step.tv_nsec >= 1000000000L) {
+            step.tv_sec += 1;
+            step.tv_nsec -= 1000000000L;
+        }
+        if (has_timeout && (step.tv_sec > deadline->tv_sec
+            || (step.tv_sec == deadline->tv_sec && step.tv_nsec > deadline->tv_nsec))) {
+            step = *deadline;
+        }
+        wait_until = &step;
+    }
+    long rc = syscall(
+        SYS_futex, (uint32_t*)word, FUTEX_WAIT_BITSET_PRIVATE, (int)expected,
+        wait_until, NULL, (uint32_t)FUTEX_BITSET_MATCH_ANY
+    );
+    if (rc == -1 && errno == ETIMEDOUT) {
+        if (!check_cancel) {
+            return VELA__RT__LOCK_TIMED_OUT;
+        }
+        if (has_timeout) {
+            struct timespec now;
+            clock_gettime(CLOCK_MONOTONIC, &now);
+            if (now.tv_sec > deadline->tv_sec
+                || (now.tv_sec == deadline->tv_sec && now.tv_nsec >= deadline->tv_nsec)) {
+                return VELA__RT__LOCK_TIMED_OUT;
+            }
+        }
+    }
+    return VELA__RT__LOCK_OK;
+}
+
+static inline vela__rt__lock_err_t vela__rt__safelock_rdlock_slow(
+    vela__rt__safelock_t* lk,
+    bool reentrant_read,
+    bool has_timeout,
+    const struct timespec* deadline,
+    bool check_cancel
+) {
+    uint32_t spins = 0;
+    uint32_t s = atomic_load_explicit(&lk->state, memory_order_relaxed);
+    for (;;) {
+        if ((s & VELA__RT__RW_POISONED) != 0u) {
+            return VELA__RT__LOCK_POISONED;
+        }
+        if (check_cancel && vela__rt__commit_is_cancelled()) {
+            return VELA__RT__LOCK_CANCELLED;
+        }
+        bool can_read = (s & VELA__RT__RW_READ_MASK) < VELA__RT__RW_MAX_READERS
+            && (reentrant_read || (s & VELA__RT__RW_WRITERS_WAITING) == 0u);
+        if (can_read) {
+            if (atomic_compare_exchange_weak_explicit(
+                    &lk->state, &s, s + 1u,
+                    memory_order_acquire, memory_order_relaxed)) {
+                return VELA__RT__LOCK_OK;
+            }
+            continue;
+        }
+        if (spins < 16u) {
+            spins++;
+            vela__rt__safelock_spin_pause();
+            s = atomic_load_explicit(&lk->state, memory_order_relaxed);
+            continue;
+        }
+        if ((s & VELA__RT__RW_READERS_WAITING) == 0u) {
+            if (!atomic_compare_exchange_weak_explicit(
+                    &lk->state, &s, s | VELA__RT__RW_READERS_WAITING,
+                    memory_order_relaxed, memory_order_relaxed)) {
+                continue;
+            }
+            s |= VELA__RT__RW_READERS_WAITING;
+        }
+        vela__rt__lock_err_t wait_err = vela__rt__safelock_futex_wait(
+            &lk->state, s, has_timeout, deadline, check_cancel
+        );
+        if (wait_err != VELA__RT__LOCK_OK) {
+            return wait_err;
+        }
+        s = atomic_load_explicit(&lk->state, memory_order_relaxed);
+    }
+}
+
+static inline vela__rt__lock_err_t vela__rt__safelock_wrlock_slow(
+    vela__rt__safelock_t* lk,
+    bool has_timeout,
+    const struct timespec* deadline,
+    bool check_cancel
+) {
+    uint32_t spins = 0;
+    uint32_t s = atomic_load_explicit(&lk->state, memory_order_relaxed);
+    for (;;) {
+        if ((s & VELA__RT__RW_POISONED) != 0u) {
+            return VELA__RT__LOCK_POISONED;
+        }
+        if (check_cancel && vela__rt__commit_is_cancelled()) {
+            vela__rt__safelock_wake_waiters(lk);
+            return VELA__RT__LOCK_CANCELLED;
+        }
+        if ((s & VELA__RT__RW_READ_MASK) == 0u) {
+            if (atomic_compare_exchange_weak_explicit(
+                    &lk->state, &s, s | VELA__RT__RW_WRITE_LOCKED,
+                    memory_order_acquire, memory_order_relaxed)) {
+                return VELA__RT__LOCK_OK;
+            }
+            continue;
+        }
+        if (spins < 16u) {
+            spins++;
+            vela__rt__safelock_spin_pause();
+            s = atomic_load_explicit(&lk->state, memory_order_relaxed);
+            continue;
+        }
+        if ((s & VELA__RT__RW_WRITERS_WAITING) == 0u) {
+            if (!atomic_compare_exchange_weak_explicit(
+                    &lk->state, &s, s | VELA__RT__RW_WRITERS_WAITING,
+                    memory_order_relaxed, memory_order_relaxed)) {
+                continue;
+            }
+            s |= VELA__RT__RW_WRITERS_WAITING;
+        }
+        uint32_t wn = atomic_load_explicit(&lk->writer_notify, memory_order_relaxed);
+        atomic_thread_fence(memory_order_seq_cst);
+        uint32_t s2 = atomic_load_explicit(&lk->state, memory_order_relaxed);
+        if ((s2 & VELA__RT__RW_POISONED) != 0u) {
+            return VELA__RT__LOCK_POISONED;
+        }
+        if ((s2 & VELA__RT__RW_READ_MASK) == 0u || (s2 & VELA__RT__RW_WRITERS_WAITING) == 0u) {
+            s = s2;
+            continue;
+        }
+        vela__rt__lock_err_t wait_err = vela__rt__safelock_futex_wait(
+            &lk->writer_notify, wn, has_timeout, deadline, check_cancel
+        );
+        if (wait_err != VELA__RT__LOCK_OK) {
+            vela__rt__safelock_wake_waiters(lk);
+            return wait_err;
+        }
+        s = atomic_load_explicit(&lk->state, memory_order_relaxed);
+    }
+}
+
+static inline vela__rt__lock_err_t vela__rt__safelock_try_rdlock(
+    vela__rt__safelock_t* lk,
+    bool reentrant_read
+) {
+    uint32_t s = atomic_load_explicit(&lk->state, memory_order_relaxed);
+    for (;;) {
+        if ((s & VELA__RT__RW_POISONED) != 0u) {
+            return VELA__RT__LOCK_POISONED;
+        }
+        bool can_read = (s & VELA__RT__RW_READ_MASK) < VELA__RT__RW_MAX_READERS
+            && (reentrant_read || (s & VELA__RT__RW_WRITERS_WAITING) == 0u);
+        if (!can_read) {
+            return VELA__RT__LOCK_TIMED_OUT;
+        }
+        if (atomic_compare_exchange_weak_explicit(
+                &lk->state, &s, s + 1u,
+                memory_order_acquire, memory_order_relaxed)) {
+            return VELA__RT__LOCK_OK;
+        }
+    }
+}
+
+static inline vela__rt__lock_err_t vela__rt__safelock_try_wrlock(vela__rt__safelock_t* lk) {
+    uint32_t s = atomic_load_explicit(&lk->state, memory_order_relaxed);
+    for (;;) {
+        if ((s & VELA__RT__RW_POISONED) != 0u) {
+            return VELA__RT__LOCK_POISONED;
+        }
+        if ((s & VELA__RT__RW_READ_MASK) != 0u) {
+            return VELA__RT__LOCK_TIMED_OUT;
+        }
+        if (atomic_compare_exchange_weak_explicit(
+                &lk->state, &s, s | VELA__RT__RW_WRITE_LOCKED,
+                memory_order_acquire, memory_order_relaxed)) {
+            return VELA__RT__LOCK_OK;
+        }
+    }
+}
+
+static inline vela__rt__lock_err_t vela__rt__safelock_rdlock_unbounded(
+    vela__rt__safelock_t* lk,
+    bool reentrant_read
+) {
+    uint32_t s = atomic_load_explicit(&lk->state, memory_order_relaxed);
+    uint32_t block_bits = reentrant_read
+        ? VELA__RT__RW_POISONED
+        : (VELA__RT__RW_WRITERS_WAITING | VELA__RT__RW_POISONED);
+    if ((s & block_bits) == 0u && (s & VELA__RT__RW_READ_MASK) < VELA__RT__RW_MAX_READERS) {
+        if (atomic_compare_exchange_weak_explicit(
+                &lk->state, &s, s + 1u,
+                memory_order_acquire, memory_order_relaxed)) {
+            return VELA__RT__LOCK_OK;
+        }
+    }
+    return vela__rt__safelock_rdlock_slow(lk, reentrant_read, false, NULL, false);
+}
+
+static inline vela__rt__lock_err_t vela__rt__safelock_wrlock_unbounded(vela__rt__safelock_t* lk) {
+    uint32_t expected = 0u;
+    if (atomic_compare_exchange_strong_explicit(
+            &lk->state, &expected, VELA__RT__RW_WRITE_LOCKED,
+            memory_order_acquire, memory_order_relaxed)) {
+        return VELA__RT__LOCK_OK;
+    }
+    return vela__rt__safelock_wrlock_slow(lk, false, NULL, false);
+}
+
+static inline void vela__rt__safelock_unlock_read(vela__rt__safelock_t* lk) {
+    uint32_t prev = atomic_fetch_sub_explicit(&lk->state, 1u, memory_order_release);
+    if ((prev & VELA__RT__RW_READ_MASK) == 1u
+        && (prev & (VELA__RT__RW_WRITERS_WAITING | VELA__RT__RW_READERS_WAITING)) != 0u) {
+        vela__rt__safelock_wake_waiters(lk);
+    }
+}
+
+static inline void vela__rt__safelock_unlock_write(vela__rt__safelock_t* lk) {
+    uint32_t prev = VELA__RT__RW_WRITE_LOCKED;
+    if (atomic_compare_exchange_strong_explicit(
+            &lk->state, &prev, 0u,
+            memory_order_release, memory_order_relaxed)) {
+        return;
+    }
+    for (;;) {
+        uint32_t wait_bits = prev & (VELA__RT__RW_WRITERS_WAITING | VELA__RT__RW_READERS_WAITING);
+        uint32_t next = prev & ~(VELA__RT__RW_WRITE_LOCKED | wait_bits);
+        if (atomic_compare_exchange_weak_explicit(
+                &lk->state, &prev, next,
+                memory_order_release, memory_order_relaxed)) {
+            if (wait_bits != 0u) {
+                atomic_thread_fence(memory_order_seq_cst);
+                if ((wait_bits & VELA__RT__RW_WRITERS_WAITING) != 0u) {
+                    atomic_fetch_add_explicit(&lk->writer_notify, 1u, memory_order_release);
+                    (void)syscall(
+                        SYS_futex, (uint32_t*)&lk->writer_notify,
+                        FUTEX_WAKE_PRIVATE, 0x7fffffff, NULL, NULL, 0
+                    );
+                }
+                if ((wait_bits & VELA__RT__RW_READERS_WAITING) != 0u) {
+                    (void)syscall(
+                        SYS_futex, (uint32_t*)&lk->state,
+                        FUTEX_WAKE_PRIVATE, 0x7fffffff, NULL, NULL, 0
+                    );
+                }
+            }
+            return;
+        }
+    }
+}
+
+static inline void vela__rt__safelock_unlock(vela__rt__safelock_t* lk, bool write) {
+    if (write) {
+        vela__rt__safelock_unlock_write(lk);
+    } else {
+        vela__rt__safelock_unlock_read(lk);
+    }
+}
+
+#else
 
 static inline void vela__rt__safelock_init(vela__rt__safelock_t* lock) {
     if (pthread_rwlock_init(&lock->rw, NULL) != 0) {
@@ -927,6 +1339,10 @@ static inline void vela__rt__safelock_destroy(vela__rt__safelock_t* lock) {
 
 static inline void vela__rt__safelock_close(int64_t handle) {
     vela__rt__safelock_destroy((vela__rt__safelock_t*)(uintptr_t)handle);
+}
+
+static inline bool vela__rt__safelock_is_poisoned(vela__rt__safelock_t* lock) {
+    return atomic_load_explicit(&lock->poisoned, memory_order_acquire);
 }
 
 static inline int vela__rt__rwlock_timedlock(
@@ -965,15 +1381,167 @@ static inline int vela__rt__rwlock_timedlock(
 #endif
 }
 
+static inline vela__rt__lock_err_t vela__rt__safelock_rdlock_unbounded(
+    vela__rt__safelock_t* lk,
+    bool reentrant_read
+) {
+    (void)reentrant_read;
+    if (atomic_load_explicit(&lk->poisoned, memory_order_acquire)) {
+        return VELA__RT__LOCK_POISONED;
+    }
+    return pthread_rwlock_rdlock(&lk->rw) == 0 ? VELA__RT__LOCK_OK : VELA__RT__LOCK_POISONED;
+}
+
+static inline vela__rt__lock_err_t vela__rt__safelock_wrlock_unbounded(vela__rt__safelock_t* lk) {
+    if (atomic_load_explicit(&lk->poisoned, memory_order_acquire)) {
+        return VELA__RT__LOCK_POISONED;
+    }
+    return pthread_rwlock_wrlock(&lk->rw) == 0 ? VELA__RT__LOCK_OK : VELA__RT__LOCK_POISONED;
+}
+
+static inline void vela__rt__safelock_unlock_read(vela__rt__safelock_t* lk) {
+    (void)pthread_rwlock_unlock(&lk->rw);
+}
+
+static inline void vela__rt__safelock_unlock_write(vela__rt__safelock_t* lk) {
+    (void)pthread_rwlock_unlock(&lk->rw);
+}
+
+static inline void vela__rt__safelock_unlock(vela__rt__safelock_t* lk, bool write) {
+    (void)write;
+    (void)pthread_rwlock_unlock(&lk->rw);
+}
+
+#endif
+
 static inline void vela__rt__safeblock_leave(const vela__rt__safelock_req_t* reqs, size_t count) {
+    vela__rt__held_locks_t* h = vela__rt__held_locks();
     for (size_t i = count; i > 0; i--) {
         if (!reqs[i - 1].acquired || reqs[i - 1].lock == NULL) {
             continue;
         }
         vela__rt__safelock_t* lk = reqs[i - 1].lock;
-        vela__rt__thread_remove_lock(lk);
-        (void)pthread_rwlock_unlock(&lk->rw);
+        bool was_write = vela__rt__thread_remove_lock_in(h, lk);
+        vela__rt__safelock_unlock(lk, was_write);
     }
+}
+
+/* Specialized non-fallible, non-region single-lock fast path (S1 + S3). */
+static inline vela__rt__lock_err_t vela__rt__safeblock_enter_1(
+    vela__rt__safelock_t* lk,
+    bool write
+) {
+    vela__rt__held_locks_t* h = vela__rt__held_locks();
+    bool reentrant_read = false;
+    if (h->len > 0) {
+        bool held_write = false;
+        bool held_region = false;
+        if (vela__rt__thread_lock_state_in(h, lk, &held_write, &held_region)) {
+            if (held_write || write) {
+                return VELA__RT__LOCK_POISONED;
+            }
+            reentrant_read = true;
+        }
+    }
+    vela__rt__lock_err_t err = write
+        ? vela__rt__safelock_wrlock_unbounded(lk)
+        : vela__rt__safelock_rdlock_unbounded(lk, reentrant_read);
+    if (err != VELA__RT__LOCK_OK) {
+        return err;
+    }
+    vela__rt__thread_push_lock_in(h, lk, write, false);
+    return VELA__RT__LOCK_OK;
+}
+
+static inline void vela__rt__safeblock_leave_1(vela__rt__safelock_t* lk, bool write) {
+    vela__rt__held_locks_t* h = vela__rt__held_locks();
+    (void)vela__rt__thread_remove_lock_in(h, lk);
+    vela__rt__safelock_unlock(lk, write);
+}
+
+/* Specialized non-fallible, non-region dual-lock fast path (S1 + S3).
+   Orders two addresses once and deduplicates identical locks with read->write promotion. */
+static inline vela__rt__lock_err_t vela__rt__safeblock_enter_2(
+    vela__rt__safelock_t* lk_a,
+    bool write_a,
+    vela__rt__safelock_t* lk_b,
+    bool write_b,
+    vela__rt__safelock_t** out_1,
+    vela__rt__safelock_t** out_2
+) {
+    vela__rt__safelock_t* first;
+    vela__rt__safelock_t* second;
+    bool w1;
+    bool w2;
+    if (lk_a == lk_b) {
+        first = lk_a;
+        w1 = write_a || write_b;
+        second = NULL;
+        w2 = false;
+    } else if ((uintptr_t)lk_a < (uintptr_t)lk_b) {
+        first = lk_a;
+        w1 = write_a;
+        second = lk_b;
+        w2 = write_b;
+    } else {
+        first = lk_b;
+        w1 = write_b;
+        second = lk_a;
+        w2 = write_a;
+    }
+    vela__rt__held_locks_t* h = vela__rt__held_locks();
+    bool reentrant_1 = false;
+    bool reentrant_2 = false;
+    if (h->len > 0) {
+        bool hw = false;
+        bool hr = false;
+        if (vela__rt__thread_lock_state_in(h, first, &hw, &hr)) {
+            if (hw || w1) {
+                return VELA__RT__LOCK_POISONED;
+            }
+            reentrant_1 = true;
+        }
+        if (second != NULL && vela__rt__thread_lock_state_in(h, second, &hw, &hr)) {
+            if (hw || w2) {
+                return VELA__RT__LOCK_POISONED;
+            }
+            reentrant_2 = true;
+        }
+    }
+    vela__rt__lock_err_t err = w1
+        ? vela__rt__safelock_wrlock_unbounded(first)
+        : vela__rt__safelock_rdlock_unbounded(first, reentrant_1);
+    if (err != VELA__RT__LOCK_OK) {
+        return err;
+    }
+    vela__rt__thread_push_lock_in(h, first, w1, false);
+    if (second != NULL) {
+        err = w2
+            ? vela__rt__safelock_wrlock_unbounded(second)
+            : vela__rt__safelock_rdlock_unbounded(second, reentrant_2);
+        if (err != VELA__RT__LOCK_OK) {
+            (void)vela__rt__thread_remove_lock_in(h, first);
+            vela__rt__safelock_unlock(first, w1);
+            return err;
+        }
+        vela__rt__thread_push_lock_in(h, second, w2, false);
+    }
+    *out_1 = first;
+    *out_2 = second;
+    return VELA__RT__LOCK_OK;
+}
+
+static inline void vela__rt__safeblock_leave_2(
+    vela__rt__safelock_t* lk1,
+    vela__rt__safelock_t* lk2
+) {
+    vela__rt__held_locks_t* h = vela__rt__held_locks();
+    if (lk2 != NULL) {
+        bool w2 = vela__rt__thread_remove_lock_in(h, lk2);
+        vela__rt__safelock_unlock(lk2, w2);
+    }
+    bool w1 = vela__rt__thread_remove_lock_in(h, lk1);
+    vela__rt__safelock_unlock(lk1, w1);
 }
 
 static inline vela__rt__lock_err_t vela__rt__safeblock_enter(
@@ -1031,7 +1599,11 @@ static inline vela__rt__lock_err_t vela__rt__safeblock_enter(
 
     struct timespec deadline;
     if (has_timeout && clamped_ms > 0) {
+#if VELA_RT_HAVE_FUTEX_RWLOCK
+        clock_gettime(CLOCK_MONOTONIC, &deadline);
+#else
         clock_gettime(CLOCK_REALTIME, &deadline);
+#endif
         int64_t add_sec = clamped_ms / 1000;
         int64_t add_nsec = (clamped_ms % 1000) * INT64_C(1000000);
         deadline.tv_sec += (time_t)add_sec;
@@ -1042,19 +1614,21 @@ static inline vela__rt__lock_err_t vela__rt__safeblock_enter(
         }
     }
 
+    vela__rt__held_locks_t* h = vela__rt__held_locks();
     for (size_t i = 0; i < unique; i++) {
         vela__rt__safelock_t* lk = reqs[i].lock;
         if (check_cancel && vela__rt__commit_is_cancelled()) {
             vela__rt__safeblock_leave(reqs, i);
             return VELA__RT__LOCK_CANCELLED;
         }
-        if (atomic_load_explicit(&lk->poisoned, memory_order_acquire)) {
+        if (vela__rt__safelock_is_poisoned(lk)) {
             vela__rt__safeblock_leave(reqs, i);
             return VELA__RT__LOCK_POISONED;
         }
         bool held_write = false;
         bool held_region = false;
-        if (vela__rt__thread_lock_state(lk, &held_write, &held_region)) {
+        bool reentrant_read = false;
+        if (h->len > 0 && vela__rt__thread_lock_state_in(h, lk, &held_write, &held_region)) {
             if (reqs[i].is_region && held_region) {
                 continue;
             }
@@ -1062,7 +1636,29 @@ static inline vela__rt__lock_err_t vela__rt__safeblock_enter(
                 vela__rt__safeblock_leave(reqs, i);
                 return VELA__RT__LOCK_POISONED;
             }
+            reentrant_read = true;
         }
+#if VELA_RT_HAVE_FUTEX_RWLOCK
+        vela__rt__lock_err_t lock_err;
+        if (has_timeout && clamped_ms <= 0) {
+            lock_err = reqs[i].write
+                ? vela__rt__safelock_try_wrlock(lk)
+                : vela__rt__safelock_try_rdlock(lk, reentrant_read);
+        } else if (!has_timeout && !check_cancel) {
+            lock_err = reqs[i].write
+                ? vela__rt__safelock_wrlock_unbounded(lk)
+                : vela__rt__safelock_rdlock_unbounded(lk, reentrant_read);
+        } else {
+            lock_err = reqs[i].write
+                ? vela__rt__safelock_wrlock_slow(lk, has_timeout, &deadline, check_cancel)
+                : vela__rt__safelock_rdlock_slow(lk, reentrant_read, has_timeout, &deadline, check_cancel);
+        }
+        if (lock_err != VELA__RT__LOCK_OK) {
+            vela__rt__safeblock_leave(reqs, i);
+            return lock_err;
+        }
+#else
+        (void)reentrant_read;
         int rc;
         if (has_timeout && clamped_ms <= 0) {
             rc = reqs[i].write ? pthread_rwlock_trywrlock(&lk->rw) : pthread_rwlock_tryrdlock(&lk->rw);
@@ -1110,7 +1706,8 @@ static inline vela__rt__lock_err_t vela__rt__safeblock_enter(
             }
             return VELA__RT__LOCK_POISONED;
         }
-        vela__rt__thread_push_lock(lk, reqs[i].write, reqs[i].is_region);
+#endif
+        vela__rt__thread_push_lock_in(h, lk, reqs[i].write, reqs[i].is_region);
         reqs[i].acquired = true;
     }
     return VELA__RT__LOCK_OK;
