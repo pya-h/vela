@@ -838,32 +838,404 @@
     }
     #vela-back-top.visible { opacity: 1; pointer-events: auto; }
     #vela-back-top:hover { transform: translateY(-2px); border-color: var(--accent); color: var(--accent); }
+  
+    /* === Vela Responsive Navigation v2 === */
+    header {
+      position: relative;
+      z-index: 60;
+    }
+    header .tagline + nav.top-nav {
+      margin: 1.55rem auto 0;
+    }
+    nav.top-nav {
+      position: relative;
+      z-index: 60;
+      display: flex;
+      flex-wrap: nowrap;
+      align-items: center;
+      justify-content: flex-start;
+      gap: 0.35rem;
+      width: 100%;
+      max-width: 1140px;
+      margin: 0.5rem auto 1.65rem;
+      padding: 0.42rem 0.55rem;
+      background: rgba(15, 23, 42, 0.78);
+      border: 1px solid rgba(51, 65, 85, 0.82);
+      border-radius: 999px;
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      box-shadow: 0 8px 24px rgba(2, 6, 23, 0.28);
+      text-align: left;
+    }
+    nav.top-nav.vela-nav-ready {
+      overflow: visible;
+    }
+    nav.top-nav:not(.vela-nav-ready) {
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    nav.top-nav:not(.vela-nav-ready)::-webkit-scrollbar {
+      display: none;
+    }
+    nav.top-nav a {
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .vela-nav-rail-wrap {
+      position: relative;
+      display: flex;
+      align-items: center;
+      flex: 1 1 auto;
+      min-width: 0;
+      gap: 0.2rem;
+    }
+    .vela-nav-rail {
+      display: flex;
+      flex-wrap: nowrap;
+      align-items: center;
+      gap: 0.28rem 0.42rem;
+      flex: 1 1 auto;
+      min-width: 0;
+      overflow-x: auto;
+      overflow-y: hidden;
+      scrollbar-width: none;
+      -ms-overflow-style: none;
+      scroll-snap-type: x proximity;
+      padding: 0.1rem 0.2rem;
+      -webkit-overflow-scrolling: touch;
+    }
+    .vela-nav-rail::-webkit-scrollbar {
+      display: none;
+    }
+    .vela-nav-rail.fade-left {
+      -webkit-mask-image: linear-gradient(to right, transparent 0, #000 24px, #000 100%);
+      mask-image: linear-gradient(to right, transparent 0, #000 24px, #000 100%);
+    }
+    .vela-nav-rail.fade-right {
+      -webkit-mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 24px), transparent 100%);
+      mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 24px), transparent 100%);
+    }
+    .vela-nav-rail.fade-left.fade-right {
+      -webkit-mask-image: linear-gradient(to right, transparent 0, #000 24px, #000 calc(100% - 24px), transparent 100%);
+      mask-image: linear-gradient(to right, transparent 0, #000 24px, #000 calc(100% - 24px), transparent 100%);
+    }
+    .vela-nav-rail a {
+      scroll-snap-align: center;
+      color: var(--muted, #94a3b8);
+      text-decoration: none;
+      font-size: 0.85rem;
+      font-weight: 500;
+      padding: 0.3rem 0.66rem;
+      border-radius: 999px;
+      white-space: nowrap;
+      flex-shrink: 0;
+      transition: color 0.15s ease, background 0.15s ease, transform 0.15s ease;
+    }
+    .vela-nav-rail a:hover,
+    .vela-nav-rail a.active,
+    .vela-nav-rail a[aria-current="page"] {
+      color: var(--accent, #38bdf8);
+      background: rgba(56, 189, 248, 0.16);
+    }
+    .vela-nav-rail a.active,
+    .vela-nav-rail a[aria-current="page"] {
+      font-weight: 600;
+      box-shadow: inset 0 0 0 1px rgba(56, 189, 248, 0.35);
+    }
+    .vela-nav-arrow {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: 26px;
+      height: 26px;
+      flex-shrink: 0;
+      border-radius: 999px;
+      border: 1px solid rgba(51, 65, 85, 0.85);
+      background: rgba(30, 41, 59, 0.78);
+      color: var(--fg, #f8fafc);
+      font-size: 0.95rem;
+      line-height: 1;
+      cursor: pointer;
+      padding: 0;
+      transition: opacity 0.15s ease, border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
+    }
+    .vela-nav-arrow:hover {
+      border-color: var(--accent, #38bdf8);
+      color: var(--accent, #38bdf8);
+      background: rgba(56, 189, 248, 0.14);
+    }
+    .vela-nav-arrow.hidden {
+      opacity: 0.25;
+      pointer-events: none;
+    }
+    .vela-nav-controls {
+      display: flex;
+      align-items: center;
+      gap: 0.38rem;
+      flex-shrink: 0;
+      padding-left: 0.38rem;
+      border-left: 1px solid rgba(51, 65, 85, 0.85);
+    }
+    .vela-nav-meta {
+      display: none;
+      font-size: 0.78rem;
+      font-weight: 600;
+      color: var(--muted, #94a3b8);
+      letter-spacing: 0.03em;
+      text-transform: uppercase;
+    }
+    .vela-nav-all-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      padding: 0.32rem 0.72rem;
+      border-radius: 999px;
+      border: 1px solid rgba(56, 189, 248, 0.32);
+      background: rgba(56, 189, 248, 0.12);
+      color: var(--fg, #f8fafc);
+      font-family: inherit;
+      font-size: 0.8rem;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+    }
+    .vela-nav-all-btn:hover,
+    .vela-nav-all-btn[aria-expanded="true"] {
+      background: rgba(56, 189, 248, 0.22);
+      border-color: var(--accent, #38bdf8);
+      color: var(--accent, #38bdf8);
+    }
+    .vela-nav-all-btn .caret {
+      font-size: 0.7rem;
+      transition: transform 0.18s ease;
+    }
+    .vela-nav-all-btn[aria-expanded="true"] .caret {
+      transform: rotate(180deg);
+    }
+    .vela-nav-switch {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px;
+      border-radius: 999px;
+      background: rgba(11, 15, 25, 0.75);
+      border: 1px solid rgba(51, 65, 85, 0.85);
+    }
+    .vela-nav-switch button {
+      border: 0;
+      background: transparent;
+      color: var(--muted, #94a3b8);
+      font-family: inherit;
+      font-size: 0.75rem;
+      font-weight: 600;
+      padding: 0.22rem 0.56rem;
+      border-radius: 999px;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 0.15s ease, color 0.15s ease;
+    }
+    .vela-nav-switch button:hover {
+      color: var(--fg, #f8fafc);
+    }
+    .vela-nav-switch button[aria-pressed="true"] {
+      background: rgba(56, 189, 248, 0.2);
+      color: var(--accent, #38bdf8);
+      box-shadow: inset 0 0 0 1px rgba(56, 189, 248, 0.35);
+    }
+    .vela-nav-popover {
+      position: absolute;
+      top: calc(100% + 0.55rem);
+      left: 0;
+      right: 0;
+      z-index: 100;
+      display: none;
+      padding: 1.05rem 1.15rem;
+      background: rgba(15, 23, 42, 0.96);
+      border: 1px solid rgba(56, 189, 248, 0.34);
+      border-radius: 16px;
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      box-shadow: 0 22px 50px rgba(2, 6, 23, 0.68);
+      text-align: left;
+    }
+    .vela-nav-popover.open {
+      display: block;
+    }
+    .vela-nav-pop-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 0.95rem 1.1rem;
+    }
+    .vela-nav-pop-group h5 {
+      margin: 0 0 0.45rem;
+      padding-bottom: 0.3rem;
+      border-bottom: 1px solid rgba(51, 65, 85, 0.75);
+      font-size: 0.74rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--accent, #38bdf8);
+    }
+    .vela-nav-pop-links {
+      display: flex;
+      flex-direction: column;
+      gap: 0.2rem;
+    }
+    .vela-nav-pop-links a {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0.32rem 0.58rem;
+      border-radius: 8px;
+      color: var(--muted, #94a3b8);
+      text-decoration: none;
+      font-size: 0.85rem;
+      font-weight: 500;
+      white-space: normal;
+      transition: background 0.14s ease, color 0.14s ease;
+    }
+    .vela-nav-pop-links a:hover {
+      background: rgba(56, 189, 248, 0.12);
+      color: var(--fg, #f8fafc);
+    }
+    .vela-nav-pop-links a.active {
+      background: rgba(56, 189, 248, 0.18);
+      color: var(--accent, #38bdf8);
+      font-weight: 600;
+    }
+    .vela-nav-pop-links a.active::after {
+      content: "●";
+      font-size: 0.55rem;
+      color: var(--accent-3, #34d399);
+    }
+    /* Desktop Expanded Mode */
+    @media (min-width: 769px) {
+      nav.top-nav[data-nav-mode="expanded"] {
+        flex-direction: column;
+        align-items: stretch;
+        border-radius: 18px;
+        padding: 0.65rem 0.85rem 0.75rem;
+        gap: 0.52rem;
+      }
+      nav.top-nav[data-nav-mode="expanded"] .vela-nav-controls {
+        order: -1;
+        justify-content: space-between;
+        border-left: 0;
+        padding-left: 0;
+        padding-bottom: 0.45rem;
+        border-bottom: 1px solid rgba(51, 65, 85, 0.7);
+      }
+      nav.top-nav[data-nav-mode="expanded"] .vela-nav-meta {
+        display: inline-block;
+      }
+      nav.top-nav[data-nav-mode="expanded"] .vela-nav-controls-right {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.4rem;
+      }
+      nav.top-nav[data-nav-mode="expanded"] .vela-nav-arrow {
+        display: none;
+      }
+      nav.top-nav[data-nav-mode="expanded"] .vela-nav-rail {
+        flex-wrap: wrap;
+        justify-content: center;
+        overflow: visible;
+        -webkit-mask-image: none;
+        mask-image: none;
+        gap: 0.34rem 0.48rem;
+      }
+    }
+    .vela-nav-controls-right {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.38rem;
+    }
+    /* Tablet & Smartphone Responsive Design */
+    @media (max-width: 900px) {
+      .vela-nav-pop-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+    }
+    @media (max-width: 768px) {
+      nav.top-nav {
+        padding: 0.34rem 0.42rem;
+        border-radius: 14px;
+        gap: 0.25rem;
+      }
+      .vela-nav-arrow,
+      .vela-nav-switch,
+      .vela-nav-meta {
+        display: none !important;
+      }
+      .vela-nav-controls {
+        padding-left: 0.32rem;
+      }
+      .vela-nav-rail a {
+        font-size: 0.82rem;
+        padding: 0.28rem 0.56rem;
+      }
+      .vela-nav-all-btn {
+        font-size: 0.78rem;
+        padding: 0.28rem 0.6rem;
+      }
+      .vela-nav-popover {
+        max-height: 70vh;
+        overflow-y: auto;
+        padding: 0.85rem 0.9rem;
+      }
+    }
+    @media (max-width: 480px) {
+      .vela-nav-pop-grid {
+        grid-template-columns: 1fr;
+        gap: 0.75rem;
+      }
+      .vela-nav-pop-links {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 0.2rem 0.35rem;
+      }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .vela-nav-rail {
+        scroll-behavior: auto;
+      }
+      .vela-nav-all-btn .caret,
+      .vela-nav-rail a,
+      .vela-nav-arrow,
+      .vela-nav-switch button {
+        transition: none !important;
+      }
+    }
+    /* === End Vela Responsive Navigation v2 === */
   </style>
 </head>
 <body>
 
   <header>
     <nav class="top-nav" aria-label="Vela documentation">
-      <a href="vela.html">Guide</a>
-      <a href="regions.html">Regions</a>
-      <a href="safety.html">Safety</a>
-      <a href="channels.html">Channels</a>
-      <a href="channel-lifecycle.html">Lifecycle</a>
-      <a href="actors.html">Actors</a>
-      <a href="events.html">Events</a>
-      <a href="concurrency.html">Concurrency</a>
-      <a href="commitment.html">Commitments</a>
-      <a href="safeblocks.html">SafeBlocks</a>
-      <a href="std.html">Library</a>
-      <a href="web.html">Web</a>
-      <a href="gui.html">GUI</a>
-      <a href="ide.html">Studio</a>
-      <a href="comparison.html">Comparison</a>
-      <a href="benchmarks.html" class="active" aria-current="page">Benchmarks</a>
-      <a href="future.html">Future</a>
-      <a href="tricks.html">Tricks</a>
-      <a href="maywaste.html">May Waste</a>
-      <a href="review.html">Review</a>
+      <a href="vela.html" data-group="Core &amp; Memory">Guide</a>
+      <a href="regions.html" data-group="Core &amp; Memory">Regions</a>
+      <a href="safety.html" data-group="Core &amp; Memory">Safety</a>
+      <a href="smart-pointers.html" data-group="Core &amp; Memory">Smart Pointers</a>
+      <a href="pools.html" data-group="Core &amp; Memory">Pools</a>
+      <a href="channels.html" data-group="Concurrency &amp; Events">Channels</a>
+      <a href="channel-lifecycle.html" data-group="Concurrency &amp; Events">Lifecycle</a>
+      <a href="actors.html" data-group="Concurrency &amp; Events">Actors</a>
+      <a href="events.html" data-group="Concurrency &amp; Events">Events</a>
+      <a href="concurrency.html" data-group="Concurrency &amp; Events">Concurrency</a>
+      <a href="commitment.html" data-group="Concurrency &amp; Events">Commitments</a>
+      <a href="safeblocks.html" data-group="Concurrency &amp; Events">SafeBlocks</a>
+      <a href="safeblocks-archive.html" data-group="Concurrency &amp; Events">SafeBlocks Archive</a>
+      <a href="std.html" data-group="Libraries &amp; Tooling">Library</a>
+      <a href="web.html" data-group="Libraries &amp; Tooling">Web</a>
+      <a href="gui.html" data-group="Libraries &amp; Tooling">GUI</a>
+      <a href="ide.html" data-group="Libraries &amp; Tooling">Studio</a>
+      <a href="comparison.html" data-group="Analysis &amp; Roadmap">Comparison</a>
+      <a href="benchmarks.html" data-group="Analysis &amp; Roadmap" class="active" aria-current="page">Benchmarks</a>
+      <a href="future.html" data-group="Analysis &amp; Roadmap">Future</a>
+      <a href="tricks.html" data-group="Analysis &amp; Roadmap">Tricks</a>
+      <a href="maywaste.html" data-group="Analysis &amp; Roadmap">May Waste</a>
+      <a href="review.html" data-group="Analysis &amp; Roadmap">Review</a>
     </nav>
     <h1>Vela Benchmarks &amp; Engineering Roadmap</h1>
     <p class="tagline">
@@ -2093,6 +2465,200 @@ double* vela__place__23 = &amp;(*vela__at__slice__float(
       window.addEventListener('scroll', updateScroll, { passive: true });
       btn.addEventListener('click', () => window.scrollTo({ top: 0, behavior: 'smooth' }));
       updateScroll();
+    })();
+  </script>
+  <script id="vela-nav-script">
+    (function () {
+      const nav = document.querySelector('nav.top-nav');
+      if (!nav || nav.dataset.velaNavInit) return;
+      nav.dataset.velaNavInit = '1';
+
+      const origLinks = Array.from(nav.querySelectorAll('a'));
+      if (!origLinks.length) return;
+
+      const STORAGE_KEY = 'vela-nav-mode';
+      let savedMode = 'compact';
+      try {
+        const stored = window.localStorage.getItem(STORAGE_KEY);
+        if (stored === 'expanded' || stored === 'compact') savedMode = stored;
+      } catch (_) {}
+
+      const railWrap = document.createElement('div');
+      railWrap.className = 'vela-nav-rail-wrap';
+
+      const prevBtn = document.createElement('button');
+      prevBtn.type = 'button';
+      prevBtn.className = 'vela-nav-arrow prev';
+      prevBtn.setAttribute('aria-label', 'Scroll navigation left');
+      prevBtn.innerHTML = '&#8249;';
+
+      const rail = document.createElement('div');
+      rail.className = 'vela-nav-rail';
+      origLinks.forEach((a) => rail.appendChild(a));
+
+      const nextBtn = document.createElement('button');
+      nextBtn.type = 'button';
+      nextBtn.className = 'vela-nav-arrow next';
+      nextBtn.setAttribute('aria-label', 'Scroll navigation right');
+      nextBtn.innerHTML = '&#8250;';
+
+      railWrap.appendChild(prevBtn);
+      railWrap.appendChild(rail);
+      railWrap.appendChild(nextBtn);
+
+      const controls = document.createElement('div');
+      controls.className = 'vela-nav-controls';
+
+      const meta = document.createElement('span');
+      meta.className = 'vela-nav-meta';
+      meta.textContent = 'Vela Docs · ' + origLinks.length + ' pages';
+
+      const controlsRight = document.createElement('div');
+      controlsRight.className = 'vela-nav-controls-right';
+
+      const allBtn = document.createElement('button');
+      allBtn.type = 'button';
+      allBtn.className = 'vela-nav-all-btn';
+      allBtn.setAttribute('aria-expanded', 'false');
+      allBtn.setAttribute('aria-controls', 'vela-nav-popover');
+      allBtn.innerHTML = '<span>All ' + origLinks.length + '</span><span class="caret" aria-hidden="true">&#9662;</span>';
+
+      const modeSwitch = document.createElement('div');
+      modeSwitch.className = 'vela-nav-switch';
+      modeSwitch.setAttribute('role', 'group');
+      modeSwitch.setAttribute('aria-label', 'Navigation bar mode');
+
+      const compactBtn = document.createElement('button');
+      compactBtn.type = 'button';
+      compactBtn.textContent = 'Compact';
+      compactBtn.dataset.mode = 'compact';
+
+      const expandedBtn = document.createElement('button');
+      expandedBtn.type = 'button';
+      expandedBtn.textContent = 'Expanded';
+      expandedBtn.dataset.mode = 'expanded';
+
+      modeSwitch.appendChild(compactBtn);
+      modeSwitch.appendChild(expandedBtn);
+
+      controlsRight.appendChild(allBtn);
+      controlsRight.appendChild(modeSwitch);
+      controls.appendChild(meta);
+      controls.appendChild(controlsRight);
+
+      const popover = document.createElement('div');
+      popover.id = 'vela-nav-popover';
+      popover.className = 'vela-nav-popover';
+      popover.setAttribute('role', 'region');
+      popover.setAttribute('aria-label', 'All Vela documentation pages');
+
+      const grid = document.createElement('div');
+      grid.className = 'vela-nav-pop-grid';
+
+      const groups = new Map();
+      origLinks.forEach((a) => {
+        const g = a.dataset.group || 'Documentation';
+        if (!groups.has(g)) groups.set(g, []);
+        groups.get(g).push(a);
+      });
+
+      groups.forEach((links, title) => {
+        const col = document.createElement('div');
+        col.className = 'vela-nav-pop-group';
+        const h5 = document.createElement('h5');
+        h5.textContent = title;
+        const list = document.createElement('div');
+        list.className = 'vela-nav-pop-links';
+        links.forEach((orig) => {
+          const clone = document.createElement('a');
+          clone.href = orig.getAttribute('href') || '#';
+          clone.textContent = orig.textContent;
+          if (orig.classList.contains('active') || orig.getAttribute('aria-current') === 'page') {
+            clone.className = 'active';
+            clone.setAttribute('aria-current', 'page');
+          }
+          list.appendChild(clone);
+        });
+        col.appendChild(h5);
+        col.appendChild(list);
+        grid.appendChild(col);
+      });
+      popover.appendChild(grid);
+
+      nav.textContent = '';
+      nav.appendChild(railWrap);
+      nav.appendChild(controls);
+      nav.appendChild(popover);
+      nav.classList.add('vela-nav-ready');
+
+      function updateRailHints() {
+        const maxScroll = rail.scrollWidth - rail.clientWidth;
+        const canLeft = rail.scrollLeft > 4;
+        const canRight = maxScroll - rail.scrollLeft > 4;
+        rail.classList.toggle('fade-left', canLeft);
+        rail.classList.toggle('fade-right', canRight);
+        prevBtn.classList.toggle('hidden', !canLeft);
+        nextBtn.classList.toggle('hidden', !canRight);
+      }
+
+      function centerActive() {
+        const active = rail.querySelector('a.active, a[aria-current="page"]');
+        if (!active) return;
+        const target = active.offsetLeft - (rail.clientWidth - active.offsetWidth) / 2;
+        rail.scrollLeft = Math.max(0, target);
+      }
+
+      function applyMode(mode, persist) {
+        nav.setAttribute('data-nav-mode', mode);
+        compactBtn.setAttribute('aria-pressed', mode === 'compact' ? 'true' : 'false');
+        expandedBtn.setAttribute('aria-pressed', mode === 'expanded' ? 'true' : 'false');
+        if (persist) {
+          try { window.localStorage.setItem(STORAGE_KEY, mode); } catch (_) {}
+        }
+        if (mode === 'compact') {
+          window.requestAnimationFrame(() => {
+            centerActive();
+            updateRailHints();
+          });
+        }
+      }
+
+      function setPopoverOpen(open) {
+        popover.classList.toggle('open', open);
+        allBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+      }
+
+      prevBtn.addEventListener('click', () => {
+        rail.scrollBy({ left: -260, behavior: 'smooth' });
+      });
+      nextBtn.addEventListener('click', () => {
+        rail.scrollBy({ left: 260, behavior: 'smooth' });
+      });
+      rail.addEventListener('scroll', updateRailHints, { passive: true });
+      window.addEventListener('resize', updateRailHints, { passive: true });
+
+      compactBtn.addEventListener('click', () => applyMode('compact', true));
+      expandedBtn.addEventListener('click', () => applyMode('expanded', true));
+
+      allBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        setPopoverOpen(!popover.classList.contains('open'));
+      });
+      document.addEventListener('click', (e) => {
+        if (popover.classList.contains('open') && !nav.contains(e.target)) {
+          setPopoverOpen(false);
+        }
+      });
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && popover.classList.contains('open')) {
+          setPopoverOpen(false);
+          allBtn.focus();
+        }
+      });
+
+      applyMode(savedMode, false);
+      centerActive();
+      updateRailHints();
     })();
   </script>
 </body>
