@@ -564,7 +564,7 @@ dispatch(q, <span class="keyword">own</span> Packet { id: <span class="number">1
         <li><strong>Typed Code Generation:</strong> The Vela code generator automatically synthesizes static inline helpers such as <code>vela__chan_dispatch__*</code> and <code>vela__chan_wait_and_receive__*</code> tailored to each carried type, avoiding runtime boxing or dynamic type dispatch.</li>
       </ul>
       <div class="note">
-        <strong>Channel Optimization Status (C1 + C2):</strong> The lock-free channel slot table (<code>C1</code>) and the atomic ring buffer with adaptive spin before a Linux <code>futex</code> wait (or portable pthread condvar fallback) (<code>C2</code>) are implemented in <code>runtime/vela_rt.h</code>. C3 (user-space M:N fibers) and C4 (direct <code>sudog</code> handoff) remain tracked in <a href="benchmarks.html#improvements">Benchmarks</a>. The stored capture (539.0 ms vs Go's 34.0 ms) predates C1+C2; a controlled local ring run shows ~32 ms for the same 100k token hops on a 20-CPU host.
+        <strong>Channel Optimization Status (C1 + C2):</strong> The lock-free channel slot table (<code>C1</code>) and the atomic ring buffer with adaptive spin before a Linux <code>futex</code> wait (or portable pthread condvar fallback) (<code>C2</code>) are implemented in <code>runtime/vela_rt.h</code>. C3 (user-space M:N fibers) and C4 (direct <code>sudog</code> handoff) remain tracked in <a href="benchmarks.html#improvements">Benchmarks</a>. The stored capture (539.0 ms vs Go's 34.0 ms) predates C1+C2; on a controlled 20-CPU host run, C1+C2 runs at ~31 ms vs old Vela ~308 ms and Go ~16.6 ms (2-CPU oversubscribed: ~88&ndash;102 ms vs Go ~14.6 ms).
       </div>
     </section>
   </main>

@@ -496,7 +496,7 @@
         </div>
         <div class="card" id="channel-status">
           <h3>Channel Runtime Status: C1+C2 Implemented, C3/C4 Remaining <span class="badge b-resolved">C1+C2 Done</span></h3>
-          <p>Compare against the current state: lock-free channel slot lookup (C1) and an atomic ring buffer with adaptive spin plus a Linux <code>futex</code> fast path (portable condvar fallback) are implemented, cutting the Token Ring median from ~262 ms to ~32 ms locally (stored capture ~539 ms; Go remains ~34 ms). M:N user-space fibers (C3) and direct waiter handoff (C4) remain open and are the only route to Go-tier concurrency; the execution model stays 1:1 OS threads until C3 is deliberately planned.</p>
+          <p>Compare against the current state: lock-free channel slot lookup (C1) and an atomic ring buffer with adaptive spin plus a Linux <code>futex</code> fast path (portable condvar fallback) are implemented, cutting the Token Ring median from ~308 ms to ~31 ms on a 20-CPU host (vs Go ~16.6 ms on the same host; 2-CPU oversubscribed ~88&ndash;102 ms vs Go ~14.6 ms; stored pre-C1+C2 capture: 539.0 ms vs Go 34.0 ms). M:N user-space fibers (C3) and direct waiter handoff (C4) remain open for Go-tier scaling under oversubscription; the execution model stays 1:1 OS threads until C3 is deliberately planned.</p>
         </div>
       </div>
     </section>

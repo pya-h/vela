@@ -6669,7 +6669,7 @@ static inline bool vela__rt__chan_ring_try_pop(vela__rt__chan* chan, void* out_i
         if (dif == 0) {
             if (atomic_compare_exchange_weak_explicit(
                     &chan->dequeue_pos, &pos, pos + 1,
-                    memory_order_relaxed, memory_order_relaxed)) {
+                    memory_order_seq_cst, memory_order_relaxed)) {
                 if (out_item != NULL) {
                     memcpy(out_item, chan->buffer + idx * chan->item_size, chan->item_size);
                 }
@@ -6761,6 +6761,12 @@ static inline void vela__rt__chan_after_pop(vela__rt__chan* chan) {
     vela__rt__chan_notify_space(chan, false);
 }
 
+/* Keep generation in 1..INT32_MAX so signed int64_t handles stay positive. */
+static inline uint32_t vela__rt__chan_next_gen(uint32_t g) {
+    uint32_t next = (g + 1u) & 0x7fffffffu;
+    return next == 0u ? 1u : next;
+}
+
 static inline int64_t vela__rt__chan_new(int64_t cap_in, int64_t item_size_in) {
     size_t cap = cap_in > 0 ? (size_t)cap_in : 1;
     size_t item_size = item_size_in > 0 ? (size_t)item_size_in : 1;
@@ -6822,7 +6828,9 @@ static inline int64_t vela__rt__chan_new(int64_t cap_in, int64_t item_size_in) {
     }
     vela__rt__global_chan_table.free_head = slot->next_free;
     slot->next_free = (size_t)-1;
-    uint32_t generation = atomic_load_explicit(&slot->generation, memory_order_relaxed) + 1;
+    uint32_t generation = vela__rt__chan_next_gen(
+        atomic_load_explicit(&slot->generation, memory_order_relaxed)
+    );
     atomic_store_explicit(&slot->generation, generation, memory_order_relaxed);
     chan->slot = slot;
     atomic_store_explicit(&slot->chan, chan, memory_order_release);
@@ -6857,7 +6865,7 @@ static inline void vela__rt__chan_destroy(int64_t handle) {
             } else {
                 atomic_store_explicit(&slot->chan, NULL, memory_order_release);
                 atomic_store_explicit(
-                    &slot->generation, generation + 1, memory_order_release
+                    &slot->generation, vela__rt__chan_next_gen(generation), memory_order_release
                 );
             }
         }
@@ -6926,9 +6934,13 @@ static inline int vela__rt__chan_actor_park(vela__rt__chan* chan) {
 }
 
 static inline bool vela__rt__chan_pop_drained(vela__rt__chan* chan) {
-    return !chan->is_commitment
-        && vela__rt__chan_is_closed(chan)
-        && vela__rt__chan_ring_empty(chan);
+    if (chan->is_commitment) return false;
+    if (!(atomic_load_explicit(&chan->gate, memory_order_seq_cst) & VELA__RT__CHAN_GATE_CLOSED)) {
+        return false;
+    }
+    size_t enq = atomic_load_explicit(&chan->enqueue_pos, memory_order_seq_cst);
+    size_t deq = atomic_load_explicit(&chan->dequeue_pos, memory_order_seq_cst);
+    return enq == deq;
 }
 
 #if !VELA_RT_HAVE_FUTEX
@@ -7137,7 +7149,9 @@ static inline void vela__rt__chan_close(int64_t handle) {
             sched_yield();
         }
     }
-    bool empty = vela__rt__chan_ring_empty(chan);
+    size_t enq = atomic_load_explicit(&chan->enqueue_pos, memory_order_seq_cst);
+    size_t deq = atomic_load_explicit(&chan->dequeue_pos, memory_order_seq_cst);
+    bool empty = enq == deq;
     vela__rt__chan_unpin(chan);
     if (empty) {
         vela__rt__chan_destroy(handle);
