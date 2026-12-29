@@ -844,7 +844,7 @@
 
   <header>
     <nav class="top-nav" aria-label="Vela documentation">
-      <a href="index.html">Guide</a>
+      <a href="vela.html">Guide</a>
       <a href="regions.html">Regions</a>
       <a href="safety.html">Safety</a>
       <a href="channels.html">Channels</a>
@@ -890,7 +890,7 @@
     <section id="summary">
       <h2><span class="sec-num">1</span>Executive Summary from Vela's Perspective</h2>
       <p>
-        Vela compiles readable, region-checked source code to standard ISO C11 built with <code>gcc -O3 -march=native -s</code>. Carrying <strong>zero garbage collector</strong> and <strong>zero heavy VM runtime</strong>, Vela already leads memory-lifecycle reclamation, keeps tiny binaries, and beats Go's HTTP server at a fraction of its RAM &mdash; while exhibiting several clear, fixable bottlenecks documented in <a href="../benchmarks/RESULTS.html">benchmarks/RESULTS.html</a>.
+        Vela compiles readable, region-checked source code to standard ISO C11 built with <code>gcc -O3 -march=native -s</code>. Carrying <strong>zero garbage collector</strong> and <strong>zero heavy VM runtime</strong>, Vela already leads memory-lifecycle reclamation, keeps tiny binaries, and beats Go's HTTP server at a fraction of its RAM &mdash; while exhibiting remaining clear, fixable bottlenecks documented in <a href="../benchmarks/RESULTS.html">benchmarks/RESULTS.html</a>.
       </p>
 
       <div class="kpi-row">
@@ -905,9 +905,9 @@
           <div class="kpi-sub">+74% faster than Go <code>net/http</code> in 3.3 MB RAM vs 14.2 MB</div>
         </div>
         <div class="kpi-card" style="--bar-c: var(--danger);">
-          <div class="kpi-label">Top Bottleneck: Channels</div>
+          <div class="kpi-label">Top Bottleneck: Channels (pre-C1+C2)</div>
           <div class="kpi-val" style="color:var(--danger);">539.0 ms (15.85x vs Go)</div>
-          <div class="kpi-sub">OS pthread condvar + global handle mutex on 100k token hops</div>
+          <div class="kpi-sub">Pre-C1+C2 capture; post-C1+C2 local ring ~31 ms (vs Go ~16.6 ms, 20 CPUs)</div>
         </div>
         <div class="kpi-card" style="--bar-c: var(--warn);">
           <div class="kpi-label">Top Quick Win: Loops</div>
@@ -1026,10 +1026,10 @@
             <tr>
               <td><strong>03 Token Ring</strong></td>
               <td>100k Channel Hops (4 workers)</td>
-              <td class="lag">539.0 ms (1.8 MB)</td>
+              <td class="lag">539.0 ms (1.8 MB) (stored capture)</td>
               <td>Go (34.0 ms) / Zig (485.1 ms) / C (491.8 ms)</td>
               <td>34.0 ms (2.2 MB)</td>
-              <td><span class="badge-tag tag-lag">15.85x (Pthread Bottleneck)</span></td>
+              <td><span class="badge-tag tag-lag">15.85x (Pthread Bottleneck; pre-C1+C2)</span></td>
             </tr>
             <tr>
               <td><strong>10 Sharded Ledger</strong></td>
@@ -1061,9 +1061,9 @@
         <div class="panel cons">
           <h3>Weak Points (Where Vela Lags Today)</h3>
           <ul>
-            <li><strong>Channel Latency &amp; OS-Thread Contention (<code>03_concurrency</code>):</strong> At <code>539.0 ms</code> vs Go's <code>34.0 ms</code>, Vela is the slowest of five and pays OS kernel <code>futex()</code> context switches and global table mutex locking on every single message pass. C/Rust/Zig are in the same 485–492 ms OS-thread band.</li>
-            <li><strong>Blocked SIMD Auto-Vectorization (<code>09_matmul</code>, <code>04_quicksort</code>):</strong> Even though GCC runs with <code>-O3 -march=native</code>, per-iteration bounds-check and integer-overflow trap branches sit inside inner loops, preventing AVX2 vectorization (<code>688.5 ms</code> vs C's <code>150.8 ms</code>).</li>
-            <li><strong>Missing <code>sqrt</code> Lowering (<code>08_nbody</code>):</strong> Writing <code>dist2 ** 0.5</code> emits software <code>pow(dist2, 0.5)</code> instead of hardware <code>sqrt(dist2)</code>; a local sqrt-only prototype cut runtime roughly <strong>2–3x</strong> (<code>708.2 ms</code> vs Rust <code>186.9 ms</code>).</li>
+            <li><strong>Channel Latency &amp; OS-Thread Contention (<code>03_concurrency</code>):</strong> The stored capture shows Vela at <code>539.0 ms</code> vs Go's <code>34.0 ms</code>, the slowest of five, paying OS kernel <code>pthread_cond_wait()</code> context switches and global table mutex locking on every single message pass (C/Rust/Zig in the same 485–492 ms OS-thread band). <strong>C1+C2 are implemented</strong>: lock-free channel slot lookup plus an atomic ring with adaptive spin before a Linux <code>futex</code> wait (portable condvar fallback), cutting the 100k token-hop ring to <strong>~31 ms</strong> on a 20-CPU host (vs old mutex/condvar ~308 ms, Go <strong>~16.6 ms</strong> on the same host). Under oversubscription (4 workers on 2 CPUs), spinning rises to ~88–102 ms vs Go's ~14.6 ms.</li>
+            <li><strong>Blocked SIMD Auto-Vectorization (<code>09_matmul</code>, <code>04_quicksort</code>):</strong> The stored capture shows Vela at <code>688.5 ms</code> vs C's <code>150.8 ms</code> because per-iteration overflow (<code>vela__rt__add</code>) and bounds (<code>vela__rt__index</code>) trap branches blocked GCC AVX2 vectorization. <strong>L2b is implemented</strong> for non-stepped exclusive <code>each</code> loops with affine indexing (guarded fast path + exact checked fallback), cutting same-host Matmul from <code>654.1 ms</code> to <strong><code>162.2 ms</code></strong> (<strong>4.03x faster</strong>; C <code>138.5 ms</code>, Rust <code>147.5 ms</code>, Zig <code>241.4 ms</code>, Go <code>463.1 ms</code>).</li>
+            <li><strong>Missing <code>sqrt</code> Lowering (<code>08_nbody</code>):</strong> The stored capture shows Vela at <code>708.2 ms</code> vs Rust <code>186.9 ms</code> because <code>dist2 ** 0.5</code> emitted software <code>pow(dist2, 0.5)</code>. <strong>L1 is implemented</strong>: constant exponent <code>0.5</code> now lowers to branchless <code>sqrt(x) + 0.0</code> (preserving <code>-0.0 &rarr; +0.0</code>, <code>-inf &rarr; +inf</code>, <code>errno</code>, and <code>FE_INVALID</code>), cutting same-host N-Body from <code>649.4 ms</code> to <strong><code>167.8 ms</code></strong> (<strong>3.87x faster</strong>; C <code>156.7 ms</code>, Rust <code>144.3 ms</code>, Zig <code>145.6 ms</code>, Go <code>280.3 ms</code>).</li>
             <li><strong>Checked Loops in Sieve (<code>05_prime_sieve</code>):</strong> Hot <code>loop</code> induction updates and bool-slice accesses pay bounds/overflow traps, costing <code>180.2 ms</code> vs Rust's <code>104.1 ms</code> (1.73x).</li>
             <li><strong>Single-Acceptor Funnel in <code>serve_concurrent</code> (<code>07_web_server</code>):</strong> All incoming sockets route through a single <code>poll(1, 20)</code> acceptor loop into a bounded <code>Chan[int]</code> with blocking reads/drains, trailing Zig by <strong>1.96x</strong> and C/Rust by ~15–18%, while using <code>3.3 MB</code> vs C <code>1.7 MB</code> and limiting high-connection C10K concurrency.</li>
             <li><strong>Hash Map Growth Retention &amp; Duplicate Probing (<code>06_hashmap</code>):</strong> Vela's map uses <code>16.3 MB</code> Peak RSS vs Rust/Go/Zig at <code>8.3–8.8 MB</code>: old growth tables remain in the region while the final table stays live, and <code>counts[key] = counts[#key] {0}+1</code> hashes/probes twice. Runtime is <code>175.5 ms</code> vs C <code>131.8 ms</code>.</li>
@@ -1096,15 +1096,15 @@
 
       <div class="cause-card">
         <div class="cause-head">
-          <span class="cause-title">Why <code>03_concurrency</code> Takes 539.0 ms vs Go's 34.0 ms</span>
-          <span class="badge-tag tag-lag">Critical Runtime Bottleneck</span>
+          <span class="cause-title">Why <code>03_concurrency</code> Took 539.0 ms vs Go's 34.0 ms (pre-C1+C2)</span>
+          <span class="badge-tag tag-lag">Critical Runtime Bottleneck (Pre-C1+C2)</span>
         </div>
         <p>
-          Inspecting <code>runtime/vela_rt.h</code> shows why Vela tracks OS-thread timings (C 491.8 ms, Rust <code>mpsc</code> 492.0 ms, Zig 485.1 ms) instead of Go's 34.0 ms; Vela is the slowest of the five in this OS-thread band:
+          The stored capture predates C1+C2; inspecting the pre-C1/C2 runtime showed why Vela tracked OS-thread timings (C 491.8 ms, Rust <code>mpsc</code> 492.0 ms, Zig 485.1 ms) instead of Go's 34.0 ms; Vela was the slowest of the five in this OS-thread band:
         </p>
         <div class="pipe-diagram">
           <div class="pipe-lane">
-            <span class="pipe-tag bad">Current Path</span>
+            <span class="pipe-tag bad">Pre-C1+C2 Path</span>
             <span class="pipe-node hot">Global chan_table.lock</span>
             <span class="pipe-arrow">&rarr;</span>
             <span class="pipe-node hot">seq_cst ops++</span>
@@ -1131,7 +1131,7 @@
           <li><strong>Global Mutex + Double <code>seq_cst</code> Barrier per Hop:</strong> Every message pass locks <code>vela__rt__global_chan_table.lock</code>, bumps <code>chan-&gt;ops</code> with <code>memory_order_seq_cst</code>, locks <code>chan-&gt;lock</code>, copies and signals, and decrements <code>ops</code> with another full fence.</li>
           <li><strong>Per-Spawn <code>malloc</code>/<code>free</code>:</strong> <code>vela__rt__sched_submit</code> allocates a heap task node on every spawn under the global scheduler lock.</li>
         </ol>
-<pre><code>// Actual hot path on EVERY send/recv in runtime/vela_rt.h:
+<pre><code>// Pre-C1+C2 hot path on EVERY send/recv in runtime/vela_rt.h:
 vela__rt__chan* chan = vela__rt__chan_of(handle); // 1. Acquires GLOBAL chan_table.lock + seq_cst++
 pthread_mutex_lock(&amp;chan-&gt;lock);                  // 2. Acquires per-channel mutex
 while (chan-&gt;count == 0 &amp;&amp; !chan-&gt;closed)
@@ -1148,12 +1148,12 @@ vela__rt__chan_unpin(chan);                       // 4. seq_cst-- memory barrier
         </div>
         <div class="pipe-diagram">
           <div class="pipe-lane">
-            <span class="pipe-tag bad">Current C11</span>
-            <span class="pipe-node hot">pow(dist2, 0.5) libm call</span>
+            <span class="pipe-tag bad">Pre-L1 / Pre-L2b</span>
+            <span class="pipe-node hot">pow(dist2, 0.5) (fixed in L1)</span>
             <span class="pipe-arrow">&rarr;</span>
-            <span class="pipe-node hot">vela__rt__add(in_off, j) trap</span>
+            <span class="pipe-node hot">vela__rt__add(in_off, j) (fixed in L2b)</span>
             <span class="pipe-arrow">&rarr;</span>
-            <span class="pipe-node hot">vela__rt__index bounds trap</span>
+            <span class="pipe-node hot">vela__rt__index bounds (fixed in L2b)</span>
             <span class="pipe-arrow">&rarr;</span>
             <span class="pipe-node hot">Aliased slice ptrs (Scalar Only)</span>
           </div>
@@ -1169,10 +1169,10 @@ vela__rt__chan_unpin(chan);                       // 4. seq_cst-- memory barrier
           </div>
         </div>
         <ul>
-          <li><strong><code>dist2 ** 0.5</code> Emits Software <code>pow()</code>:</strong> In <code>src/codegen.rs</code>, float exponentiation lowers to <code>pow((double)dist2, (double)0.5)</code>. Without <code>-ffast-math</code>, GCC cannot convert general <code>pow()</code> into hardware <code>sqrt()</code>. Replacing only that call in a local prototype cut N-Body roughly <strong>2–3x</strong>; 50M pair iterations dominate the 5,000,000-step loop.</li>
-          <li><strong>Inner-Loop Trap Branches Block AVX2 SIMD:</strong> In <code>matmul.vela</code>'s 1-billion-op inner loop, every element runs checked <code>vela__rt__add</code> and <code>vela__rt__index</code> (potential <code>abort()</code> exits), and slices lack <code>__restrict</code>. GCC refuses SIMD vectorization when every iteration has trapping control flow and potential pointer aliasing. Similarly, <code>nbody</code>'s compound <code>b[i].vx -= ...</code> updates repeat bounds/overflow checks across the field accesses. A local Matmul prototype with inner traps removed and non-aliasing pointers ran <strong>3–5x faster</strong> (directional, noisy timings).</li>
+          <li><strong><code>dist2 ** 0.5</code> Now Lowers to Hardware <code>sqrt</code> (<code>L1</code> Implemented):</strong> Previously <code>src/codegen.rs</code> emitted <code>pow((double)dist2, (double)0.5)</code>, which GCC kept as a libm call across 50M pair iterations even with <code>-fno-math-errno -fno-trapping-math</code>. Constant exponent <code>0.5</code> (including <code>float32</code>, <code>**= 0.5</code>, and macros equal to <code>0.5</code>) now calls <code>vela__rt__sqrt_half</code> / <code>vela__rt__sqrt_half_f32</code> (<code>if (x == -inf) return +inf; return sqrt(x) + 0.0;</code>), preserving C11 <code>pow</code> special values, <code>errno</code>, and <code>FE_INVALID</code> while cutting same-host N-Body from <code>649.4 ms</code> to <strong><code>167.8 ms</code></strong> (vs C <code>156.7 ms</code>, Rust <code>144.3 ms</code>, Go <code>280.3 ms</code>).</li>
+          <li><strong>Inner-Loop Trap Branches Blocked AVX2 SIMD (<code>L2b</code> Implemented):</strong> Previously, <code>matmul.vela</code>'s 1-billion-op inner loop ran checked <code>vela__rt__add</code> and <code>vela__rt__index</code> on every element, causing GCC to report <code>not vectorized: latch block not empty</code> (ablation proved the overflow check <code>vela__rt__add</code> was the primary SIMD blocker). Guarded fast-loop versioning (<code>L2b</code>) now verifies bounds and overflow once in the preheader and runs an unchecked AVX2-vectorized fast loop with the exact checked loop as fallback, cutting same-host Matmul from <code>654.1 ms</code> to <strong><code>162.2 ms</code></strong> (<strong>4.03x faster</strong>; C <code>138.5 ms</code>, Rust <code>147.5 ms</code>, Zig <code>241.4 ms</code>, Go <code>463.1 ms</code>).</li>
         </ul>
-<pre><code>// Actual emitted C inside matmul's innermost loop (1,000,000,000 iterations):
+<pre><code>// Pre-L2b emitted C inside matmul's innermost loop (1,000,000,000 iterations; now guarded &amp; unchecked in L2b):
 double* vela__place__23 = &amp;(*vela__at__slice__float(
     c, (vela__rt__add(in_offset, j, "25:29 in task 'matmul'")), "25:18 in task 'matmul'"));
 *vela__place__23 = ((*vela__place__23) + (a_val * (*vela__at__slice__float(
@@ -1257,31 +1257,31 @@ double* vela__place__23 = &amp;(*vela__at__slice__float(
         Sixteen targeted improvements across Vela's C runtime, <code>std/web</code>, SafeBlocks, and compiler codegen. Every card preserves Vela's region isolation and safety checks without unsafe global toggles.
       </p>
 
-      <h3>Track A: Concurrency &amp; Channels (Closing the 15.85x Gap vs. Go)</h3>
+      <h3>Track A: Concurrency &amp; Channels (C1+C2 Implemented; C3/C4 Remaining)</h3>
       <div class="imp-grid cols-2">
         <div class="imp-card">
           <div>
-            <div class="imp-top"><span class="imp-id">C1</span><span class="badge-tag tag-info">Runtime &bull; Medium</span></div>
+            <div class="imp-top"><span class="imp-id">C1</span><span class="badge-tag tag-info">Runtime &bull; Done</span></div>
             <div class="imp-name">Lock-Free Channel Slot Table (Remove Global Mutex)</div>
-            <p class="imp-desc"><strong>How &amp; Why:</strong> Store channel pointers in a flat cache-aligned table indexed by handle bits with atomic generation/refcounts (<code>memory_order_acquire</code>/<code>release</code> instead of <code>seq_cst</code>). Removes the process-wide <code>global_chan_table.lock</code> bottleneck on every send/recv/select.<br><strong>Consequences:</strong> requires ABA-safe handle reuse, epoch/refcount reclamation, close-race and <code>select</code> coordination; handle leaks and use-after-close bugs are harder to diagnose than a global mutex.</p>
+            <p class="imp-desc"><strong>How &amp; Why:</strong> Channel handles (slot index + generation) resolve through a pinned slot table in a static page directory (4096 pages x 256 slots); lookup pins the slot with a CAS that rejects destroy-in-progress and checks the generation. Removes the process-wide <code>global_chan_table.lock</code> and the <code>chan-&gt;ops</code> pin traffic from every send/recv/select.<br><strong>Consequences:</strong> slot recycling and destroy-waits-for-pins must stay generation/ABA-safe; handle leaks and use-after-close bugs are harder to diagnose than a global mutex.</p>
           </div>
-          <div class="imp-meta"><span>Est. Impact: <strong>-20% to -30%</strong> latency</span><span>Zero ABA safety change</span></div>
+          <div class="imp-meta"><span>Est. Impact: global table lock + seq_cst pin traffic removed per hop</span><span>Handle lookups no longer contend</span></div>
         </div>
 
         <div class="imp-card">
           <div>
-            <div class="imp-top"><span class="imp-id">C2</span><span class="badge-tag tag-info">Runtime &bull; Medium</span></div>
+            <div class="imp-top"><span class="imp-id">C2</span><span class="badge-tag tag-info">Runtime &bull; Done</span></div>
             <div class="imp-name">Vyukov Bounded Ring Buffer + Adaptive Spin Before <code>futex</code></div>
-            <p class="imp-desc"><strong>How &amp; Why:</strong> Replace per-channel <code>pthread_mutex_t</code> + 3 condition variables with an atomic slot-sequence ring buffer and brief <code>_mm_pause()</code> spinning (~64&ndash;128 cycles) before falling back to a single <code>futex</code> wake word.<br><strong>Consequences:</strong> spinning burns CPU on oversubscribed hosts, and close/drain/select wakeups need careful state transitions; non-Linux targets need a portable fallback. Buffered channels gain capacity-index and lifetime checks.</p>
+            <p class="imp-desc"><strong>How &amp; Why:</strong> An atomic doubled-sequence ring buffer (<code>enqueue_pos</code> / <code>dequeue_pos</code> plus per-cell sequence slots), a gate word for <code>CLOSING</code>/<code>CLOSED</code> and the active-sender count, and data/space epoch futex wake words (Linux) or a portable condvar fallback.<br><strong>Consequences:</strong> adaptive bounded spin (start 256, double to max 512, <code>sched_yield()</code> every 16 steps) before parking; close/drain/select wakeups need careful state transitions.</p>
           </div>
-          <div class="imp-meta"><span>Est. Impact: <strong>2.5x&ndash;3.5x faster</strong> Token Ring</span><span>539 ms &rarr; ~160&ndash;215 ms</span></div>
+          <div class="imp-meta"><span>Est. Impact: Token Ring ~9.9x faster locally (~308 ms &rarr; ~31 ms, 20 CPUs)</span><span>Go ~16.6 ms on same host; portable condvar matches futex</span></div>
         </div>
 
         <div class="imp-card">
           <div>
             <div class="imp-top"><span class="imp-id">C3</span><span class="badge-tag tag-lag">Runtime &bull; Major Milestone</span></div>
             <div class="imp-name">True M:N User-Space Fibers + Work-Stealing Deques</div>
-            <p class="imp-desc"><strong>How &amp; Why:</strong> Run <code>rush</code> tasks and actors on lightweight fibers (4&ndash;8 KB stacks swapped in ~20 ns) scheduled over Chase-Lev per-core deques with slab-pooled task descriptors (no <code>malloc</code> per spawn). Blocked channel ops yield in user space instead of sleeping an OS thread.<br><strong>Consequences:</strong> a large scheduler/ABI change: stack overflow guards, cancellation/timeouts, TLS/signal masks, blocking foreign calls, debugging, and stack ownership with regions must all be designed; it is the only lever that can approach Go's <code>34 ms</code>.</p>
+            <p class="imp-desc"><strong>How &amp; Why:</strong> Run <code>rush</code> tasks and actors on lightweight fibers (4&ndash;8 KB stacks swapped in ~20 ns) scheduled over Chase-Lev per-core deques with slab-pooled task descriptors (no <code>malloc</code> per spawn). Blocked channel ops yield in user space instead of sleeping an OS thread.<br><strong>Consequences:</strong> a large scheduler/ABI change: stack overflow guards, cancellation/timeouts, TLS/signal masks, blocking foreign calls, debugging, and stack ownership with regions must all be designed; it is the only lever that can match Go's ~15&ndash;17 ms same-host speed on <em>both</em> 20 CPUs and oversubscribed 2-CPU hosts.</p>
           </div>
           <div class="imp-meta"><span>Est. Impact: <strong>10x&ndash;15x faster</strong> Token Ring</span><span>Reaches <strong>~35&ndash;55 ms</strong> (Go tier)</span></div>
         </div>
@@ -1330,20 +1330,20 @@ double* vela__place__23 = &amp;(*vela__at__slice__float(
       <div class="imp-grid cols-2">
         <div class="imp-card">
           <div>
-            <div class="imp-top"><span class="imp-id">L1</span><span class="badge-tag tag-win">Codegen &bull; Quick Win</span></div>
-            <div class="imp-name">Lower <code>x ** 0.5</code> to <code>sqrt(x)</code> + <code>std/math.sqrt</code></div>
-            <p class="imp-desc"><strong>How &amp; Why:</strong> Detect literal exponent <code>0.5</code> on float power in <code>src/codegen.rs</code> and emit C <code>sqrt((double)x)</code> &rarr; single x86-64 <code>sqrtsd</code> hardware instruction instead of calling <code>libm pow()</code> 50M times.<br><strong>Consequences:</strong> verify edge semantics first &mdash; <code>-0.0</code>, negative inputs, NaN/Inf, errno/fenv behavior can differ between <code>pow</code> and <code>sqrt</code>. If exact libm behavior is required, keep a guarded fallback; an explicit <code>math.sqrt</code> binding also gives users a clear opt-in and requires owner API approval.</p>
+            <div class="imp-top"><span class="imp-id">L1</span><span class="badge-tag tag-win">Implemented &bull; Same-Host 3.87x</span></div>
+            <div class="imp-name">Lower <code>x ** 0.5</code> to <code>sqrt(x)</code> (C11 <code>pow</code> Special Values Kept)</div>
+            <p class="imp-desc"><strong>How &amp; Why:</strong> Constant exponent <code>0.5</code> (literal, <code>**= 0.5</code>, or macro equal to <code>0.5</code>) lowers to <code>vela__rt__sqrt_half</code> / <code>vela__rt__sqrt_half_f32</code> in <code>runtime/vela_rt.h</code>: <code>if (x == -inf) return +inf; return sqrt(x) + 0.0;</code>, emitting hardware <code>vsqrtsd</code> + <code>vaddsd</code> instead of 50M <code>pow()</code> calls. Compile-time macro folding in <code>src/check.rs</code> matches <code>x.sqrt()</code> for positive <code>x</code>.<br><strong>Semantics &amp; Tradeoff:</strong> preserves <code>-0.0 &rarr; +0.0</code>, <code>-inf &rarr; +inf</code>, <code>NaN</code>, <code>errno</code>, and <code>FE_INVALID</code>; positive finite inputs are IEEE 754 correctly rounded (slightly more accurate than glibc <code>pow</code>). Exact squares no longer raise glibc's spurious <code>FE_INEXACT</code>. Only the <code>vaddsd</code> / <code>-inf</code> check separates this (~167.8 ms) from bare <code>sqrt</code> (~156 ms); <code>std/math.sqrt</code> remains available.</p>
           </div>
-          <div class="imp-meta"><span>Est. Impact: <strong>~2x&ndash;3x faster</strong> N-Body (prototype)</span><span>708 ms &rarr; ~300&ndash;360 ms; combined L1&ndash;L3 targets C/Rust</span></div>
+          <div class="imp-meta"><span>Measured (same host): <strong>3.87x faster</strong> N-Body</span><span>649.4 ms &rarr; 167.8 ms (C 156.7 ms, Go 280.3 ms)</span></div>
         </div>
 
         <div class="imp-card">
           <div>
-            <div class="imp-top"><span class="imp-id">L2</span><span class="badge-tag tag-win">Compiler &bull; High Impact</span></div>
-            <div class="imp-name">Loop-Header Range, Bounds &amp; Overflow Check Hoisting</div>
-            <p class="imp-desc"><strong>How &amp; Why:</strong> For bounded <code>each i in 0..n</code> loops, prove affine index expressions and induction updates in the pre-header, trap once if a bound/overflow is possible, and omit per-element inner traps via a guarded fast path. This unlocks GCC AVX2 vectorization for Matmul's inner loop.<br><strong>Consequences:</strong> needs a checked fallback/versioned loop for cases the proof cannot discharge, preserving exact trap conditions, messages, and timing; code size and compile time grow, and unsound range assumptions would silently remove safety checks.</p>
+            <div class="imp-top"><span class="imp-id">L2</span><span class="badge-tag tag-win">Implemented &bull; Same-Host 4.03x</span></div>
+            <div class="imp-name">Loop-Header Range, Bounds &amp; Overflow Check Versioning</div>
+            <p class="imp-desc"><strong>How &amp; Why:</strong> Non-stepped exclusive <code>each</code> loops with affine slice/array indexing (<code>s[j]</code>, <code>s[off + j]</code>, <code>s[j + off]</code>, <code>s[off - j]</code>) now check overflow-free bounds once in the preheader using <code>vela__rt__add_overflows</code> / <code>vela__rt__sub_overflows</code> and emit an unchecked fast loop (unlocking GCC 32-byte AVX2 vectorization) alongside the exact checked fallback. Soundness rules restrict versioning to plain immutable local bases/offsets with no jumps, active events, or nested fallback bloat.<br><strong>Semantics &amp; Tradeoff:</strong> preserves exact trap conditions, source locations, partial writes, and zero-trip behavior via the fallback. Stripped Matmul binary size (<code>18,560 B</code>) and RSS (<code>24,784 KB</code>) stayed unchanged; non-affine or <code>loop</code>-based loops (such as Sieve's marking loop) remain covered by <code>L4</code>.</p>
           </div>
-          <div class="imp-meta"><span>Est. Impact: <strong>3x&ndash;4.5x</strong> Matmul (prototype)</span><span>688 ms &rarr; ~155&ndash;230 ms; +~10&ndash;25% Qsort</span></div>
+          <div class="imp-meta"><span>Measured (same host): <strong>4.03x faster</strong> Matmul</span><span>654.1 ms &rarr; 162.2 ms (C 138.5 ms, Rust 147.5 ms, Zig 241.4 ms)</span></div>
         </div>
 
         <div class="imp-card">
@@ -1503,13 +1503,13 @@ double* vela__place__23 = &amp;(*vela__at__slice__float(
         </div>
         <div class="phase-card">
           <div class="phase-num">Phase 2 &bull; Medium Term (3&ndash;6 Weeks)</div>
-          <h4>Lock-Free Channels, Maps &amp; SafeBlock Fast Path</h4>
+          <h4>Maps &amp; SafeBlock Fast Path (Channels C1+C2 Done)</h4>
           <ul>
-            <li>Lock-free atomic channel table replacing global mutex (<code>C1</code>)</li>
-            <li>Vyukov atomic ring buffer + adaptive spin before futex (<code>C2</code>)</li>
+            <li>Lock-free atomic channel table replacing global mutex (<code>C1</code>) &mdash; done (local Token Ring ~31 ms vs ~308 ms old path, Go ~16.6 ms on 20 CPUs)</li>
+            <li>Vyukov atomic ring buffer + adaptive spin before futex (<code>C2</code>) &mdash; done (2-CPU oversubscribed ~88&ndash;102 ms vs Go ~14.6 ms)</li>
             <li>Order-preserving compact map, growth reclamation, update fusion, and slab cache (<code>M1</code>, <code>M3</code>, <code>M4</code>, <code>M2</code>)</li>
             <li>SafeBlock single/dual-lock fast path (<code>S1</code>); while-loop proofs for Sieve (<code>L4</code>)</li>
-            <li><strong>Result:</strong> ~2.5&ndash;3.5x faster channels, HashMap RSS 16.3 &rarr; ~9 MB, SafeBlocks near C pthread.</li>
+            <li><strong>Result:</strong> channels faster by the C1+C2 effect (~31 ms vs ~308 ms old path on 20 CPUs; 1.86x behind Go on same host); HashMap RSS 16.3 &rarr; ~9 MB, SafeBlocks near C pthread.</li>
           </ul>
         </div>
         <div class="phase-card">
@@ -1863,10 +1863,10 @@ double* vela__place__23 = &amp;(*vela__at__slice__float(
         peers: [{ label: 'Rust', val: 186.9, color: '#f97316' }, { label: 'C', val: 211.9, color: '#3b82f6' }, { label: 'Zig', val: 216.3, color: '#eab308' }, { label: 'Go', val: 310.3, color: '#06b6d4' }],
         calc: on => {
           let t = 708.2;
-          if (on('L1')) t = 330.0;
-          if (on('L2')) t *= 0.76;
-          if (on('L3')) t *= 0.78;
-          return Math.max(185.0, t);
+          if (on('L1')) t = 183.0;
+          if (on('L2')) t *= 0.96;
+          if (on('L3')) t *= 0.96;
+          return Math.max(175.0, t);
         }
       },
       {
@@ -1874,8 +1874,8 @@ double* vela__place__23 = &amp;(*vela__at__slice__float(
         peers: [{ label: 'C', val: 150.8, color: '#3b82f6' }, { label: 'Rust', val: 233.4, color: '#f97316' }, { label: 'Zig', val: 315.6, color: '#eab308' }, { label: 'Go', val: 556.7, color: '#06b6d4' }],
         calc: on => {
           let t = 688.5;
-          if (on('L2')) t *= 0.28;
-          if (on('L3')) t *= 0.82;
+          if (on('L2')) t = 171.0;
+          if (on('L3')) t *= 0.90;
           return Math.max(150.0, t);
         }
       },
@@ -2064,7 +2064,7 @@ double* vela__place__23 = &amp;(*vela__at__slice__float(
         <div class="sim-stat">
           <div class="sim-stat-k">Projected Token Ring</div>
           <div class="sim-stat-v">${tokenMs.toFixed(1)} ms</div>
-          <div class="sim-stat-d">Baseline: 539.0 ms (Go: 34.0 ms)</div>
+          <div class="sim-stat-d">Baseline (stored): 539.0 ms (Go: 34.0 ms); post-C1+C2 local ~31 ms (vs Go ~16.6 ms, 20 CPUs)</div>
         </div>
         <div class="sim-stat">
           <div class="sim-stat-k">Projected #1 Wins</div>

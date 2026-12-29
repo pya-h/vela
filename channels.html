@@ -264,7 +264,7 @@
 
   <header>
     <nav class="top-nav" aria-label="Vela documentation">
-      <a href="index.html">Guide</a>
+      <a href="vela.html">Guide</a>
       <a href="regions.html">Regions</a>
       <a href="safety.html">Safety</a>
       <a href="channels.html" class="active" aria-current="page">Channels</a>
@@ -558,13 +558,13 @@ dispatch(q, <span class="keyword">own</span> Packet { id: <span class="number">1
         When Vela compiles your program with <code>--emit-c</code> or builds native binaries, channels are mapped to high-performance C11 primitives in <code>runtime/vela_rt.h</code>:
       </p>
       <ul>
-        <li><strong>Ring Buffer:</strong> Each channel maintains a circular FIFO memory buffer with <code>head</code>, <code>tail</code>, and <code>count</code> tracking.</li>
-        <li><strong>POSIX Synchronization:</strong> Thread safety is ensured via <code>pthread_mutex_t</code> and two condition variables: <code>not_empty</code> (waking blocked receivers) and <code>not_full</code> (waking blocked senders).</li>
-        <li><strong>Handle Table:</strong> Channel references are passed as 64-bit integer handles (<code>vela__chan_t</code>) indexed into a generation-checked slot table. This eliminates dangling pointer segfaults and ensures zero-cost value passing.</li>
+        <li><strong>Atomic Ring Buffer:</strong> Each channel maintains a circular FIFO buffer over atomic per-cell sequence slots (<code>enqueue_pos</code> / <code>dequeue_pos</code>), so producers and consumers coordinate without a per-channel mutex.</li>
+        <li><strong>Adaptive Spin + Futex / Condvar:</strong> Wait loops briefly spin (bounded: starts at 256 steps, doubles up to 512, <code>sched_yield()</code> every 16 steps) and then park on a Linux <code>futex</code> epoch word when available; otherwise a portable pthread condition-variable fallback is used.</li>
+        <li><strong>Lock-Free Handle Slot Table:</strong> Channel references are passed as 64-bit integer handles (slot index + generation) resolved through a pinned slot table with generation checks; this eliminates dangling pointer segfaults and the global table lock.</li>
         <li><strong>Typed Code Generation:</strong> The Vela code generator automatically synthesizes static inline helpers such as <code>vela__chan_dispatch__*</code> and <code>vela__chan_wait_and_receive__*</code> tailored to each carried type, avoiding runtime boxing or dynamic type dispatch.</li>
       </ul>
       <div class="note">
-        <strong>Concurrency Optimization Roadmap:</strong> Benchmarking 100k token hops in <a href="benchmarks.html#root-causes">Benchmarks</a> highlighted that locking the global channel table and parking OS pthreads via <code>pthread_cond_wait()</code> costs ~539 ms vs Go's 34.0 ms. Tracks <strong>C1&ndash;C4</strong> in <a href="benchmarks.html#improvements">Benchmarks</a> outline lock-free handle slots, Vyukov ring buffers with adaptive spin-wait, user-space M:N fiber swaps, and direct <code>sudog</code> stack handoff.
+        <strong>Channel Optimization Status (C1 + C2):</strong> The lock-free channel slot table (<code>C1</code>) and the atomic ring buffer with adaptive spin before a Linux <code>futex</code> wait (or portable pthread condvar fallback) (<code>C2</code>) are implemented in <code>runtime/vela_rt.h</code>. C3 (user-space M:N fibers) and C4 (direct <code>sudog</code> handoff) remain tracked in <a href="benchmarks.html#improvements">Benchmarks</a>. The stored capture (539.0 ms vs Go's 34.0 ms) predates C1+C2; on a controlled 20-CPU host run, C1+C2 runs at ~31 ms vs old Vela ~308 ms and Go ~16.6 ms (2-CPU oversubscribed: ~88&ndash;102 ms vs Go ~14.6 ms).
       </div>
     </section>
   </main>

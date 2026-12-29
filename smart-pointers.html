@@ -1,0 +1,737 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Vela — Smart Pointers, Shared Pointers &amp; Generational Pools</title>
+  <style>
+    :root {
+      --bg: #0b0f19;
+      --bg-2: #111827;
+      --fg: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --accent-2: #a78bfa;
+      --accent-3: #34d399;
+      --accent-4: #f472b6;
+      --accent-warn: #fbbf24;
+      --accent-bad: #f87171;
+      --code-bg: #1e293b;
+      --card-bg: #151c2c;
+      --border: #334155;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--fg);
+      line-height: 1.65;
+    }
+    header {
+      padding: 5rem 1rem 4rem;
+      text-align: center;
+      background:
+        radial-gradient(circle at 18% 25%, rgba(56,189,248,0.16) 0%, transparent 42%),
+        radial-gradient(circle at 82% 72%, rgba(167,139,250,0.14) 0%, transparent 44%),
+        var(--bg-2);
+      border-bottom: 1px solid var(--border);
+    }
+    h1 {
+      margin: 0;
+      font-size: 3.05rem;
+      font-weight: 800;
+      letter-spacing: -0.03em;
+      background: linear-gradient(135deg, var(--accent), var(--accent-2));
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+    .tagline {
+      margin: 1rem auto 0;
+      font-size: 1.15rem;
+      color: var(--muted);
+      max-width: 760px;
+    }
+    main {
+      max-width: 960px;
+      margin: 0 auto;
+      padding: 2.5rem 1rem 5rem;
+    }
+    h2 {
+      margin-top: 3.8rem;
+      font-size: 1.85rem;
+      display: flex;
+      align-items: center;
+      gap: 0.7rem;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 0.5rem;
+    }
+    h3 {
+      margin-top: 2rem;
+      color: var(--accent);
+      font-size: 1.28rem;
+    }
+    h4 {
+      margin: 1.15rem 0 0.45rem;
+      color: var(--accent-3);
+      font-size: 1.05rem;
+    }
+    p { margin: 1rem 0; }
+    a { color: var(--accent); }
+    code {
+      font-family: "SF Mono", Monaco, "Cascadia Code", monospace;
+      background: var(--code-bg);
+      padding: 0.15rem 0.42rem;
+      border-radius: 0.35rem;
+      color: var(--accent);
+      font-size: 0.9rem;
+    }
+    pre {
+      background: var(--code-bg);
+      padding: 1.2rem;
+      border-radius: 0.75rem;
+      overflow-x: auto;
+      border: 1px solid var(--border);
+      line-height: 1.55;
+    }
+    pre code { background: none; padding: 0; color: var(--fg); }
+    .keyword { color: #f472b6; }
+    .type { color: #38bdf8; }
+    .string { color: #4ade80; }
+    .comment { color: var(--muted); font-style: italic; }
+    .number { color: #fbbf24; }
+    .badge {
+      display: inline-block;
+      padding: 0.22rem 0.65rem;
+      border-radius: 999px;
+      font-size: 0.74rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      margin: 0.15rem;
+    }
+    .b-blue { background: rgba(56,189,248,0.15); color: var(--accent); border: 1px solid rgba(56,189,248,0.3); }
+    .b-green { background: rgba(52,211,153,0.15); color: var(--accent-3); border: 1px solid rgba(52,211,153,0.3); }
+    .b-amber { background: rgba(251,191,36,0.15); color: var(--accent-warn); border: 1px solid rgba(251,191,36,0.3); }
+    .b-red { background: rgba(248,113,113,0.15); color: var(--accent-bad); border: 1px solid rgba(248,113,113,0.35); }
+    .b-purple { background: rgba(167,139,250,0.15); color: var(--accent-2); border: 1px solid rgba(167,139,250,0.35); }
+    .note {
+      background: rgba(56,189,248,0.08);
+      border-left: 4px solid var(--accent);
+      padding: 1rem 1.25rem;
+      border-radius: 0 0.5rem 0.5rem 0;
+      margin: 1.5rem 0;
+    }
+    .warn {
+      background: rgba(251,191,36,0.08);
+      border-left: 4px solid var(--accent-warn);
+      padding: 1rem 1.25rem;
+      border-radius: 0 0.5rem 0.5rem 0;
+      margin: 1.5rem 0;
+    }
+    .good {
+      background: rgba(52,211,153,0.08);
+      border-left: 4px solid var(--accent-3);
+      padding: 1rem 1.25rem;
+      border-radius: 0 0.5rem 0.5rem 0;
+      margin: 1.5rem 0;
+    }
+    .bad {
+      background: rgba(248,113,113,0.08);
+      border-left: 4px solid var(--accent-bad);
+      padding: 1rem 1.25rem;
+      border-radius: 0 0.5rem 0.5rem 0;
+      margin: 1.5rem 0;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 1rem;
+      margin: 1.5rem 0;
+    }
+    .card, .mini-card {
+      background: var(--card-bg);
+      border: 1px solid var(--border);
+      border-radius: 0.75rem;
+      padding: 1.25rem 1.4rem;
+      margin: 1.25rem 0;
+    }
+    .mini-card { margin: 0; }
+    .mini-card h4 { margin-top: 0; }
+    .diagram-box {
+      background: var(--card-bg);
+      border: 1px solid var(--border);
+      border-radius: 0.75rem;
+      padding: 1.25rem;
+      margin: 1.5rem 0;
+      overflow-x: auto;
+    }
+    .diagram-caption {
+      margin-top: 0.65rem;
+      color: var(--muted);
+      font-size: 0.88rem;
+      text-align: center;
+    }
+    .toc {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+      margin: 1.75rem 0 0.5rem;
+      padding: 0.9rem 1rem;
+      background: var(--card-bg);
+      border: 1px solid var(--border);
+      border-radius: 0.75rem;
+    }
+    .toc a {
+      font-size: 0.86rem;
+      text-decoration: none;
+      padding: 0.22rem 0.6rem;
+      border-radius: 999px;
+      background: rgba(56,189,248,0.08);
+      border: 1px solid rgba(56,189,248,0.22);
+    }
+    .toc a:hover { background: rgba(56,189,248,0.18); }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 1.5rem 0;
+    }
+    th, td {
+      border: 1px solid var(--border);
+      padding: 0.72rem 0.92rem;
+      text-align: left;
+      vertical-align: top;
+    }
+    th {
+      background: var(--card-bg);
+      color: var(--accent);
+    }
+    tr:nth-child(even) { background: rgba(255,255,255,0.02); }
+    ul, ol { padding-left: 1.35rem; }
+    li { margin: 0.45rem 0; }
+    footer {
+      border-top: 1px solid var(--border);
+      padding: 3rem 1rem;
+      text-align: center;
+      color: var(--muted);
+      font-size: 0.9rem;
+    }
+    /* === Vela Docs Unified Polish & Motion === */
+    html { scroll-behavior: smooth; }
+    nav.top-nav, .doc-nav {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 0.4rem 0.7rem;
+      max-width: 1120px;
+      margin: 0 auto 1.65rem;
+      padding: 0.55rem 0.85rem;
+      background: rgba(15, 23, 42, 0.7);
+      border: 1px solid rgba(51, 65, 85, 0.75);
+      border-radius: 999px;
+      backdrop-filter: blur(10px);
+    }
+    nav.top-nav a, .doc-nav a {
+      color: var(--muted, #94a3b8);
+      text-decoration: none;
+      font-size: 0.86rem;
+      font-weight: 500;
+      padding: 0.28rem 0.68rem;
+      border-radius: 999px;
+      transition: color 0.15s ease, background 0.15s ease, transform 0.15s ease;
+    }
+    nav.top-nav a:hover,
+    nav.top-nav a.active,
+    .doc-nav a:hover,
+    .doc-nav a[aria-current="page"] {
+      color: var(--accent, #38bdf8);
+      background: rgba(56, 189, 248, 0.14);
+      transform: translateY(-1px);
+    }
+    .card, .mini-card, .diagram-box {
+      transition: transform 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+    }
+    .card:hover, .mini-card:hover {
+      transform: translateY(-2px);
+      border-color: rgba(56, 189, 248, 0.42);
+      box-shadow: 0 10px 26px rgba(2, 6, 23, 0.32);
+    }
+    .table-wrap {
+      border-radius: 10px;
+      overflow-x: auto;
+    }
+    tr { transition: background 0.12s ease; }
+    @keyframes velaFadeUp {
+      from { opacity: 0; transform: translateY(10px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    main section { animation: velaFadeUp 0.4s ease both; }
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      main section, .card, .mini-card, nav.top-nav a {
+        animation: none !important;
+        transition: none !important;
+        transform: none !important;
+      }
+    }
+    #vela-scroll-bar {
+      position: fixed; top: 0; left: 0; height: 3px; width: 0%;
+      background: linear-gradient(90deg, var(--accent-3, #34d399), var(--accent, #38bdf8));
+      z-index: 9999; pointer-events: none; transition: width 0.08s linear;
+    }
+    #vela-back-top {
+      position: fixed; bottom: 1.25rem; right: 1.25rem; z-index: 9998;
+      padding: 0.45rem 0.85rem; border-radius: 999px;
+      border: 1px solid var(--border, #334155);
+      background: rgba(17, 24, 39, 0.88);
+      color: var(--fg, #f8fafc); font-size: 0.82rem; font-weight: 600;
+      cursor: pointer; opacity: 0; pointer-events: none;
+      backdrop-filter: blur(8px); transition: opacity 0.2s ease, transform 0.15s ease, border-color 0.15s ease;
+    }
+    #vela-back-top.visible { opacity: 1; pointer-events: auto; }
+    #vela-back-top:hover { transform: translateY(-2px); border-color: var(--accent, #38bdf8); color: var(--accent, #38bdf8); }
+  </style>
+</head>
+<body>
+
+  <header>
+    <nav class="top-nav" aria-label="Vela documentation">
+      <a href="vela.html">Guide</a>
+      <a href="regions.html">Regions</a>
+      <a href="safety.html">Safety</a>
+      <a href="channels.html">Channels</a>
+      <a href="channel-lifecycle.html">Lifecycle</a>
+      <a href="actors.html">Actors</a>
+      <a href="events.html">Events</a>
+      <a href="concurrency.html">Concurrency</a>
+      <a href="commitment.html">Commitments</a>
+      <a href="safeblocks.html">SafeBlocks</a>
+      <a href="std.html">Library</a>
+      <a href="web.html">Web</a>
+      <a href="gui.html">GUI</a>
+      <a href="ide.html">Studio</a>
+      <a href="comparison.html">Comparison</a>
+      <a href="benchmarks.html">Benchmarks</a>
+      <a href="future.html">Future</a>
+      <a href="tricks.html">Tricks</a>
+      <a href="maywaste.html">May Waste</a>
+      <a href="review.html">Review</a>
+    </nav>
+    <h1>Smart Pointers, Shared Pointers &amp; Pools</h1>
+    <p class="tagline">
+      Why Vela does not ship <code>shared_ptr</code>, <code>Rc</code>, or <code>Arc</code>, whether smart pointers
+      would improve safety or performance, and how <code>own ^T@r</code> and generational handle pools fill the one
+      real gap left by lexical regions.
+    </p>
+    <div style="margin-top: 1.5rem;">
+      <span class="badge b-blue">Design Evaluation</span>
+      <span class="badge b-green">Region Safety</span>
+      <span class="badge b-amber">Performance Trade-offs</span>
+      <span class="badge b-purple">Generational Pools</span>
+    </div>
+  </header>
+
+  <main>
+
+    <div class="toc" aria-label="Page contents">
+      <a href="#today">1. Pointers Today</a>
+      <a href="#families">2. Comparison Matrix</a>
+      <a href="#safety">3. Safety Analysis</a>
+      <a href="#performance">4. Performance Cost</a>
+      <a href="#existing">5. What Already Covers Sharing</a>
+      <a href="#pools">6. What Are Pools?</a>
+      <a href="#verdict">7. Verdict &amp; Path Forward</a>
+    </div>
+
+    <section id="today">
+      <h2><span aria-hidden="true">🎯</span> 1. Does Vela Have Smart or Shared Pointers Today?</h2>
+      <p>
+        <strong>No.</strong> Vela has no C++-style smart pointers (<code>unique_ptr</code>, <code>shared_ptr</code>),
+        no reference-counted wrappers (<code>Rc</code>, <code>Arc</code>), no control blocks, and no reference counting
+        anywhere in the language runtime.
+      </p>
+      <p>
+        At runtime, a Vela pointer (<code>^T@r</code>) is a <strong>plain memory address</strong> &mdash; just a pointer,
+        with zero hidden header bytes and zero destructor calls on scope exit. It gets its safety from
+        <strong>compile-time checks</strong> rather than runtime wrapper machinery:
+      </p>
+
+      <div class="grid">
+        <div class="mini-card">
+          <h4>No null pointers</h4>
+          <p><code>^T@r</code> always points to a valid value. Nullable pointers must be declared <code>maybe ^T@r</code> and checked explicitly before use (<code>is</code>, <code>match</code>, or Plan B).</p>
+        </div>
+        <div class="mini-card">
+          <h4>No dangling or double-free</h4>
+          <p>Every <code>new</code> allocates inside a lexical <a href="regions.html">region</a> <code>r</code>. The compiler ensures no <code>^T@r</code> can escape or outlive <code>r</code>; when <code>r</code> closes, everything is freed together.</p>
+        </div>
+        <div class="mini-card">
+          <h4>Free aliasing inside a region</h4>
+          <p>Multiple <code>^T@r</code> values can point to the same object without <code>shared_ptr</code> or counters, because no single pointer owns or frees the memory individually.</p>
+        </div>
+      </div>
+
+      <div class="note">
+        <strong>Short answer:</strong> Are Vela pointers &ldquo;smart&rdquo;? Not at runtime &mdash; they are raw addresses with zero overhead.
+        All the &ldquo;smarts&rdquo; happen at compile time through non-null types and region lifetimes.
+        The trade-off is that you cannot free a single object early inside a long-lived region.
+      </div>
+    </section>
+
+    <section id="families">
+      <h2><span aria-hidden="true">📊</span> 2. Comparing Pointer &amp; Reclamation Models</h2>
+      <p>
+        When people ask &ldquo;should Vela add smart pointers?&rdquo;, the answer depends entirely on <em>which</em>
+        kind they mean. Reference-counted pointers and move-only owning pointers have opposite trade-offs.
+      </p>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Model</th>
+              <th>Freed When</th>
+              <th>Copy / Read Cost</th>
+              <th>Memory Overhead</th>
+              <th>Cycle Risk</th>
+              <th>Fit for Vela</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Plain <code>^T@r</code></strong><br><span class="badge b-green">Today</span></td>
+              <td>Enclosing region <code>r</code> closes (bulk free)</td>
+              <td>Zero (raw address)</td>
+              <td>Zero pointer header; linear bump allocation</td>
+              <td>None &mdash; cycles freed with region</td>
+              <td>Core model; ideal for scoped work</td>
+            </tr>
+            <tr>
+              <td><strong><code>Rc</code> / single-thread <code>shared_ptr</code></strong><br><span class="badge b-red">Not recommended</span></td>
+              <td>Non-atomic refcount reaches 0</td>
+              <td>Increment/decrement + branch on every copy, assign, return, and scope exit</td>
+              <td>Control block / count header + heap free-list fragmentation</td>
+              <td>Cycles leak forever unless broken with <code>weak</code></td>
+              <td>Poor &mdash; duplicates region sharing while adding cost &amp; leaks</td>
+            </tr>
+            <tr>
+              <td><strong><code>Arc</code> / atomic <code>shared_ptr</code></strong><br><span class="badge b-red">Not recommended</span></td>
+              <td>Atomic refcount reaches 0</td>
+              <td>Atomic RMW on every copy/drop; cache-line bouncing across CPU cores</td>
+              <td>Control block + fragmentation + multi-core contention</td>
+              <td>Cycles leak forever unless broken with <code>weak</code></td>
+              <td>Poor &mdash; SafeBlocks &amp; channels already avoid refcounts</td>
+            </tr>
+            <tr>
+              <td><strong><code>own ^T@r</code> + <code>drop</code></strong><br><span class="badge b-blue">Recommended long-term</span></td>
+              <td>Explicit <code>drop</code> (or owner leaves scope)</td>
+              <td>Zero on read/move (no counter); free-list return on <code>drop</code></td>
+              <td>Per-size free list inside region <code>r</code></td>
+              <td>None (single owner prevents cycles)</td>
+              <td>Strong &mdash; opt-in early reclamation in long-lived regions</td>
+            </tr>
+            <tr>
+              <td><strong>Generational Pool</strong><br><span class="badge b-purple">Worth trying</span></td>
+              <td>Explicit <code>pool.remove(handle)</code></td>
+              <td>One array index + generation compare on <code>get()</code></td>
+              <td>Contiguous slot array + small generation tag per slot</td>
+              <td>None &mdash; pool frees all slots with its region</td>
+              <td>Strong &mdash; safe dynamic collections without a move checker</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="safety">
+      <h2><span aria-hidden="true">🛡️</span> 3. Would Smart Pointers Make Vela Safer?</h2>
+
+      <div class="grid">
+        <div class="mini-card">
+          <h4>Core memory safety: <span class="badge b-amber">No gain</span></h4>
+          <p>
+            No null dereferences, no dangling pointers, no use-after-free, and no double-free are <strong>already ruled out</strong>
+            at compile time by Vela's region checker and <code>maybe</code> types. Wrapping <code>^T@r</code> in a smart
+            pointer would not eliminate a single class of memory-corruption bug.
+          </p>
+        </div>
+        <div class="mini-card">
+          <h4>Unbounded region growth: <span class="badge b-green">Real gain</span></h4>
+          <p>
+            Long-running servers, caches, and game loops that repeatedly replace objects inside one long-lived region
+            keep old bytes until the region ends. Early single-object reclamation (via <code>own ^T@r</code> or pools)
+            prevents memory exhaustion (logical leaks / OOM).
+          </p>
+        </div>
+        <div class="mini-card">
+          <h4>Non-memory resources: <span class="badge b-blue">Better solved by <code>defer</code></span></h4>
+          <p>
+            Smart pointers in C++/Rust often exist to run destructors on sockets, OS handles, or locks.
+            In Vela, <code>File</code> handles already close with their region, and a general
+            <a href="future.html#defer-guards"><code>defer</code> statement</a> handles arbitrary cleanup with far less machinery than smart pointers.
+          </p>
+        </div>
+      </div>
+
+      <div class="bad">
+        <strong>Where refcounting can make safety <em>worse</em>:</strong>
+        <ul>
+          <li><strong>Silent reference cycles:</strong> In a region, a cyclic linked list or graph is freed cleanly when its block ends. With <code>shared_ptr</code>/<code>Rc</code>/<code>Arc</code>, two objects pointing at each other stay alive forever until you manually break the cycle with <code>weak</code> pointers.</li>
+          <li><strong>Two competing lifetime models:</strong> Mixing lexical <code>@r</code> regions with reference-counted pointers forces developers to decide which system owns every value and how the two interact when stored inside each other.</li>
+          <li><strong>More ways to forget cleanup logic:</strong> Accidental strong captures in closures or long-lived maps keep entire subgraphs alive indefinitely without any compile-time warning.</li>
+        </ul>
+      </div>
+    </section>
+
+    <section id="performance">
+      <h2><span aria-hidden="true">⚡</span> 4. Performance Impact</h2>
+      <p>
+        Vela's region allocator is essentially a <strong>pointer bump</strong> on allocation and a bulk free per chunk on
+        exit &mdash; one of the fastest allocation strategies possible. Adding reference-counted smart pointers directly
+        attacks the properties that make regions fast:
+      </p>
+
+      <ul>
+        <li><strong>Per-operation counter traffic:</strong> Every copy, function call (when passing by value), assignment, and scope exit has to update a counter and check whether it hit zero. That blocks optimizations and inserts hidden branches everywhere.</li>
+        <li><strong>Multi-core cache-line bouncing (<code>Arc</code> / thread-safe <code>shared_ptr</code>):</strong> Even when two threads only <em>read</em> shared data, copying and dropping an atomic refcount writes to the same cache line on multiple CPU cores. Under contention, that destroys scaling.</li>
+        <li><strong>Control-block memory &amp; fragmentation:</strong> Every allocation carries an extra header (strong count, weak count, or metadata) and goes through a general-purpose allocator/free-list instead of tight bump-allocated chunks.</li>
+        <li><strong>Hidden destructor cascades:</strong> Dropping the last reference to a large tree or list can trigger a sudden, unbounded recursive free latency spike right in the middle of hot code &mdash; similar to a mini GC pause.</li>
+      </ul>
+
+      <div class="good">
+        <strong>Zero-cost alternatives:</strong> An opt-in <code>own ^T@r</code> pointer never touches a counter on reads or moves &mdash; it only interacts with a region free-list when explicitly dropped. Plain <code>^T@r</code> pointers pay literally zero extra cost.
+      </div>
+    </section>
+
+    <section id="existing">
+      <h2><span aria-hidden="true">🧩</span> 5. How Vela Already Covers Smart-Pointer Use Cases</h2>
+      <p>
+        Most reasons developers reach for smart pointers in C++ or Rust already have dedicated, lower-overhead answers in Vela:
+      </p>
+      <table>
+        <thead>
+          <tr><th>Typical Smart Pointer Use</th><th>Vela's Approach Today</th><th>Docs</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>Multiple aliases to one heap object (<code>Rc&lt;T&gt;</code>)</td>
+            <td>Multiple plain <code>^T@r</code> pointers into the same region <code>r</code> &mdash; zero counters, cycles freed together.</td>
+            <td><a href="regions.html">Regions</a></td>
+          </tr>
+          <tr>
+            <td>Optional / nullable heap link (<code>Option&lt;Box&lt;T&gt;&gt;</code>)</td>
+            <td><code>maybe ^T@r</code> &mdash; null niche with zero extra space and mandatory compile-time checks.</td>
+            <td><a href="safety.html">Safety</a></td>
+          </tr>
+          <tr>
+            <td>Thread-safe shared mutable state (<code>Arc&lt;Mutex&lt;T&gt;&gt;</code>)</td>
+            <td>Opt-in <code>safe</code> state + two-tier SafeBlocks (<code>&amp;{ ... }</code> / <code>&amp;[...] { ... }</code>) and <code>safe region r</code>.</td>
+            <td><a href="safeblocks.html">SafeBlocks</a></td>
+          </tr>
+          <tr>
+            <td>Sharing channel endpoints across threads (<code>Arc&lt;Channel&gt;</code>)</td>
+            <td>Plain <code>int64_t</code> handles packing a <strong>slot index + generation</strong> &mdash; zero handle refcount traffic.</td>
+            <td><a href="channel-lifecycle.html">Lifecycle</a></td>
+          </tr>
+          <tr>
+            <td>Closing files automatically (RAII)</td>
+            <td>Opened <code>File</code> handles register closers with their region and close automatically when it exits.</td>
+            <td><a href="regions.html">Regions</a></td>
+          </tr>
+          <tr>
+            <td>Short-lived scratch allocations (<code>Box</code> in a loop)</td>
+            <td>A per-iteration inner <code>region work</code> that resets/frees at the end of every loop pass.</td>
+            <td><a href="regions.html">Regions</a></td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section id="pools">
+      <h2><span aria-hidden="true">🏊</span> 6. What Are Generational Handle Pools?</h2>
+      <p>
+        In <a href="regions.html#ideas-free">Regions &mdash; Freeing one value early</a>, <strong>pools with checked handles</strong>
+        are listed as a <em>&ldquo;Worth trying&rdquo;</em> alternative to smart pointers. If you haven't worked with
+        slot maps / generational arenas (common in game engines, ECS architectures, and compilers), the idea is very simple:
+      </p>
+
+      <p>
+        Instead of giving callers a raw pointer <code>^Entity@world</code> directly to an object's memory address,
+        a <strong>pool</strong> owns a contiguous array of slots inside a region and hands out a small <strong>handle</strong>
+        (typically one 64-bit integer) containing two numbers:
+      </p>
+      <ul>
+        <li><strong><code>index</code></strong> (which slot in the pool's array holds the item), and</li>
+        <li><strong><code>generation</code></strong> (a version counter saying <em>how many times</em> that slot has been reused).</li>
+      </ul>
+
+      <div class="diagram-box" role="img" aria-label="Lifecycle of a generational pool slot across add, remove, slot reuse, and stale handle rejection">
+        <svg viewBox="0 0 880 215" width="100%" style="display:block; max-width:860px; margin:0 auto;" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M 0 1 L 10 5 L 0 9 z" fill="#94a3b8"/>
+            </marker>
+          </defs>
+          <!-- Step 1 -->
+          <rect x="12" y="20" width="190" height="150" rx="10" fill="#1e293b" stroke="#38bdf8" stroke-width="1.5"/>
+          <text x="107" y="46" text-anchor="middle" fill="#38bdf8" font-size="13" font-weight="700">1. add(Player)</text>
+          <rect x="30" y="62" width="154" height="50" rx="6" fill="#0f172a" stroke="#334155"/>
+          <text x="107" y="83" text-anchor="middle" fill="#f8fafc" font-size="12" font-family="monospace">slot[3]: gen = 1</text>
+          <text x="107" y="101" text-anchor="middle" fill="#34d399" font-size="11" font-family="monospace">occupied: Player</text>
+          <text x="107" y="138" text-anchor="middle" fill="#cbd5e1" font-size="11">Returns handle:</text>
+          <text x="107" y="155" text-anchor="middle" fill="#fbbf24" font-size="12" font-weight="700" font-family="monospace">h1 = (idx: 3, gen: 1)</text>
+
+          <line x1="204" y1="95" x2="232" y2="95" stroke="#94a3b8" stroke-width="2" marker-end="url(#arr)"/>
+
+          <!-- Step 2 -->
+          <rect x="236" y="20" width="190" height="150" rx="10" fill="#1e293b" stroke="#fbbf24" stroke-width="1.5"/>
+          <text x="331" y="46" text-anchor="middle" fill="#fbbf24" font-size="13" font-weight="700">2. remove(h1)</text>
+          <rect x="254" y="62" width="154" height="50" rx="6" fill="#0f172a" stroke="#334155"/>
+          <text x="331" y="83" text-anchor="middle" fill="#f8fafc" font-size="12" font-family="monospace">slot[3]: gen = 2</text>
+          <text x="331" y="101" text-anchor="middle" fill="#94a3b8" font-size="11" font-family="monospace">empty (free list)</text>
+          <text x="331" y="138" text-anchor="middle" fill="#cbd5e1" font-size="11">Generation bumps to 2;</text>
+          <text x="331" y="155" text-anchor="middle" fill="#cbd5e1" font-size="11">slot pushed to free list</text>
+
+          <line x1="428" y1="95" x2="456" y2="95" stroke="#94a3b8" stroke-width="2" marker-end="url(#arr)"/>
+
+          <!-- Step 3 -->
+          <rect x="460" y="20" width="190" height="150" rx="10" fill="#1e293b" stroke="#34d399" stroke-width="1.5"/>
+          <text x="555" y="46" text-anchor="middle" fill="#34d399" font-size="13" font-weight="700">3. add(Enemy)</text>
+          <rect x="478" y="62" width="154" height="50" rx="6" fill="#0f172a" stroke="#334155"/>
+          <text x="555" y="83" text-anchor="middle" fill="#f8fafc" font-size="12" font-family="monospace">slot[3]: gen = 2</text>
+          <text x="555" y="101" text-anchor="middle" fill="#34d399" font-size="11" font-family="monospace">occupied: Enemy</text>
+          <text x="555" y="138" text-anchor="middle" fill="#cbd5e1" font-size="11">Reuses slot[3] safely:</text>
+          <text x="555" y="155" text-anchor="middle" fill="#34d399" font-size="12" font-weight="700" font-family="monospace">h2 = (idx: 3, gen: 2)</text>
+
+          <line x1="652" y1="95" x2="680" y2="95" stroke="#94a3b8" stroke-width="2" marker-end="url(#arr)"/>
+
+          <!-- Step 4 -->
+          <rect x="684" y="20" width="184" height="150" rx="10" fill="#1e293b" stroke="#f87171" stroke-width="1.5"/>
+          <text x="776" y="46" text-anchor="middle" fill="#f87171" font-size="13" font-weight="700">4. get(h1) [stale]</text>
+          <rect x="700" y="62" width="152" height="50" rx="6" fill="#0f172a" stroke="#f87171" stroke-opacity="0.55"/>
+          <text x="776" y="83" text-anchor="middle" fill="#f87171" font-size="12" font-family="monospace">1 != 2</text>
+          <text x="776" y="101" text-anchor="middle" fill="#f87171" font-size="11" font-family="monospace">mismatch!</text>
+          <text x="776" y="138" text-anchor="middle" fill="#cbd5e1" font-size="11">Does NOT touch Enemy;</text>
+          <text x="776" y="155" text-anchor="middle" fill="#f87171" font-size="12" font-weight="700" font-family="monospace">returns none (maybe)</text>
+
+          <text x="440" y="198" text-anchor="middle" fill="#94a3b8" font-size="11">One slot reused safely &mdash; old handles never silently read the wrong object or crash.</text>
+        </svg>
+        <div class="diagram-caption">
+          How a generational pool prevents use-after-free when reusing a slot inside a long-lived region.
+        </div>
+      </div>
+
+      <h3>Proposed Sketch (Design Idea &mdash; Not Shipped Syntax)</h3>
+      <p>Here is the sketch from <a href="regions.html#ideas-free">Regions</a> showing how a pool might feel in Vela:</p>
+      <pre><code><span class="comment">; Design sketch (not yet implemented in Vela)</span>
+pool entities of <span class="type">Entity</span> <span class="keyword">at</span> world
+<span class="keyword">fixed</span> player = entities.add(<span class="type">Entity</span> { health: <span class="number">100</span> })  <span class="comment">; handle (index, gen), not ^Entity</span>
+entities.remove(player)                              <span class="comment">; bumps slot gen, marks slot reusable</span>
+
+<span class="keyword">when</span> entities.get(player) <span class="keyword">is</span> {e}                     <span class="comment">; checks gen: mismatch -&gt; none</span>
+    show(e^.health)
+<span class="keyword">fi</span></code></pre>
+
+      <div class="note">
+        <strong>Vela's C runtime already uses this exact pattern!</strong>
+        You don't have to look far to see generational pools working in production inside Vela:
+        <ul>
+          <li><strong><code>File</code> handles</strong> (<code>vela__rt__file_slot</code> in <code>runtime/vela_rt.h</code>) pack a 32-bit slot index and 32-bit generation counter so reused or region-closed file handles cleanly report <code>NotOpen</code>.</li>
+          <li><strong><code>Chan[T]</code> handles</strong> (<code>vela__rt__chan_slot</code> in <code>runtime/vela_rt.h</code>) pack a slot index and atomic 32-bit generation counter (plus pin counts during teardown) so copied handles across threads never race with channel destruction and never need atomic refcounts.</li>
+        </ul>
+      </div>
+
+      <h3>Why Pools Work So Well for Long-Lived Dynamic Data</h3>
+      <div class="grid">
+        <div class="mini-card">
+          <h4>Advantages</h4>
+          <ul>
+            <li><strong>No move checker needed:</strong> Handles are plain copyable integers; store them anywhere, including cyclic graphs (nodes just store handles to each other).</li>
+            <li><strong>Memory stays bounded:</strong> Removed slots are immediately recycled for new items instead of leaking inside a long-lived region.</li>
+            <li><strong>No silent wrong-value bugs:</strong> A stale handle returns <code>none</code> (<code>maybe</code>) instead of reading whatever new object moved into that slot.</li>
+            <li><strong>Great cache locality:</strong> Slots live contiguously in memory rather than scattered across malloc nodes.</li>
+            <li><strong>Zero cycle leaks:</strong> Dropping the region frees the entire pool array at once.</li>
+          </ul>
+        </div>
+        <div class="mini-card">
+          <h4>Trade-offs &amp; Edge Cases</h4>
+          <ul>
+            <li><strong>Runtime check on access:</strong> Every <code>get(handle)</code> does a bounds check and a generation compare (fast, though not literally zero like a raw pointer dereference).</li>
+            <li><strong>Handles instead of pointers:</strong> Callers pass both the pool and handle (or call <code>pool.get(h)</code>) and handle the <code>maybe</code> result.</li>
+            <li><strong>Generation wraparound (ABA):</strong> A 32-bit generation wraps after ~4.29 billion removals/reuses of the <em>exact same slot</em>. Using a 64-bit generation (or retiring a slot if it overflows) eliminates even that theoretical collision.</li>
+            <li><strong>Borrowing across mutation:</strong> If <code>get(h)</code> returns a temporary pointer into a growing slice, code must not remove/grow the pool while holding that pointer (or the pool uses chunked pages so existing slot addresses never move).</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section id="verdict">
+      <h2><span aria-hidden="true">✅</span> 7. Verdict &amp; Recommended Path for Vela</h2>
+      <div class="card">
+        <table>
+          <thead>
+            <tr><th>Feature</th><th>Status / Recommendation</th><th>Why</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Refcounted smart pointers</strong><br>(<code>shared_ptr</code>, <code>Rc</code>, <code>Arc</code>)</td>
+              <td><span class="badge b-red">Skip</span></td>
+              <td>Does not improve core memory safety, introduces cycle leaks, adds hidden counter/atomic overhead, and clashes with regions and SafeBlocks.</td>
+            </tr>
+            <tr>
+              <td><strong>Move-only owning pointer</strong><br>(<code>own ^T@r</code> + <code>drop</code>)</td>
+              <td><span class="badge b-blue">Recommended (long term)</span></td>
+              <td>Zero overhead on reads/moves, solves early single-object freeing inside long-lived regions without cycles. Requires a compiler move checker.</td>
+            </tr>
+            <tr>
+              <td><strong>Generational handle pools</strong><br>(<code>Pool[T]@r</code> / <code>pool</code>)</td>
+              <td><span class="badge b-purple">Worth trying</span></td>
+              <td>Safe, bounded memory for games, caches, and editable graphs with no move checker required. Can even start as a small standard-library module before deciding on dedicated syntax.</td>
+            </tr>
+            <tr>
+              <td><strong>Scope cleanup</strong><br>(<code>defer</code>)</td>
+              <td><span class="badge b-green">Preferred for resources</span></td>
+              <td>Closes external handles/locks deterministically without dragging smart-pointer destructors into every type.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="good">
+        <strong>Bottom line:</strong> Keep plain <code>^T@r</code> pointers raw, non-null, and zero-overhead.
+        Skip reference counting entirely. When Vela needs early per-object reclamation inside long-lived regions,
+        reach for <strong>generational handle pools</strong> (simple, proven inside Vela's own runtime) and, long term,
+        opt-in <strong><code>own ^T@r</code></strong> linear pointers.
+      </div>
+    </section>
+
+  </main>
+
+  <footer>
+    <p>
+      Vela — Smart Pointers, Shared Pointers &amp; Generational Pools Evaluation.
+      See also <a href="regions.html">Regions</a>, <a href="safety.html">Safety</a>,
+      <a href="safeblocks.html">SafeBlocks</a>, <a href="channel-lifecycle.html">Channel Lifecycle</a>,
+      and <a href="future.html#memory">Future Directions</a>.
+    </p>
+  </footer>
+
+  <div id="vela-scroll-bar" aria-hidden="true"></div>
+  <button id="vela-back-top" type="button" aria-label="Back to top">&uarr; Top</button>
+  <script>
+    (function () {
+      const bar = document.getElementById('vela-scroll-bar');
+      const btn = document.getElementById('vela-back-top');
+      if (!bar || !btn) return;
+      function updateScroll() {
+        const doc = document.documentElement;
+        const max = doc.scrollHeight - doc.clientHeight;
+        bar.style.width = (max > 0 ? Math.min(100, (window.scrollY / max) * 100) : 0) + '%';
+        btn.classList.toggle('visible', window.scrollY > 360);
+      }
+      window.addEventListener('scroll', updateScroll, { passive: true });
+      btn.addEventListener('click', () => window.scrollTo({ top: 0, behavior: 'smooth' }));
+      updateScroll();
+    })();
+  </script>
+</body>
+</html>

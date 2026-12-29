@@ -247,7 +247,7 @@
     <h1>Vela <span>vs.</span> The Landscape</h1>
     <p class="tagline">A practical comparison across the programming-language spectrum.</p>
     <nav class="top-nav" aria-label="Vela documentation">
-      <a href="index.html">Guide</a>
+      <a href="vela.html">Guide</a>
       <a href="regions.html">Regions</a>
       <a href="safety.html">Safety</a>
       <a href="channels.html">Channels</a>
@@ -463,7 +463,7 @@
           <li><strong>Memory Lifecycles (<code>02_binary_trees</code>):</strong> Vela <strong>126.2 ms (7.7 MB RSS)</strong> beats Go GC (<code>554.1 ms</code>, 4.39x slower) and un-arenad C <code>malloc</code>/<code>free</code> (<code>295.7 ms</code>, 2.34x slower).</li>
           <li><strong>Tight Scalar Math (<code>01_mandelbrot</code>):</strong> Vela <strong>250.2 ms</strong> stays close to Rust (<code>251.5 ms</code>), Zig (<code>249.6 ms</code>), and Go (<code>256.7 ms</code>), while C leads at <code>159.9 ms</code>.</li>
           <li><strong>HTTP Server (<code>07_web_server</code>):</strong> <code>std/web</code> hits <strong>35,861 req/s at 3.3 MB RSS</strong> (beating Go <code>20,653 req/s</code> at 14.2 MB RSS) with <strong>14&ndash;222 KB</strong> stripped binaries.</li>
-          <li><strong>Where Vela is actively closing gaps:</strong> Token Ring channel hops (<code>539.0 ms</code> OS pthreads &rarr; targeting user-space M:N fibers) and vector math loops (<code>N-Body</code>/<code>Matmul</code> via <code>sqrt</code> lowering &amp; loop bounds hoisting). See <a href="benchmarks.html">Benchmarks</a>.</li>
+          <li><strong>Where Vela is actively closing gaps:</strong> Token Ring channel hops (stored capture <code>539.0 ms</code> pre-C1+C2; post-C1+C2 <code>~31 ms</code> vs Go <code>~16.6 ms</code> on a 20-CPU host, targeting user-space M:N fibers for Go-tier oversubscribed scaling) and vector math loops (<code>N-Body</code>/<code>Matmul</code> via <code>sqrt</code> lowering &amp; loop bounds hoisting). See <a href="benchmarks.html">Benchmarks</a>.</li>
         </ul>
       </div>
     </section>
@@ -479,7 +479,7 @@
         anywhere that outlives their region, so use-after-free and double free can't happen, with no garbage collector, reference counts, or borrow
         checker. To keep a value longer than its region, a program copies it into a longer-lived one with
         <code>value.copy()</code>, which follows pointers and keeps shared values shared, much like a deep clone. The costs:
-        memory is freed a whole region at a time, and one value's pointers all live in one region (see <a href="index.html#regions">Memory and Regions</a>, and <a href="regions.html">Vela Regions</a> for the
+        memory is freed a whole region at a time, and one value's pointers all live in one region (see <a href="vela.html#regions">Memory and Regions</a>, and <a href="regions.html">Vela Regions</a> for the
         full guide, its limitations, and their workarounds).
       </p>
       <div class="table-wrap">
@@ -511,8 +511,9 @@
       <div class="note">
         Regions are the closest match to how Zig programs use arena allocators, and to the region systems of
         languages such as Cyclone, with the checking kept to a few rules. Allocation is a pointer bump, and freeing
-        a region costs one call per chunk. <a href="future.html#memory">Future Directions</a> keeps the other options,
-        such as move-only pointers and borrowed references, as ways to grow the model.
+        a region costs one call per chunk. See <a href="smart-pointers.html">Smart Pointers &amp; Pools</a> for why Vela
+        skips reference counting, and <a href="future.html#memory">Future Directions</a> for other options such as
+        move-only pointers and borrowed references.
       </div>
     </section>
 
@@ -599,7 +600,7 @@
         <code>similar</code>, <code>shown</code>, and <code>ordered</code>, where Rust has traits and <code>impl</code> blocks, C++ concepts (or
         nothing, and errors deep inside a template), and Go interfaces used as constraints. That makes generic code
         readable and its errors short. A type that has a method is asked for by a
-        <a href="index.html#patterns">pattern</a>, <code>&lt;T: Shaped&gt;</code>, which a shape or kind says it follows
+        <a href="vela.html#patterns">pattern</a>, <code>&lt;T: Shaped&gt;</code>, which a shape or kind says it follows
         (<code>shape Circle::Shaped</code>), much as a Rust type implements a trait, but written in the type's own block,
         so no other module adds one to it, and with no pattern as the type of a value, where Rust has <code>dyn</code> and
         Go's interfaces are just that. A pattern may give a method a default body, as a trait does, and ask for fields,
@@ -610,7 +611,7 @@
         messages that come with it.
       </p>
       <p>
-        A kind can <a href="index.html#kind-imitation">imitate</a> another, having all its variants before its own
+        A kind can <a href="vela.html#kind-imitation">imitate</a> another, having all its variants before its own
         (<code>kind AppError::ParseErr</code>), and a value of the kind imitated goes where the imitating one is
         expected, so a task can send on another task's failure as its own. Rust gets there by wrapping one
         <code>enum</code> in a variant of another and writing a <code>From</code> conversion for <code>?</code>,
@@ -619,7 +620,7 @@
         subclasses no <code>switch</code> can check for every case.
       </p>
       <p>
-        A <a href="index.html#pipes">pipe</a>, <code>line |&gt; quantity() |&gt; reserve(5)</code>, reads calls in the
+        A <a href="vela.html#pipes">pipe</a>, <code>line |&gt; quantity() |&gt; reserve(5)</code>, reads calls in the
         order they run, as F#, OCaml, and Elixir's <code>|&gt;</code> do; <code>|&gt;&gt;</code> gives the value to the
         second argument, where Elixir always gives the first and Hack writes a placeholder. A step that fails stops the
         chain, which then fails with that failure, much as Rust's <code>?</code> leaves a function, but the chain stays
@@ -699,7 +700,7 @@
       <div class="note">
         <strong>When to choose Vela:</strong> learning about compilers and language design, experiments, and
         small demos where you want C performance without C syntax. (Vela reads input a line or a number at a time, and
-        files through its <a href="std.html">library</a>; see <a href="index.html#limits">Current Limits</a>.)
+        files through its <a href="std.html">library</a>; see <a href="vela.html#limits">Current Limits</a>.)
         <br><br>
         <strong>When to avoid Vela:</strong> production systems, large teams, programs that need built-in hash sets, arbitrary shared-memory multithreading outside actors/channels (<a href="concurrency.html">Concurrency</a>), or long-running programs whose data changes piece by piece, since
         regions free memory in bulk (see <a href="regions.html#limits">the workarounds</a>).
