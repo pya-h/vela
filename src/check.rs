@@ -29089,7 +29089,11 @@ fn fold_binary(op: BinaryOp, a: Constant, b: Constant, span: Span) -> Result<Con
                 _ => 0.0,
             };
             let (x, y) = (wide(&x), wide(&y));
-            float(x.powf(y), x == 0.0 && y < 0.0)
+            if y.to_bits() == 0.5_f64.to_bits() && x > 0.0 {
+                float(x.sqrt(), false)
+            } else {
+                float(x.powf(y), x == 0.0 && y < 0.0)
+            }
         }
         (
             BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div | BinaryOp::Mod,

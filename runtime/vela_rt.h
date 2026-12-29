@@ -363,6 +363,22 @@ static inline bool vela__rt__math_is_finite(double x) {
     return isfinite(x) != 0;
 }
 
+/* Correctly rounded `x ** 0.5` preserving C11 `pow(x, 0.5)` special values, errno, and FE_INVALID without calling `pow`.
+ * Adding `+ 0.0` folds `-0.0` to `+0.0` branchlessly in the default round-to-nearest-even mode (no `fesetround` in Vela). */
+static inline double vela__rt__sqrt_half(double x) {
+    if (x == -(double)INFINITY) {
+        return (double)INFINITY;
+    }
+    return sqrt(x) + 0.0;
+}
+
+static inline float vela__rt__sqrt_half_f32(float x) {
+    if (x == -INFINITY) {
+        return INFINITY;
+    }
+    return sqrtf(x) + 0.0f;
+}
+
 /* Any squaring overflow means the final power would overflow too. */
 static inline int64_t vela__rt__pow(int64_t a, int64_t b, const char* at) {
     int64_t result = 1;

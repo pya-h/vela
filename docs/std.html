@@ -681,7 +681,7 @@ show(kept.line() <span class="keyword">at</span> r { <span class="keyword">failu
         <code>e</code> by name can't name a variable <code>e</code>; one that writes <code>math.e</code> can.
       </p>
       <div class="note">
-        <strong>Performance Note (<a href="benchmarks.html#root-causes"><code>L1</code> in Benchmarks</a>):</strong> Today <code>x ** 0.5</code> calls C <code>pow(x, 0.5)</code> rather than hardware <code>sqrt(x)</code>. <code>math.sqrt(x)</code> already wraps C <code>sqrt()</code> directly; lowering literal <code>x ** 0.5</code> to <code>sqrt()</code> is Track C's top quick win (~2&ndash;3x speedup in a local N-Body prototype, with edge-case semantics to verify).
+        <strong>Performance Note (<a href="benchmarks.html#root-causes"><code>L1</code> in Benchmarks</a>):</strong> Constant exponent <code>0.5</code> (<code>x ** 0.5</code>, <code>x **= 0.5</code>, or a macro equal to <code>0.5</code>) now lowers to hardware <code>sqrt()</code> via <code>vela__rt__sqrt_half</code> / <code>vela__rt__sqrt_half_f32</code>, preserving C11 <code>pow</code>'s special values (<code>-0.0 &rarr; +0.0</code>, <code>-inf &rarr; +inf</code>, <code>errno</code>/<code>FE_INVALID</code>) without calling <code>pow()</code> (~3.9x faster on N-Body on the same host). <code>math.sqrt(x)</code> remains available for direct IEEE <code>sqrt()</code> semantics.
       </div>
     </section>
 

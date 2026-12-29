@@ -1062,8 +1062,8 @@
           <h3>Weak Points (Where Vela Lags Today)</h3>
           <ul>
             <li><strong>Channel Latency &amp; OS-Thread Contention (<code>03_concurrency</code>):</strong> The stored capture shows Vela at <code>539.0 ms</code> vs Go's <code>34.0 ms</code>, the slowest of five, paying OS kernel <code>pthread_cond_wait()</code> context switches and global table mutex locking on every single message pass (C/Rust/Zig in the same 485–492 ms OS-thread band). <strong>C1+C2 are implemented</strong>: lock-free channel slot lookup plus an atomic ring with adaptive spin before a Linux <code>futex</code> wait (portable condvar fallback), cutting the 100k token-hop ring to <strong>~31 ms</strong> on a 20-CPU host (vs old mutex/condvar ~308 ms, Go <strong>~16.6 ms</strong> on the same host). Under oversubscription (4 workers on 2 CPUs), spinning rises to ~88–102 ms vs Go's ~14.6 ms.</li>
-            <li><strong>Blocked SIMD Auto-Vectorization (<code>09_matmul</code>, <code>04_quicksort</code>):</strong> Even though GCC runs with <code>-O3 -march=native</code>, per-iteration bounds-check and integer-overflow trap branches sit inside inner loops, preventing AVX2 vectorization (<code>688.5 ms</code> vs C's <code>150.8 ms</code>).</li>
-            <li><strong>Missing <code>sqrt</code> Lowering (<code>08_nbody</code>):</strong> Writing <code>dist2 ** 0.5</code> emits software <code>pow(dist2, 0.5)</code> instead of hardware <code>sqrt(dist2)</code>; a local sqrt-only prototype cut runtime roughly <strong>2–3x</strong> (<code>708.2 ms</code> vs Rust <code>186.9 ms</code>).</li>
+            <li><strong>Blocked SIMD Auto-Vectorization (<code>09_matmul</code>, <code>04_quicksort</code>):</strong> The stored capture shows Vela at <code>688.5 ms</code> vs C's <code>150.8 ms</code> because per-iteration overflow (<code>vela__rt__add</code>) and bounds (<code>vela__rt__index</code>) trap branches blocked GCC AVX2 vectorization. <strong>L2b is implemented</strong> for non-stepped exclusive <code>each</code> loops with affine indexing (guarded fast path + exact checked fallback), cutting same-host Matmul from <code>654.1 ms</code> to <strong><code>162.2 ms</code></strong> (<strong>4.03x faster</strong>; C <code>138.5 ms</code>, Rust <code>147.5 ms</code>, Zig <code>241.4 ms</code>, Go <code>463.1 ms</code>).</li>
+            <li><strong>Missing <code>sqrt</code> Lowering (<code>08_nbody</code>):</strong> The stored capture shows Vela at <code>708.2 ms</code> vs Rust <code>186.9 ms</code> because <code>dist2 ** 0.5</code> emitted software <code>pow(dist2, 0.5)</code>. <strong>L1 is implemented</strong>: constant exponent <code>0.5</code> now lowers to branchless <code>sqrt(x) + 0.0</code> (preserving <code>-0.0 &rarr; +0.0</code>, <code>-inf &rarr; +inf</code>, <code>errno</code>, and <code>FE_INVALID</code>), cutting same-host N-Body from <code>649.4 ms</code> to <strong><code>167.8 ms</code></strong> (<strong>3.87x faster</strong>; C <code>156.7 ms</code>, Rust <code>144.3 ms</code>, Zig <code>145.6 ms</code>, Go <code>280.3 ms</code>).</li>
             <li><strong>Checked Loops in Sieve (<code>05_prime_sieve</code>):</strong> Hot <code>loop</code> induction updates and bool-slice accesses pay bounds/overflow traps, costing <code>180.2 ms</code> vs Rust's <code>104.1 ms</code> (1.73x).</li>
             <li><strong>Single-Acceptor Funnel in <code>serve_concurrent</code> (<code>07_web_server</code>):</strong> All incoming sockets route through a single <code>poll(1, 20)</code> acceptor loop into a bounded <code>Chan[int]</code> with blocking reads/drains, trailing Zig by <strong>1.96x</strong> and C/Rust by ~15–18%, while using <code>3.3 MB</code> vs C <code>1.7 MB</code> and limiting high-connection C10K concurrency.</li>
             <li><strong>Hash Map Growth Retention &amp; Duplicate Probing (<code>06_hashmap</code>):</strong> Vela's map uses <code>16.3 MB</code> Peak RSS vs Rust/Go/Zig at <code>8.3–8.8 MB</code>: old growth tables remain in the region while the final table stays live, and <code>counts[key] = counts[#key] {0}+1</code> hashes/probes twice. Runtime is <code>175.5 ms</code> vs C <code>131.8 ms</code>.</li>
@@ -1148,8 +1148,8 @@ vela__rt__chan_unpin(chan);                       // 4. seq_cst-- memory barrier
         </div>
         <div class="pipe-diagram">
           <div class="pipe-lane">
-            <span class="pipe-tag bad">Current C11</span>
-            <span class="pipe-node hot">pow(dist2, 0.5) libm call</span>
+            <span class="pipe-tag bad">Pre-L1 / Current</span>
+            <span class="pipe-node hot">pow(dist2, 0.5) (fixed in L1)</span>
             <span class="pipe-arrow">&rarr;</span>
             <span class="pipe-node hot">vela__rt__add(in_off, j) trap</span>
             <span class="pipe-arrow">&rarr;</span>
@@ -1169,8 +1169,8 @@ vela__rt__chan_unpin(chan);                       // 4. seq_cst-- memory barrier
           </div>
         </div>
         <ul>
-          <li><strong><code>dist2 ** 0.5</code> Emits Software <code>pow()</code>:</strong> In <code>src/codegen.rs</code>, float exponentiation lowers to <code>pow((double)dist2, (double)0.5)</code>. Without <code>-ffast-math</code>, GCC cannot convert general <code>pow()</code> into hardware <code>sqrt()</code>. Replacing only that call in a local prototype cut N-Body roughly <strong>2–3x</strong>; 50M pair iterations dominate the 5,000,000-step loop.</li>
-          <li><strong>Inner-Loop Trap Branches Block AVX2 SIMD:</strong> In <code>matmul.vela</code>'s 1-billion-op inner loop, every element runs checked <code>vela__rt__add</code> and <code>vela__rt__index</code> (potential <code>abort()</code> exits), and slices lack <code>__restrict</code>. GCC refuses SIMD vectorization when every iteration has trapping control flow and potential pointer aliasing. Similarly, <code>nbody</code>'s compound <code>b[i].vx -= ...</code> updates repeat bounds/overflow checks across the field accesses. A local Matmul prototype with inner traps removed and non-aliasing pointers ran <strong>3–5x faster</strong> (directional, noisy timings).</li>
+          <li><strong><code>dist2 ** 0.5</code> Now Lowers to Hardware <code>sqrt</code> (<code>L1</code> Implemented):</strong> Previously <code>src/codegen.rs</code> emitted <code>pow((double)dist2, (double)0.5)</code>, which GCC kept as a libm call across 50M pair iterations even with <code>-fno-math-errno -fno-trapping-math</code>. Constant exponent <code>0.5</code> (including <code>float32</code>, <code>**= 0.5</code>, and macros equal to <code>0.5</code>) now calls <code>vela__rt__sqrt_half</code> / <code>vela__rt__sqrt_half_f32</code> (<code>if (x == -inf) return +inf; return sqrt(x) + 0.0;</code>), preserving C11 <code>pow</code> special values, <code>errno</code>, and <code>FE_INVALID</code> while cutting same-host N-Body from <code>649.4 ms</code> to <strong><code>167.8 ms</code></strong> (vs C <code>156.7 ms</code>, Rust <code>144.3 ms</code>, Go <code>280.3 ms</code>).</li>
+          <li><strong>Inner-Loop Trap Branches Blocked AVX2 SIMD (<code>L2b</code> Implemented):</strong> Previously, <code>matmul.vela</code>'s 1-billion-op inner loop ran checked <code>vela__rt__add</code> and <code>vela__rt__index</code> on every element, causing GCC to report <code>not vectorized: latch block not empty</code> (ablation proved the overflow check <code>vela__rt__add</code> was the primary SIMD blocker). Guarded fast-loop versioning (<code>L2b</code>) now verifies bounds and overflow once in the preheader and runs an unchecked AVX2-vectorized fast loop with the exact checked loop as fallback, cutting same-host Matmul from <code>654.1 ms</code> to <strong><code>162.2 ms</code></strong> (<strong>4.03x faster</strong>; C <code>138.5 ms</code>, Rust <code>147.5 ms</code>, Zig <code>241.4 ms</code>, Go <code>463.1 ms</code>).</li>
         </ul>
 <pre><code>// Actual emitted C inside matmul's innermost loop (1,000,000,000 iterations):
 double* vela__place__23 = &amp;(*vela__at__slice__float(
@@ -1330,20 +1330,20 @@ double* vela__place__23 = &amp;(*vela__at__slice__float(
       <div class="imp-grid cols-2">
         <div class="imp-card">
           <div>
-            <div class="imp-top"><span class="imp-id">L1</span><span class="badge-tag tag-win">Codegen &bull; Quick Win</span></div>
-            <div class="imp-name">Lower <code>x ** 0.5</code> to <code>sqrt(x)</code> + <code>std/math.sqrt</code></div>
-            <p class="imp-desc"><strong>How &amp; Why:</strong> Detect literal exponent <code>0.5</code> on float power in <code>src/codegen.rs</code> and emit C <code>sqrt((double)x)</code> &rarr; single x86-64 <code>sqrtsd</code> hardware instruction instead of calling <code>libm pow()</code> 50M times.<br><strong>Consequences:</strong> verify edge semantics first &mdash; <code>-0.0</code>, negative inputs, NaN/Inf, errno/fenv behavior can differ between <code>pow</code> and <code>sqrt</code>. If exact libm behavior is required, keep a guarded fallback; <code>std/math.sqrt</code> already exists as an explicit opt-in, while changing <code>** 0.5</code> itself changes float edge semantics and requires owner approval.</p>
+            <div class="imp-top"><span class="imp-id">L1</span><span class="badge-tag tag-win">Implemented &bull; Same-Host 3.87x</span></div>
+            <div class="imp-name">Lower <code>x ** 0.5</code> to <code>sqrt(x)</code> (C11 <code>pow</code> Special Values Kept)</div>
+            <p class="imp-desc"><strong>How &amp; Why:</strong> Constant exponent <code>0.5</code> (literal, <code>**= 0.5</code>, or macro equal to <code>0.5</code>) lowers to <code>vela__rt__sqrt_half</code> / <code>vela__rt__sqrt_half_f32</code> in <code>runtime/vela_rt.h</code>: <code>if (x == -inf) return +inf; return sqrt(x) + 0.0;</code>, emitting hardware <code>vsqrtsd</code> + <code>vaddsd</code> instead of 50M <code>pow()</code> calls. Compile-time macro folding in <code>src/check.rs</code> matches <code>x.sqrt()</code> for positive <code>x</code>.<br><strong>Semantics &amp; Tradeoff:</strong> preserves <code>-0.0 &rarr; +0.0</code>, <code>-inf &rarr; +inf</code>, <code>NaN</code>, <code>errno</code>, and <code>FE_INVALID</code>; positive finite inputs are IEEE 754 correctly rounded (slightly more accurate than glibc <code>pow</code>). Exact squares no longer raise glibc's spurious <code>FE_INEXACT</code>. Only the <code>vaddsd</code> / <code>-inf</code> check separates this (~167.8 ms) from bare <code>sqrt</code> (~156 ms); <code>std/math.sqrt</code> remains available.</p>
           </div>
-          <div class="imp-meta"><span>Est. Impact: <strong>~2x&ndash;3x faster</strong> N-Body (prototype)</span><span>708 ms &rarr; ~300&ndash;360 ms; combined L1&ndash;L3 targets C/Rust</span></div>
+          <div class="imp-meta"><span>Measured (same host): <strong>3.87x faster</strong> N-Body</span><span>649.4 ms &rarr; 167.8 ms (C 156.7 ms, Go 280.3 ms)</span></div>
         </div>
 
         <div class="imp-card">
           <div>
-            <div class="imp-top"><span class="imp-id">L2</span><span class="badge-tag tag-win">Compiler &bull; High Impact</span></div>
-            <div class="imp-name">Loop-Header Range, Bounds &amp; Overflow Check Hoisting</div>
-            <p class="imp-desc"><strong>How &amp; Why:</strong> For bounded <code>each i in 0..n</code> loops, prove affine index expressions and induction updates in the pre-header, trap once if a bound/overflow is possible, and omit per-element inner traps via a guarded fast path. This unlocks GCC AVX2 vectorization for Matmul's inner loop.<br><strong>Consequences:</strong> needs a checked fallback/versioned loop for cases the proof cannot discharge, preserving exact trap conditions, messages, and timing; code size and compile time grow, and unsound range assumptions would silently remove safety checks.</p>
+            <div class="imp-top"><span class="imp-id">L2</span><span class="badge-tag tag-win">Implemented &bull; Same-Host 4.03x</span></div>
+            <div class="imp-name">Loop-Header Range, Bounds &amp; Overflow Check Versioning</div>
+            <p class="imp-desc"><strong>How &amp; Why:</strong> Non-stepped exclusive <code>each</code> loops with affine slice/array indexing (<code>s[j]</code>, <code>s[off + j]</code>, <code>s[j + off]</code>, <code>s[off - j]</code>) now check overflow-free bounds once in the preheader using <code>vela__rt__add_overflows</code> / <code>vela__rt__sub_overflows</code> and emit an unchecked fast loop (unlocking GCC 32-byte AVX2 vectorization) alongside the exact checked fallback. Soundness rules restrict versioning to plain immutable local bases/offsets with no jumps, active events, or nested fallback bloat.<br><strong>Semantics &amp; Tradeoff:</strong> preserves exact trap conditions, source locations, partial writes, and zero-trip behavior via the fallback. Stripped Matmul binary size (<code>18,560 B</code>) and RSS (<code>24,784 KB</code>) stayed unchanged; non-affine or <code>loop</code>-based loops (such as Sieve's marking loop) remain covered by <code>L4</code>.</p>
           </div>
-          <div class="imp-meta"><span>Est. Impact: <strong>3x&ndash;4.5x</strong> Matmul (prototype)</span><span>688 ms &rarr; ~155&ndash;230 ms; +~10&ndash;25% Qsort</span></div>
+          <div class="imp-meta"><span>Measured (same host): <strong>4.03x faster</strong> Matmul</span><span>654.1 ms &rarr; 162.2 ms (C 138.5 ms, Rust 147.5 ms, Zig 241.4 ms)</span></div>
         </div>
 
         <div class="imp-card">
@@ -1863,10 +1863,10 @@ double* vela__place__23 = &amp;(*vela__at__slice__float(
         peers: [{ label: 'Rust', val: 186.9, color: '#f97316' }, { label: 'C', val: 211.9, color: '#3b82f6' }, { label: 'Zig', val: 216.3, color: '#eab308' }, { label: 'Go', val: 310.3, color: '#06b6d4' }],
         calc: on => {
           let t = 708.2;
-          if (on('L1')) t = 330.0;
-          if (on('L2')) t *= 0.76;
-          if (on('L3')) t *= 0.78;
-          return Math.max(185.0, t);
+          if (on('L1')) t = 183.0;
+          if (on('L2')) t *= 0.96;
+          if (on('L3')) t *= 0.96;
+          return Math.max(175.0, t);
         }
       },
       {
@@ -1874,8 +1874,8 @@ double* vela__place__23 = &amp;(*vela__at__slice__float(
         peers: [{ label: 'C', val: 150.8, color: '#3b82f6' }, { label: 'Rust', val: 233.4, color: '#f97316' }, { label: 'Zig', val: 315.6, color: '#eab308' }, { label: 'Go', val: 556.7, color: '#06b6d4' }],
         calc: on => {
           let t = 688.5;
-          if (on('L2')) t *= 0.28;
-          if (on('L3')) t *= 0.82;
+          if (on('L2')) t = 171.0;
+          if (on('L3')) t *= 0.90;
           return Math.max(150.0, t);
         }
       },

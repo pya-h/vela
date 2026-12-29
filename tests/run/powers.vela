@@ -7,6 +7,8 @@
 #KILO = 2 ** 10
 #ROOT_TWO = 2.0 ** 0.5
 #HALF = 2 ** -1
+#EXP_HALF = 0.5
+#NEG_ZERO_ROOT = (-0.0) ** 0.5
 #BYTE = unit(2) ** 7
 
 task cube(x: float) -> float
@@ -31,4 +33,22 @@ task main()
     flex three = 3
     show(three ** 39)
     show(KILO, " ", ROOT_TWO, " ", HALF, " ", BYTE)
+    ; `** 0.5` uses sqrt while keeping pow's special values (-0 -> +0, -inf -> +inf).
+    flex neg_zero = -0.0
+    flex pos_zero = 0.0
+    flex neg_inf = -1.0 / 0.0
+    flex pos_inf = 1.0 / 0.0
+    flex neg_one = -1.0
+    flex nan_val = 0.0 / 0.0
+    show(1.0 / (neg_zero ** 0.5), " ", 1.0 / (pos_zero ** 0.5), " ", 1.0 / NEG_ZERO_ROOT)
+    show(neg_inf ** 0.5, " ", pos_inf ** 0.5)
+    show(neg_one ** 0.5, " ", nan_val ** 0.5, " ", 4.0 ** 0.5)
+    flex f32: float32 = 9.0
+    flex f32_nz: float32 = -0.0
+    flex f32_ni: float32 = float32(-1.0) / float32(0.0)
+    show(f32 ** 0.5, " ", float32(1.0) / (f32_nz ** 0.5), " ", f32_ni ** 0.5)
+    flex s = 25.0
+    s **= 0.5
+    flex dyn = 0.5
+    show((16.0) ** EXP_HALF, " ", s, " ", 16.0 ** dyn)
 fi

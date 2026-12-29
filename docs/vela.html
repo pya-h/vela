@@ -1350,7 +1350,10 @@ show(<span class="number">7</span> / <span class="number">2.0</span>)           
           and whether the exponent is negative is known only when the program runs, so the power is a
           <code>float</code>: <code>2 ** k</code> is a float even when <code>k</code> is 3.</li>
         <li>A power with a <code>float</code> on either side is a <code>float</code>, computed by C's
-          <code>pow</code>: <code>9 ** 0.5</code> is 3, and <code>(-8.0) ** (1.0 / 3.0)</code> is nan. Here an
+          <code>pow</code>: <code>(-8.0) ** (1.0 / 3.0)</code> is nan. A constant exponent of <code>0.5</code>
+          (<code>9 ** 0.5</code> is 3, <code>x ** 0.5</code>) uses hardware square root for the correctly rounded
+          result while keeping <code>pow</code>'s special values (<code>-0.0</code> gives <code>0.0</code>,
+          <code>-inf</code> gives <code>inf</code>, negative finite values give <code>nan</code>). Here an
           <code>int</code> and a <code>float</code> mix, as they do in no other arithmetic.</li>
         <li>A <code>unit</code> raised to a <code>unit</code> is a <code>unit</code>, and one past 255 stops the
           program (<em>3 ** 6 does not fit in a unit</em>). A number written out as the exponent is a unit there

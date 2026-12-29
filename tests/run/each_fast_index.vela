@@ -1,0 +1,143 @@
+; Guarded fast path for affine indexing in non-stepped exclusive `each` loops.
+
+#OFFSET = 2
+
+task fill_and_sum(n: int) -> int
+    region r
+    flex a = new [int]([0 # n]) at r
+    flex b = new [int]([0 # n]) at r
+    flex c = new [int]([0 # n]) at r
+    flex off = 0
+
+    each j in 0..n
+        a[j] = j + 1
+        b[off + j] = (j + 1) * 2
+        c[j + off] += a[j] + b[j]
+    fi
+
+    flex sum = 0
+    each j in 0..n
+        sum += c[j]
+    fi
+    <- sum
+fi
+
+task reverse_dot(n: int) -> int
+    region r
+    flex a = new [int]([0 # n]) at r
+    flex b = new [int]([0 # n]) at r
+    each j in 0..n
+        a[j] = j + 1
+        b[j] = j + 10
+    fi
+    flex off = n - 1
+    flex acc = 0
+    each j in 0..n
+        acc += a[j] * b[off - j]
+    fi
+    <- acc
+fi
+
+task macro_and_neg_offset() -> int
+    region r
+    flex xs = new [int]([10, 20, 30, 40, 50]) at r
+    flex s1 = 0
+    each j in 0..3
+        s1 += xs[OFFSET + j]
+    fi
+    flex s2 = 0
+    each j in 1..4
+        s2 += xs[-1 + j]
+    fi
+    <- s1 * 1000 + s2
+fi
+
+task fixed_array_fast() -> int
+    flex arr: [int#4] = [1, 2, 3, 4]
+    flex acc = 0
+    each j in 0..4
+        acc += arr[j]
+    fi
+    <- acc
+fi
+
+task zero_trip_loops() -> int
+    region r
+    flex xs = new [int]() at r
+    flex acc = 0
+    each j in 0..0
+        acc += xs[j]
+    fi
+    each j in 5..2
+        acc += xs[j]
+    fi
+    <- acc
+fi
+
+task nested_matmul_tiny(n: int) -> int
+    region r
+    flex size = n * n
+    flex a = new [int]([0 # size]) at r
+    flex b = new [int]([0 # size]) at r
+    flex c = new [int]([0 # size]) at r
+    each i in 0..n
+        fixed row = i * n
+        each j in 0..n
+            a[row + j] = i + j + 1
+            b[row + j] = i * 2 + j
+        fi
+    fi
+    each i in 0..n
+        fixed row = i * n
+        each k in 0..n
+            fixed av = a[row + k]
+            fixed brow = k * n
+            each j in 0..n
+                c[row + j] += av * b[brow + j]
+            fi
+        fi
+    fi
+    flex tr = 0
+    each i in 0..n
+        tr += c[i * n + i]
+    fi
+    <- tr
+fi
+
+task mutated_offset_uses_fallback() -> int
+    region r
+    flex xs = new [int]([10, 20, 30, 40]) at r
+    flex off = 0
+    flex acc = 0
+    each j in 0..2
+        acc += xs[off + j]
+        off = 2
+    fi
+    <- acc
+fi
+
+task mutated_slice_uses_fallback() -> int
+    region r
+    flex a = new [int]([1, 2, 3]) at r
+    flex b = new [int]([100, 200, 300]) at r
+    flex acc = 0
+    each j in 0..3
+        acc += a[j]
+        when j == 0
+            a = b
+        fi
+    fi
+    <- acc
+fi
+
+task main()
+    show(fill_and_sum(5))
+    show(fill_and_sum(0))
+    show(reverse_dot(4))
+    show(macro_and_neg_offset())
+    show(fixed_array_fast())
+    show(zero_trip_loops())
+    show(nested_matmul_tiny(4))
+    show(mutated_offset_uses_fallback())
+    show(mutated_slice_uses_fallback())
+fi

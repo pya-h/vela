@@ -115,6 +115,55 @@ pub struct Generator {
     block_safe_vars: Vec<Vec<String>>,
     block_safe_arrays: Vec<Vec<(String, u64, bool)>>,
     safe_cleanups: Vec<Vec<(String, String)>>,
+    global_vars: HashSet<String>,
+    /// Inside the fast version of a guarded `each` loop, maps slice/array
+    /// index expressions whose bounds and index arithmetic were proved safe
+    /// at the loop preheader to their unchecked C indexing expressions.
+    fast_indices: HashMap<*const Expr, FastIndex>,
+    /// True while emitting the checked fallback branch of a versioned `each`
+    /// loop, avoiding nested versioning blowup inside cold fallback code.
+    in_fast_fallback: bool,
+}
+
+#[derive(Clone, Eq, PartialEq, Hash)]
+enum FastOffset {
+    Var(String),
+    Const(i64),
+}
+
+impl FastOffset {
+    fn to_c(&self) -> String {
+        match self {
+            FastOffset::Var(name) => c_ident(name),
+            FastOffset::Const(n) => format!("INT64_C({})", n),
+        }
+    }
+}
+
+#[derive(Clone, Eq, PartialEq, Hash)]
+enum FastIndexKind {
+    Direct,
+    Add(FastOffset),
+    SubFrom(FastOffset),
+}
+
+#[derive(Clone, Eq, PartialEq, Hash)]
+struct FastGuardKey {
+    base: String,
+    array_len: Option<u64>,
+    kind: FastIndexKind,
+}
+
+#[derive(Clone)]
+struct FastIndex {
+    base: String,
+    is_array: bool,
+    index_expr: String,
+}
+
+struct FastLoopPlan {
+    guards: Vec<FastGuardKey>,
+    indices: Vec<(*const Expr, FastIndex)>,
 }
 
 #[derive(Clone)]
@@ -201,6 +250,9 @@ impl Default for Generator {
             block_safe_vars: Vec::new(),
             block_safe_arrays: Vec::new(),
             safe_cleanups: Vec::new(),
+            global_vars: HashSet::new(),
+            fast_indices: HashMap::new(),
+            in_fast_fallback: false,
         }
     }
 }
@@ -231,6 +283,9 @@ impl Generator {
         self.shapes.clear();
         self.events.clear();
         self.altering.clear();
+        self.global_vars.clear();
+        self.fast_indices.clear();
+        self.in_fast_fallback = false;
         for item in items {
             if let Item::Task(t) = item
                 && t.owner.as_ref().is_some_and(|owner| owner.alters)
@@ -527,6 +582,9 @@ impl Generator {
                                 format!("global variable '{}' has no type", bound.name),
                             )
                         })?;
+                        for leaf in bound.leaves() {
+                            self.global_vars.insert(leaf.name.clone());
+                        }
                         if *safe {
                             let wrap_ty = Type::Safe(Box::new(ty.clone()));
                             self.w
@@ -5940,17 +5998,120 @@ impl Generator {
                     self.leave_loop();
                     self.w.close();
                 } else {
-                    let end = self.fresh_temp("end");
-                    self.enter_loop(named, finally.is_some());
-                    self.w.open(&format!(
-                        "for (int64_t {} = {}, {} = {}; {} < {}; {}++)",
-                        name, a, end, b, name, end, name
-                    ));
-                    self.gen_pass(body)?;
-                    self.end_pass();
-                    self.w.close();
-                    self.finish_loop(finally.as_deref())?;
-                    self.leave_loop();
+                    let plan = if !self.in_fast_fallback
+                        && named.0.is_none()
+                        && named.1.is_none()
+                        && finally.is_none()
+                        && self.active_events.is_empty()
+                        && self.is_fast_range(range)
+                    {
+                        self.plan_fast_each(&name, body)
+                    } else {
+                        None
+                    };
+                    if let Some(plan) = plan {
+                        let start_var = self.fresh_temp("start");
+                        let end = self.fresh_temp("end");
+                        let fast = self.fresh_temp("fast");
+                        let need_bounds = plan
+                            .guards
+                            .iter()
+                            .any(|g| !matches!(g.kind, FastIndexKind::Direct));
+                        self.w.open("");
+                        self.w.line(&format!(
+                            "int64_t {} = {}, {} = {};",
+                            start_var, a, end, b
+                        ));
+                        self.w.line(&format!(
+                            "bool {} = ({} < {});",
+                            fast, start_var, end
+                        ));
+                        self.w.open(&format!("if ({})", fast));
+                        let (last_var, lo_var, hi_var) = if need_bounds {
+                            let last = self.fresh_temp("last");
+                            let lo = self.fresh_temp("lo");
+                            let hi = self.fresh_temp("hi");
+                            self.w.line(&format!("int64_t {} = {} - 1;", last, end));
+                            self.w.line(&format!("int64_t {} = 0, {} = 0;", lo, hi));
+                            (last, lo, hi)
+                        } else {
+                            (String::new(), String::new(), String::new())
+                        };
+                        for g in &plan.guards {
+                            let len_expr = match g.array_len {
+                                Some(len) => format!("INT64_C({})", len),
+                                None => format!("{}.len", c_ident(&g.base)),
+                            };
+                            match &g.kind {
+                                FastIndexKind::Direct => {
+                                    self.w.line(&format!(
+                                        "{0} = {0} && ({1} >= 0) && ({2} <= {3});",
+                                        fast, start_var, end, len_expr
+                                    ));
+                                }
+                                FastIndexKind::Add(off) => {
+                                    let off_c = off.to_c();
+                                    self.w.line(&format!(
+                                        "{0} = {0} && !vela__rt__add_overflows({1}, {2}, &{3}) && !vela__rt__add_overflows({1}, {4}, &{5}) && {3} >= 0 && {5} < {6};",
+                                        fast, off_c, start_var, lo_var, last_var, hi_var, len_expr
+                                    ));
+                                }
+                                FastIndexKind::SubFrom(off) => {
+                                    let off_c = off.to_c();
+                                    self.w.line(&format!(
+                                        "{0} = {0} && !vela__rt__sub_overflows({1}, {2}, &{3}) && !vela__rt__sub_overflows({1}, {4}, &{5}) && {5} >= 0 && {3} < {6};",
+                                        fast, off_c, start_var, hi_var, last_var, lo_var, len_expr
+                                    ));
+                                }
+                            }
+                        }
+                        self.w.close();
+                        self.w.open(&format!("if ({})", fast));
+                        let saved_fast = self.fast_indices.clone();
+                        for (ptr, entry) in plan.indices {
+                            self.fast_indices.insert(ptr, entry);
+                        }
+                        self.enter_loop((None, None), false);
+                        self.w.open(&format!(
+                            "for (int64_t {} = {}; {} < {}; {}++)",
+                            name, start_var, name, end, name
+                        ));
+                        let fast_res = self.gen_pass(body);
+                        self.end_pass();
+                        self.w.close();
+                        self.leave_loop();
+                        self.fast_indices = saved_fast;
+                        fast_res?;
+                        self.w.close();
+                        self.w.open("else");
+                        let saved_fallback = self.in_fast_fallback;
+                        self.in_fast_fallback = true;
+                        self.enter_loop((None, None), false);
+                        self.w.open(&format!(
+                            "for (int64_t {} = {}; {} < {}; {}++)",
+                            name, start_var, name, end, name
+                        ));
+                        let slow_res = self.gen_pass(body);
+                        self.end_pass();
+                        self.w.close();
+                        self.leave_loop();
+                        self.in_fast_fallback = saved_fallback;
+                        slow_res?;
+                        self.w.close();
+                        self.w.close();
+                    } else {
+                        let end = self.fresh_temp("end");
+                        self.enter_loop(named, finally.is_some());
+                        self.w.open(&format!(
+                            "for (int64_t {} = {}, {} = {}; {} < {}; {}++)",
+                            name, a, end, b, name, end, name
+                        ));
+                        self.gen_pass(body)?;
+                        self.end_pass();
+                        self.w.close();
+                        self.finish_loop(finally.as_deref())?;
+                        self.leave_loop();
+                    }
                 }
             }
             StmtKind::Match(expr, cases) => self.gen_match(expr, cases, None)?,
@@ -9555,6 +9716,16 @@ impl Generator {
         if let ExprKind::Range(from, to, _, inclusive) = &index.kind {
             return self.gen_slice(e, base, from, to, *inclusive);
         }
+        if let Some(fast) = self.fast_indices.get(&(e as *const Expr)).cloned() {
+            if fast.is_array {
+                let array = match place {
+                    Some(array) => array,
+                    None => c_ident(&fast.base),
+                };
+                return Ok(format!("({}).items[{}]", array, fast.index_expr));
+            }
+            return Ok(format!("({}.items[{}])", c_ident(&fast.base), fast.index_expr));
+        }
         let at = self.location(e.span);
         match base.ty()? {
             Type::Array(_, count) => {
@@ -10301,6 +10472,14 @@ impl Generator {
             if matches!(&l.kind, ExprKind::Macro { name, .. } if name == crate::library::MATH_E) {
                 return Ok(format!("exp((double){})", parenthesized(&right)));
             }
+            if is_half_literal(r) {
+                return Ok(match e.ty()? {
+                    Type::Float32 => {
+                        format!("vela__rt__sqrt_half_f32((float){})", parenthesized(&left))
+                    }
+                    _ => format!("vela__rt__sqrt_half((double){})", parenthesized(&left)),
+                });
+            }
             let at = self.location(e.span);
             return Ok(match e.ty()? {
                 Type::Int => format!(
@@ -10538,6 +10717,708 @@ impl Generator {
             )),
         }
     }
+
+    fn is_fast_range(&self, range: &Expr) -> bool {
+        matches!(
+            &range.kind,
+            ExprKind::Range(a, b, None, false)
+                if a.ty == Some(Type::Int) && b.ty == Some(Type::Int)
+        )
+    }
+
+    fn is_plain_local(&self, name: &str, hazards: &HashSet<String>) -> bool {
+        name != SHOWN
+            && !hazards.contains(name)
+            && !self.global_vars.contains(name)
+            && !self.renames.contains_key(name)
+            && !self.pointers.contains(name)
+            && !self.hidden.contains(name)
+            && !self.safe_vars.contains(name)
+            && !self.safe_shared.contains(name)
+    }
+
+    fn plan_fast_each(&self, loop_var_c: &str, body: &[Stmt]) -> Option<FastLoopPlan> {
+        let mut hazards = HashSet::new();
+        if !collect_loop_hazards(body, &mut hazards) {
+            return None;
+        }
+        // `loop_var_c` is already C-mangled; recover the raw variable name check
+        // via matching `c_ident(name) == loop_var_c` when collecting index forms.
+        let mut guards = Vec::new();
+        let mut seen_guards = HashSet::new();
+        let mut indices = Vec::new();
+        let mut collector = FastIndexCollector {
+            cg: self,
+            loop_var_c,
+            hazards: &hazards,
+            guards: &mut guards,
+            seen_guards: &mut seen_guards,
+            indices: &mut indices,
+        };
+        collector.block(body);
+        if indices.is_empty() {
+            return None;
+        }
+        Some(FastLoopPlan { guards, indices })
+    }
+}
+
+struct FastIndexCollector<'a> {
+    cg: &'a Generator,
+    loop_var_c: &'a str,
+    hazards: &'a HashSet<String>,
+    guards: &'a mut Vec<FastGuardKey>,
+    seen_guards: &'a mut HashSet<FastGuardKey>,
+    indices: &'a mut Vec<(*const Expr, FastIndex)>,
+}
+
+impl FastIndexCollector<'_> {
+    fn is_loop_var(&self, e: &Expr) -> bool {
+        match &e.kind {
+            ExprKind::Var(name) => {
+                c_ident(name) == self.loop_var_c
+                    && e.ty == Some(Type::Int)
+                    && self.cg.is_plain_local(name, self.hazards)
+            }
+            _ => false,
+        }
+    }
+
+    fn offset_of(&self, e: &Expr) -> Option<FastOffset> {
+        match &e.kind {
+            ExprKind::Macro { value, .. } => self.offset_of(value),
+            ExprKind::IntLit(n) => Some(FastOffset::Const(*n)),
+            ExprKind::Unary(UnaryOp::Neg, inner) => match &inner.kind {
+                ExprKind::IntLit(n) => n.checked_neg().map(FastOffset::Const),
+                _ => None,
+            },
+            ExprKind::Var(name)
+                if e.ty == Some(Type::Int)
+                    && c_ident(name) != self.loop_var_c
+                    && self.cg.is_plain_local(name, self.hazards) =>
+            {
+                Some(FastOffset::Var(name.clone()))
+            }
+            _ => None,
+        }
+    }
+
+    fn index_kind(&self, index: &Expr) -> Option<(FastIndexKind, String)> {
+        if self.is_loop_var(index) {
+            return Some((FastIndexKind::Direct, self.loop_var_c.to_string()));
+        }
+        match &index.kind {
+            ExprKind::Binary(BinaryOp::Add, l, r) => {
+                if self.is_loop_var(r)
+                    && let Some(off) = self.offset_of(l)
+                {
+                    let expr = format!("{} + {}", off.to_c(), self.loop_var_c);
+                    return Some((FastIndexKind::Add(off), expr));
+                }
+                if self.is_loop_var(l)
+                    && let Some(off) = self.offset_of(r)
+                {
+                    let expr = format!("{} + {}", off.to_c(), self.loop_var_c);
+                    return Some((FastIndexKind::Add(off), expr));
+                }
+                None
+            }
+            ExprKind::Binary(BinaryOp::Sub, l, r) => {
+                if self.is_loop_var(r)
+                    && let Some(off) = self.offset_of(l)
+                {
+                    let expr = format!("{} - {}", off.to_c(), self.loop_var_c);
+                    return Some((FastIndexKind::SubFrom(off), expr));
+                }
+                None
+            }
+            _ => None,
+        }
+    }
+
+    fn try_record(&mut self, e: &Expr) {
+        if self.cg.fast_indices.contains_key(&(e as *const Expr)) {
+            return;
+        }
+        let ExprKind::Index(base, index) = &e.kind else {
+            return;
+        };
+        if matches!(index.kind, ExprKind::Range(..)) || index.ty != Some(Type::Int) {
+            return;
+        }
+        let ExprKind::Var(base_name) = &base.kind else {
+            return;
+        };
+        if !self.cg.is_plain_local(base_name, self.hazards) {
+            return;
+        }
+        let (is_array, array_len) = match &base.ty {
+            Some(Type::Slice(..)) => (false, None),
+            Some(Type::Array(_, count)) => (true, Some(*count)),
+            _ => return,
+        };
+        let Some((kind, index_expr)) = self.index_kind(index) else {
+            return;
+        };
+        let key = FastGuardKey {
+            base: base_name.clone(),
+            array_len,
+            kind,
+        };
+        if self.seen_guards.insert(key.clone()) {
+            self.guards.push(key);
+        }
+        self.indices.push((
+            e as *const Expr,
+            FastIndex {
+                base: base_name.clone(),
+                is_array,
+                index_expr,
+            },
+        ));
+    }
+
+    fn block(&mut self, stmts: &[Stmt]) {
+        for stmt in stmts {
+            self.stmt(stmt);
+        }
+    }
+
+    fn target(&mut self, target: &Target) {
+        match target {
+            Target::Discard(_) => {}
+            Target::Place(expr) => self.expr(expr),
+            Target::Tuple(parts, _) => {
+                for part in parts {
+                    self.target(part);
+                }
+            }
+        }
+    }
+
+    fn stmt(&mut self, stmt: &Stmt) {
+        match &stmt.kind {
+            StmtKind::Expr(e) => self.expr(e),
+            StmtKind::Binding { init, .. } => {
+                for value in init {
+                    self.expr(value);
+                }
+            }
+            StmtKind::Assign(targets, values) => {
+                // Match `Assign` arm line 5560: skip recording `lhs` when
+                // RHS has a prelude or side effects on a slice element store.
+                let skip_lhs = matches!((targets.as_slice(), values.as_slice()), ([Target::Place(lhs)], [rhs])
+                    if (has_prelude(rhs) || !changes_nothing(rhs))
+                        && matches!(&lhs.kind, ExprKind::Index(base, _) if matches!(base.ty, Some(Type::Slice(..))))
+                        && !matches!(
+                            &rhs.kind,
+                            ExprKind::Binary(_, read, by)
+                                if read.span == lhs.span
+                                    && matches!(read.kind, ExprKind::Index(..))
+                                    && changes_nothing(by)
+                                    && !has_prelude(by)
+                        ));
+                if !skip_lhs {
+                    for target in targets {
+                        self.target(target);
+                    }
+                }
+                for value in values {
+                    self.expr(value);
+                }
+            }
+            StmtKind::Step { target, value, .. } => {
+                self.expr(target);
+                self.expr(value);
+            }
+            StmtKind::When(arms, else_b) => {
+                for arm in arms {
+                    for part in arm.cond.parts() {
+                        self.expr(&part.value);
+                    }
+                    self.block(&arm.body);
+                }
+                if let Some(else_b) = else_b {
+                    self.block(else_b);
+                }
+            }
+            StmtKind::Loop(cond, body, finally) => {
+                for part in cond.parts() {
+                    self.expr(&part.value);
+                }
+                self.block(body);
+                if let Some(finally) = finally {
+                    self.block(finally);
+                }
+            }
+            StmtKind::Parted(parted) => {
+                self.block(&parted.start);
+                if let Some(cond) = &parted.cond {
+                    for part in cond.parts() {
+                        self.expr(&part.value);
+                    }
+                }
+                self.block(&parted.step);
+                self.block(&parted.body);
+                if let Some(finally) = &parted.finally {
+                    self.block(finally);
+                }
+            }
+            StmtKind::Block(body) => self.block(body),
+            StmtKind::Each(_, _, range, body, finally) => {
+                self.expr(range);
+                self.block(body);
+                if let Some(finally) = finally {
+                    self.block(finally);
+                }
+            }
+            StmtKind::Match(subject, cases) => {
+                self.expr(subject);
+                for case in cases {
+                    self.block(&case.body);
+                }
+            }
+            StmtKind::Assert {
+                condition, message, ..
+            } => {
+                self.expr(condition);
+                if let Some(message) = message {
+                    self.expr(message);
+                }
+            }
+            StmtKind::Select(_)
+            | StmtKind::Turns(_)
+            | StmtKind::Named(..)
+            | StmtKind::Break(..)
+            | StmtKind::Continue(_)
+            | StmtKind::Event(_)
+            | StmtKind::Send(_)
+            | StmtKind::SetResults(..)
+            | StmtKind::Region { .. } => {}
+        }
+    }
+
+    fn expr(&mut self, e: &Expr) {
+        match &e.kind {
+            ExprKind::Index(base, index) => {
+                self.try_record(e);
+                self.expr(base);
+                self.expr(index);
+            }
+            ExprKind::Ref(_) => {
+                // Do not optimize an index directly under `&` (handled by `gen_address`).
+            }
+            ExprKind::IntLit(_)
+            | ExprKind::FloatLit(_)
+            | ExprKind::CharLit(_)
+            | ExprKind::BoolLit(_)
+            | ExprKind::TextLit(_)
+            | ExprKind::NoneLit
+            | ExprKind::Macro { .. }
+            | ExprKind::Var(_)
+            | ExprKind::TaskValue(_)
+            | ExprKind::RegionAfter(_)
+            | ExprKind::TypeOf(_)
+            | ExprKind::Shared { .. }
+            | ExprKind::Closure { .. } => {}
+            ExprKind::Spread(inner)
+            | ExprKind::Field(inner, _)
+            | ExprKind::Unary(_, inner)
+            | ExprKind::Deref(inner)
+            | ExprKind::Own(inner)
+            | ExprKind::ChanRecv(inner)
+            | ExprKind::Doing(inner)
+            | ExprKind::Fail(inner)
+            | ExprKind::Wrap(inner)
+            | ExprKind::Widen(inner)
+            | ExprKind::Pipe(inner)
+            | ExprKind::Piped(inner)
+            | ExprKind::Try(inner) => self.expr(inner),
+            ExprKind::Kept { value, .. } => self.expr(value),
+            ExprKind::Lookup(a, b)
+            | ExprKind::ChanSend(a, b)
+            | ExprKind::Binary(_, a, b)
+            | ExprKind::ErrPipe {
+                value: a, step: b, ..
+            }
+            | ExprKind::Repeat { value: a, count: b } => {
+                self.expr(a);
+                self.expr(b);
+            }
+            ExprKind::Range(a, b, step, _) => {
+                self.expr(a);
+                self.expr(b);
+                if let Some(step) = step {
+                    self.expr(step);
+                }
+            }
+            ExprKind::Array(items) | ExprKind::Tuple(items) => {
+                for item in items {
+                    self.expr(item);
+                }
+            }
+            ExprKind::Pairs(pairs) => {
+                for (k, v) in pairs {
+                    self.expr(k);
+                    self.expr(v);
+                }
+            }
+            ExprKind::Invoke { callee, args } => {
+                self.expr(callee);
+                for arg in args {
+                    self.expr(arg);
+                }
+            }
+            ExprKind::Call { args, .. }
+            | ExprKind::Spawn { args, .. }
+            | ExprKind::Construct { args, .. } => {
+                for arg in args {
+                    self.expr(arg);
+                }
+            }
+            ExprKind::New { value, .. } | ExprKind::Shortcut { value, .. } => self.expr(value),
+            ExprKind::MapOp { map, key, .. } => {
+                self.expr(map);
+                if let Some(key) = key {
+                    self.expr(key);
+                }
+            }
+            ExprKind::StructInit { fields, .. } => {
+                for field in fields {
+                    self.expr(&field.value);
+                }
+            }
+            ExprKind::Scan { args, .. } | ExprKind::Join { parts: args, .. } => {
+                for arg in args {
+                    self.expr(arg);
+                }
+            }
+            ExprKind::ToText { value, .. }
+            | ExprKind::ToJson { value, .. }
+            | ExprKind::Copy { value, .. } => self.expr(value),
+            ExprKind::MethodCall { value, args, .. } => {
+                self.expr(value);
+                for arg in args {
+                    self.expr(arg);
+                }
+            }
+            ExprKind::SafeBlock(_)
+            | ExprKind::PlanB { .. }
+            | ExprKind::Choice(_)
+            | ExprKind::LoopValue(_)
+            | ExprKind::Edit { .. } => {}
+        }
+    }
+}
+
+fn root_var(e: &Expr) -> Option<&str> {
+    match &e.kind {
+        ExprKind::Var(name) => Some(name.as_str()),
+        ExprKind::Field(base, _) | ExprKind::Index(base, _) => root_var(base),
+        _ => None,
+    }
+}
+
+fn collect_loop_hazards(stmts: &[Stmt], hazards: &mut HashSet<String>) -> bool {
+    for stmt in stmts {
+        if !collect_stmt_hazards(stmt, hazards) {
+            return false;
+        }
+    }
+    true
+}
+
+fn collect_names_bindings(names: &Names, hazards: &mut HashSet<String>) {
+    if names.parts.is_empty() {
+        hazards.insert(names.name.clone());
+    } else {
+        for part in &names.parts {
+            collect_names_bindings(part, hazards);
+        }
+    }
+}
+
+fn collect_pattern_bindings(pat: &Pattern, hazards: &mut HashSet<String>) {
+    match &pat.kind {
+        PatternKind::Value(names)
+        | PatternKind::Fail(names)
+        | PatternKind::Tuple(names) => collect_names_bindings(names, hazards),
+        PatternKind::Variant { binds, .. } => {
+            for names in binds {
+                collect_names_bindings(names, hazards);
+            }
+        }
+        PatternKind::Typed { form, .. } => match form {
+            TypedForm::Only => {}
+            TypedForm::Named(names) | TypedForm::Value(names) => {
+                collect_names_bindings(names, hazards);
+            }
+        },
+        PatternKind::None | PatternKind::Any => {}
+    }
+}
+
+fn collect_target_hazards(target: &Target, hazards: &mut HashSet<String>) {
+    match target {
+        Target::Discard(_) => {}
+        Target::Tuple(parts, _) => {
+            for part in parts {
+                collect_target_hazards(part, hazards);
+            }
+        }
+        Target::Place(expr) => {
+            // Assigning `xs[i] = ...` mutates an element, not the slice header `xs`.
+            // Assigning `xs = ...` or `s.items = ...` mutates the binding directly.
+            if let ExprKind::Var(name) = &expr.kind {
+                hazards.insert(name.clone());
+            } else if let ExprKind::Field(base, _) = &expr.kind
+                && let Some(name) = root_var(base)
+            {
+                hazards.insert(name.to_string());
+            }
+            collect_expr_hazards(expr, hazards);
+        }
+    }
+}
+
+fn collect_stmt_hazards(stmt: &Stmt, hazards: &mut HashSet<String>) -> bool {
+    match &stmt.kind {
+        StmtKind::Expr(e) => collect_expr_hazards(e, hazards),
+        StmtKind::Binding {
+            names, safe, init, ..
+        } => {
+            if *safe {
+                return false;
+            }
+            for bound in names {
+                for leaf in bound.leaves() {
+                    hazards.insert(leaf.name.clone());
+                }
+            }
+            init.iter().all(|e| collect_expr_hazards(e, hazards))
+        }
+        StmtKind::Assign(targets, values) => {
+            for target in targets {
+                collect_target_hazards(target, hazards);
+            }
+            values.iter().all(|e| collect_expr_hazards(e, hazards))
+        }
+        StmtKind::Step { target, value, .. } => {
+            if let ExprKind::Var(name) = &target.kind {
+                hazards.insert(name.clone());
+            }
+            collect_expr_hazards(target, hazards) && collect_expr_hazards(value, hazards)
+        }
+        StmtKind::When(arms, else_b) => {
+            for arm in arms {
+                for part in arm.cond.parts() {
+                    if let Some(pat) = &part.pattern {
+                        collect_pattern_bindings(pat, hazards);
+                    }
+                    if !collect_expr_hazards(&part.value, hazards) {
+                        return false;
+                    }
+                }
+                if !collect_loop_hazards(&arm.body, hazards) {
+                    return false;
+                }
+            }
+            else_b
+                .as_deref()
+                .is_none_or(|b| collect_loop_hazards(b, hazards))
+        }
+        StmtKind::Loop(cond, body, finally) => {
+            for part in cond.parts() {
+                if let Some(pat) = &part.pattern {
+                    collect_pattern_bindings(pat, hazards);
+                }
+                if !collect_expr_hazards(&part.value, hazards) {
+                    return false;
+                }
+            }
+            collect_loop_hazards(body, hazards)
+                && finally
+                    .as_deref()
+                    .is_none_or(|b| collect_loop_hazards(b, hazards))
+        }
+        StmtKind::Parted(parted) => {
+            if !collect_loop_hazards(&parted.start, hazards) {
+                return false;
+            }
+            if let Some(cond) = &parted.cond {
+                for part in cond.parts() {
+                    if let Some(pat) = &part.pattern {
+                        collect_pattern_bindings(pat, hazards);
+                    }
+                    if !collect_expr_hazards(&part.value, hazards) {
+                        return false;
+                    }
+                }
+            }
+            collect_loop_hazards(&parted.step, hazards)
+                && collect_loop_hazards(&parted.body, hazards)
+                && parted
+                    .finally
+                    .as_deref()
+                    .is_none_or(|b| collect_loop_hazards(b, hazards))
+        }
+        StmtKind::Block(body) => collect_loop_hazards(body, hazards),
+        StmtKind::Each(name, second, range, body, finally) => {
+            hazards.insert(name.clone());
+            if let Some((sec, _)) = second {
+                hazards.insert(sec.clone());
+            }
+            collect_expr_hazards(range, hazards)
+                && collect_loop_hazards(body, hazards)
+                && finally
+                    .as_deref()
+                    .is_none_or(|b| collect_loop_hazards(b, hazards))
+        }
+        StmtKind::Match(subject, cases) => {
+            if !collect_expr_hazards(subject, hazards) {
+                return false;
+            }
+            for case in cases {
+                collect_pattern_bindings(&case.pattern, hazards);
+                if !collect_loop_hazards(&case.body, hazards) {
+                    return false;
+                }
+            }
+            true
+        }
+        StmtKind::Assert {
+            condition, message, ..
+        } => {
+            collect_expr_hazards(condition, hazards)
+                && message
+                    .as_ref()
+                    .is_none_or(|m| collect_expr_hazards(m, hazards))
+        }
+        // Keep dual-loop emission simple and side-effect exact: reject loops
+        // with jumps, returns, regions, events, select, or named/turns forms.
+        StmtKind::Select(_)
+        | StmtKind::Turns(_)
+        | StmtKind::Named(..)
+        | StmtKind::Break(..)
+        | StmtKind::Continue(_)
+        | StmtKind::Event(_)
+        | StmtKind::Send(_)
+        | StmtKind::SetResults(..)
+        | StmtKind::Region { .. } => false,
+    }
+}
+
+fn collect_expr_hazards(e: &Expr, hazards: &mut HashSet<String>) -> bool {
+    match &e.kind {
+        ExprKind::Ref(inner) => {
+            if let Some(name) = root_var(inner) {
+                hazards.insert(name.to_string());
+            }
+            collect_expr_hazards(inner, hazards)
+        }
+        ExprKind::SafeBlock(_) | ExprKind::Doing(_) | ExprKind::Closure { .. } => false,
+        ExprKind::Call { args, .. }
+        | ExprKind::Invoke { args, .. }
+        | ExprKind::Spawn { args, .. }
+        | ExprKind::Construct { args, .. } => {
+            // Conservatively treat any variable passed directly to a call as
+            // potentially mutated (e.g. implicit slice receivers).
+            for arg in args {
+                if let ExprKind::Var(name) = &arg.kind {
+                    hazards.insert(name.clone());
+                }
+                if !collect_expr_hazards(arg, hazards) {
+                    return false;
+                }
+            }
+            match &e.kind {
+                ExprKind::Invoke { callee, .. } => collect_expr_hazards(callee, hazards),
+                _ => true,
+            }
+        }
+        ExprKind::IntLit(_)
+        | ExprKind::FloatLit(_)
+        | ExprKind::CharLit(_)
+        | ExprKind::BoolLit(_)
+        | ExprKind::TextLit(_)
+        | ExprKind::NoneLit
+        | ExprKind::Macro { .. }
+        | ExprKind::Var(_)
+        | ExprKind::TaskValue(_)
+        | ExprKind::RegionAfter(_)
+        | ExprKind::TypeOf(_)
+        | ExprKind::Shared { .. } => true,
+        ExprKind::Spread(inner)
+        | ExprKind::Field(inner, _)
+        | ExprKind::Unary(_, inner)
+        | ExprKind::Deref(inner)
+        | ExprKind::Own(inner)
+        | ExprKind::ChanRecv(inner)
+        | ExprKind::Fail(inner)
+        | ExprKind::Wrap(inner)
+        | ExprKind::Widen(inner)
+        | ExprKind::Pipe(inner)
+        | ExprKind::Piped(inner)
+        | ExprKind::Try(inner) => collect_expr_hazards(inner, hazards),
+        ExprKind::Kept { value, .. } => collect_expr_hazards(value, hazards),
+        ExprKind::Index(a, b)
+        | ExprKind::Lookup(a, b)
+        | ExprKind::ChanSend(a, b)
+        | ExprKind::Binary(_, a, b)
+        | ExprKind::ErrPipe {
+            value: a, step: b, ..
+        }
+        | ExprKind::Repeat { value: a, count: b } => {
+            collect_expr_hazards(a, hazards) && collect_expr_hazards(b, hazards)
+        }
+        ExprKind::Range(a, b, step, _) => {
+            collect_expr_hazards(a, hazards)
+                && collect_expr_hazards(b, hazards)
+                && step.as_deref().is_none_or(|s| collect_expr_hazards(s, hazards))
+        }
+        ExprKind::Array(items) | ExprKind::Tuple(items) => {
+            items.iter().all(|i| collect_expr_hazards(i, hazards))
+        }
+        ExprKind::Pairs(pairs) => pairs
+            .iter()
+            .all(|(k, v)| collect_expr_hazards(k, hazards) && collect_expr_hazards(v, hazards)),
+        ExprKind::New { value, .. } | ExprKind::Shortcut { value, .. } => {
+            collect_expr_hazards(value, hazards)
+        }
+        ExprKind::MapOp { map, key, .. } => {
+            collect_expr_hazards(map, hazards)
+                && key.as_deref().is_none_or(|k| collect_expr_hazards(k, hazards))
+        }
+        ExprKind::StructInit { fields, .. } => fields
+            .iter()
+            .all(|field| collect_expr_hazards(&field.value, hazards)),
+        ExprKind::Scan { args, .. } | ExprKind::Join { parts: args, .. } => {
+            args.iter().all(|a| collect_expr_hazards(a, hazards))
+        }
+        ExprKind::ToText { value, .. }
+        | ExprKind::ToJson { value, .. }
+        | ExprKind::Copy { value, .. } => collect_expr_hazards(value, hazards),
+        ExprKind::MethodCall { value, args, .. } => {
+            // Conservatively treat a method receiver and direct var args as
+            // potentially mutated (e.g. `xs.add(...)`).
+            if let Some(name) = root_var(value) {
+                hazards.insert(name.to_string());
+            }
+            for arg in args {
+                if let ExprKind::Var(name) = &arg.kind {
+                    hazards.insert(name.clone());
+                }
+                if !collect_expr_hazards(arg, hazards) {
+                    return false;
+                }
+            }
+            collect_expr_hazards(value, hazards)
+        }
+        ExprKind::PlanB { .. }
+        | ExprKind::Choice(_)
+        | ExprKind::LoopValue(_)
+        | ExprKind::Edit { .. } => false,
+    }
 }
 
 /// The right side of a comparison, `right`, of C type `c_ty`: as it is, or,
@@ -10550,6 +11431,14 @@ fn other_side(left: &str, right: String, c_ty: &str) -> String {
         format!("({}){{ {} }}", c_ty, right)
     } else {
         right
+    }
+}
+
+fn is_half_literal(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::FloatLit(value) => value.to_bits() == 0.5_f64.to_bits(),
+        ExprKind::Macro { value, .. } => is_half_literal(value),
+        _ => false,
     }
 }
 

@@ -1,0 +1,9 @@
+; trap: integer overflow at 7:21 in task 'main'
+task main()
+    region r
+    flex xs = new [int]([10, 20, 30]) at r
+    flex off = -9223372036854775807
+    each j in 2..4
+        show(xs[off - j])
+    fi
+fi
