@@ -744,8 +744,10 @@
       <a href="#problems">2. Problems Solved</a>
       <a href="#innovations">3. Vela Innovations</a>
       <a href="#syntax">4. Syntax Proposals</a>
+      <a href="#regional-types">4b. Regional Types</a>
       <a href="#pros-cons">5. Pros &amp; Cons</a>
       <a href="#metrics">6. Perf, Memory &amp; Metrics</a>
+      <a href="#own-metrics">6b. Upgrading own</a>
       <a href="#cautions">7. Implementation Cautions</a>
       <a href="#current-safety">8. Vela Safety Audit</a>
       <a href="#related">9. Related Ideas</a>
@@ -786,9 +788,9 @@ world_objs.remove(h)
     show(e.hp)
 <span class="keyword">fi</span>
 
-<span class="comment">; First-class branded form (long-term)</span>
-pool enemies of <span class="type">Enemy</span> <span class="keyword">at</span> r
-<span class="keyword">fixed</span> id = enemies.add(<span class="type">Enemy</span> { hp: <span class="number">50</span> })
+<span class="comment">; First-class branded form (Proposal D)</span>
+<span class="keyword">pool</span>@world enemies: <span class="type">Unit</span>
+<span class="keyword">fixed</span> id = enemies.add(<span class="type">Unit</span> { hp: <span class="number">50</span> })
 <span class="keyword">when</span> enemies[#id] <span class="keyword">is</span> {<span class="keyword">flex&amp;</span> e}
     e.hp -= <span class="number">10</span>
 <span class="keyword">fi</span></code></pre>
@@ -827,6 +829,11 @@ pool enemies of <span class="type">Enemy</span> <span class="keyword">at</span> 
               <td><strong>Memory Safety</strong></td>
               <td>Deterministic stale-handle miss (<code>maybe</code>), zero UB, zero cycle leaks</td>
               <td>Beats plain <code>[T]</code> indices (no silent wrong-slot ABA) and <code>Rc</code> (no cycle leaks)</td>
+            </tr>
+            <tr>
+              <td><strong>Existing Code</strong></td>
+              <td><strong>0% cost when unused</strong> &mdash; pay-as-you-go (no GC, no refcounts, no changes to <code>^T@r</code>)</td>
+              <td>All 10 existing benchmarks (<code>01_mandelbrot</code>&ndash;<code>10_safeblock</code>) stay byte-for-byte unchanged</td>
             </tr>
             <tr>
               <td><strong>Best Fit / Avoid For</strong></td>
@@ -982,32 +989,33 @@ pool enemies of <span class="type">Enemy</span> <span class="keyword">at</span> 
           <tbody>
             <tr>
               <td><strong><code>File</code> table</strong><br><code>vela__rt__file_slot</code></td>
-              <td><code>runtime/vela_rt.h</code><br>(line 2256)</td>
+              <td><code>runtime/vela_rt.h</code><br>(line 2870)</td>
               <td>Flat <code>realloc</code> array</td>
               <td>Linear scan from index 0</td>
-              <td>Non-atomic <code>uint32_t generation++</code>; region closer hooks auto-close on exit</td>
+              <td>Non-atomic raw <code>uint32_t generation++</code> (line 2979); region closer hooks auto-close on exit</td>
             </tr>
             <tr>
               <td><strong><code>Socket</code> table</strong><br><code>vela__rt__socket_slot</code></td>
-              <td><code>runtime/vela_rt.h</code><br>(line 3252)</td>
-              <td>Pointer-indirected array (<code>slots[i]</code> heap-allocated so pointers survive <code>realloc</code>)</td>
-              <td>Linear scan under table mutex</td>
-              <td>Mutex-guarded <code>uint32_t generation++</code>; region closer hooks auto-close sockets</td>
+              <td><code>runtime/vela_rt.h</code><br>(line 3873)</td>
+              <td><strong>Paged directory</strong> (256 slots/page &times; 4,096 pages = 1,048,576 slots; zero pointer invalidation)</td>
+              <td><strong>O(1) intrusive free list</strong> (<code>free_head</code> + <code>next_free</code>)</td>
+              <td>Atomic generation clamped to <code>1..INT32_MAX</code> (<code>vela__rt__socket_next_gen</code>, line 3901) + atomic pin count &amp; <code>VELA__RT__SOCK_SLOT_DESTROYING</code> bit + region closer hooks</td>
             </tr>
             <tr>
               <td><strong><code>Chan[T]</code> table</strong><br><code>vela__rt__chan_slot</code></td>
-              <td><code>runtime/vela_rt.h</code><br>(line 6483)</td>
+              <td><code>runtime/vela_rt.h</code><br>(line 7764; typedef 7715)</td>
               <td><strong>Paged directory</strong> (256 slots/page &times; 4,096 pages = 1,048,576 slots; zero pointer invalidation)</td>
               <td><strong>O(1) intrusive free list</strong> (<code>free_head</code> + <code>next_free</code>)</td>
-              <td>Atomic generation clamped to <code>1..INT32_MAX</code> (<code>vela__rt__chan_next_gen</code>) + atomic pin count &amp; <code>DESTROYING</code> bit</td>
+              <td>Atomic generation clamped to <code>1..INT32_MAX</code> (<code>vela__rt__chan_next_gen</code>, line 8062) + atomic pin count &amp; <code>DESTROYING</code> bit</td>
             </tr>
           </tbody>
         </table>
       </div>
       <div class="good">
-        <strong>Design insight:</strong> <code>vela__rt__chan_slot</code> is already 80% of a production-grade
-        general-purpose pool runtime! Generalizing that paged, <em>O(1)</em> free-list, generation-guarded mechanism into
-        region-backed pools lets both Vela users <em>and</em> Vela's own runtime share one battle-tested foundation.
+        <strong>Design insight:</strong> <strong>Both</strong> <code>vela__rt__socket_slot</code> and <code>vela__rt__chan_slot</code>
+        already run on paged, <em>O(1)</em> free-list, generation-clamped, pin-counted slot tables &mdash; leaving only
+        <code>vela__rt__file_slot</code> to unify! Generalizing that proven mechanism into region-backed pools lets both
+        Vela users <em>and</em> Vela's own runtime share one battle-tested foundation.
       </div>
     </section>
 
@@ -1052,7 +1060,7 @@ pool enemies of <span class="type">Enemy</span> <span class="keyword">at</span> 
           <p>
             Vela forbids sending regional <code>^T@r</code> pointers over <code>Chan[T]</code> or to an <code>actor</code>
             because the sender's region could close first. A pool handle is a plain 64-bit value: an actor or worker can
-            pass <code>Handle[Session]</code> freely across channels and validate it safely against the owning actor's or
+            pass <code>Handle&lt;Session&gt;</code> (or <code>Id[Session]</code>) freely across channels and validate it safely against the owning actor's or
             SafeBlock's pool.
           </p>
         </div>
@@ -1121,10 +1129,12 @@ pool enemies of <span class="type">Enemy</span> <span class="keyword">at</span> 
         <p>
           A common criticism of pools is repeated generation checks when modifying several fields of one entity:
           <code>pool.get(h).hp -= 10</code>, <code>pool.get(h).stamina -= 5</code>, <code>pool.get(h).pos += vel</code>.
-          Integrating pools with Vela's existing <code>when ... is {flex&amp; e}</code> pattern checks the handle
-          <strong>exactly once</strong> and binds a scoped <code>flex&amp;</code> or <code>fixed&amp;</code> directly into
-          the paged slot for the duration of the block &mdash; while the checker forbids removing from or destroying that
-          pool inside the borrow block. Inside the block, every field access is a zero-cost direct pointer dereference.
+          A <em>proposed</em> extension to Vela's <code>when ... is { ... }</code> pattern (which today binds copies
+          <code>{e}</code>, <code>{flex e}</code>, or <code>{bind e}</code> in <code>src/parser.rs</code>) lets
+          <code>when ... is {flex&amp; e}</code> check the handle <strong>exactly once</strong> and bind a scoped
+          <code>flex&amp;</code> or <code>fixed&amp;</code> directly into the paged slot for the duration of the block
+          &mdash; while the checker forbids removing from or destroying that pool inside the borrow block. Inside the
+          block, every field access is a zero-cost direct pointer dereference.
         </p>
       </div>
 
@@ -1188,6 +1198,7 @@ pool enemies of <span class="type">Enemy</span> <span class="keyword">at</span> 
           </table>
         </div>
         <pre><code><span class="comment">; Design sketch: O(1) 8-byte ownership handoff over a channel via safe pool</span>
+<span class="keyword">safe region</span> server_region                            <span class="comment">; required for dynamic safe pool (SafeBlocks Rule #4)</span>
 <span class="keyword">safe</span> pool jobs of Job <span class="keyword">at</span> server_region
 <span class="keyword">fixed</span> q = <span class="keyword">new</span> Chan[<span class="keyword">own</span> Id[Job]@jobs](<span class="number">64</span>)
 
@@ -1213,6 +1224,65 @@ pool enemies of <span class="type">Enemy</span> <span class="keyword">at</span> 
         <ul>
           <li><strong>Zero-ABA retirement:</strong> Start fresh slots at <code>gen = 0</code> (even = free). Each <code>add()</code> increments to odd (<code>1, 3, ..., 0xFFFFFFFD</code> &mdash; 2<sup>31</sup>&minus;1 &asymp; 2.14 billion lifecycles per slot) and each <code>remove()</code> increments to even (<code>2, 4, ..., 0xFFFFFFFE</code>). Once a slot hits even <code>0xFFFFFFFE</code> (or <code>0x7FFFFFFE</code> if using a signed 31-bit generation), simply do <em>not</em> push it back to the free list. Because it stays even, no valid odd handle can ever match it &mdash; making generation-wrap ABA mathematically impossible.</li>
           <li><strong>FIFO vs. LIFO free list:</strong> Debug/test builds can use a FIFO queue for freed slots so recently freed slots cool off before reuse (spreading generation wear evenly and exposing use-after-remove logic bugs immediately), while release builds can use a LIFO stack for L1 cache warmth.</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <h3>8. Split Per-Page Metadata (<code>gens[256]</code> + <code>live_bits[4]</code> + <code>items[256]</code>) &amp; Fast Bit-Scan <code>each</code> <span class="badge b-blue">Performance</span></h3>
+        <p>
+          Naively interleaving each slot as <code>struct { uint32_t gen; union { T val; uint32_t next_free; }; }</code>
+          (AoS) adds 4 bytes of internal alignment padding before every 8-byte-aligned shape <em>and</em> shifts every
+          64-byte payload off its natural cache-line boundary. Splitting each 256-slot page into three flat arrays fixes both:
+        </p>
+        <ul>
+          <li><strong><code>uint32_t gens[256]</code></strong> (1 KB): hot generation array checked on every lookup.</li>
+          <li><strong><code>uint64_t live_bits[4]</code></strong> (32 bytes &mdash; half a cache line): 1 bit per slot (1 = live, 0 = free/retired). Sparse <code>each</code> skips <strong>64 empty slots in a single CPU instruction</strong> using trailing-zeros bit-scan (<code>ctz</code> / portable C11 fallback) without ever loading dead payload cache lines into L1!</li>
+          <li><strong><code>T items[256]</code></strong> (naturally aligned): 64-byte shapes stay cleanly aligned to 64-byte cache lines, saving ~992 bytes of struct padding per 256-slot page for 8-byte-aligned shapes (and free-list <code>next_free</code> links still overlay dead <code>items[i]</code> bytes via a <code>union</code> for <code>sizeof(T) &ge; 4</code>).</li>
+        </ul>
+        <p>
+          <strong>Honest nuance:</strong> For tiny 4-byte-aligned types (<code>sizeof(T) &le; 28</code>), interleaved AoS
+          places both <code>gen</code> and payload inside one cache line on cold random reads; split SoA wins decisively
+          for typical game/server shapes (<code>sizeof(T) &ge; 32</code> or 8-byte aligned) and sparse iteration.
+        </p>
+      </div>
+
+      <div class="card">
+        <h3>9. Fixed-Capacity Single-Slab Pools (<code>#N</code>) &mdash; Zero Page Directory &amp; Bounded Memory <span class="badge b-green">Perf + Safety</span></h3>
+        <p>
+          Mirroring Vela's fixed-size array syntax <code>[T#N]</code> and <code>[safe Account#256]</code>, a fixed-capacity
+          pool allocates one contiguous slab upfront in region <code>r</code>:
+        </p>
+        <ul>
+          <li><strong>Zero page-directory indirection:</strong> Lookup becomes a single bounds check + direct array index + generation compare.</li>
+          <li><strong>Predictable backpressure instead of OOM abort:</strong> <code>add()</code> returns <code>maybe Id[T]</code> when all <code>N</code> slots are full, letting servers, games, and embedded apps reject excess load via Plan B instead of crashing with <code>vela: out of memory</code>.</li>
+          <li><strong>Works with <code>safe</code> inside plain non-<code>safe</code> regions:</strong> Because a fixed-cap pool never allocates again after creation, it never touches the enclosing region's bump allocator at runtime.</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <h3>10. ABA-Safe Payload-Only <code>shrink()</code> via Dormant Pages <span class="badge b-purple">Memory</span></h3>
+        <p>
+          Normally a paged pool holds its high-water slab memory until region <code>r</code> closes. Adding a
+          <code>uint16_t live_count</code> field per 256-slot page enables a safe, opt-in <code>pool.shrink()</code>:
+        </p>
+        <ul>
+          <li>When a page hits <code>live_count == 0</code>, <code>shrink()</code> frees <strong>only</strong> <code>page-&gt;items</code> (e.g., 64 KB for 256-byte shapes &mdash; ~98.5% of page RAM) while keeping the tiny <code>page-&gt;gens[256]</code> (1 KB) alive.</li>
+          <li>Because <code>gens[]</code> is never reset to 0, stale handles still fail their generation check &mdash; <strong>100% ABA-safe</strong>!</li>
+          <li>Dormant pages move to a separate <code>dormant_pages</code> list outside the hot <code>free_head</code>, so hot-path <code>add()</code> pays <strong>0 extra branches</strong>. If demand spikes again later, <code>page-&gt;items</code> is lazily re-allocated while <code>gens[]</code> resumes monotonically. Region closer hooks (<code>vela__rt__region_add_closer</code>) free both <code>gens</code> and <code>items</code> when <code>r</code> exits.</li>
+        </ul>
+      </div>
+
+      <div class="card">
+        <h3>11. Simultaneous Multi-Handle Mutable Borrow (<code>when pool[#a, #b] is {(flex&amp; x, flex&amp; y)}</code>) <span class="badge b-pink">Ergonomics + Safety</span></h3>
+        <p>
+          Entity collisions, bank-style transfers, and graph-edge updates often need mutable access to <em>two</em>
+          distinct items in the same pool at once. Building on Vela's real tuple-destructuring pattern syntax
+          (<code>when ... is {(a, b)}</code>, <code>src/parser.rs</code>), a multi-handle borrow performs both
+          generation checks plus one 1-cycle <code>idx_a != idx_b</code> check:
+        </p>
+        <ul>
+          <li>If both handles are live and distinct, it binds two guaranteed non-aliasing <code>flex&amp;</code> references into the same pool simultaneously (preventing the aliasing hazard noted in <a href="safety.html#through-a-pointer">Safety</a>).</li>
+          <li>If either handle is stale <em>or</em> <code>a == b</code>, it deterministically takes the <code>else</code> branch instead of silently aliasing two mutable references to the same slot.</li>
         </ul>
       </div>
     </section>
@@ -1273,8 +1343,9 @@ pool enemies of <span class="type">Enemy</span> <span class="keyword">at</span> 
         Because the compiler owns <code>Pool[T]@r</code>, <code>units.add(...)</code> grows in <code>r</code> automatically
         (just like <code>xs.add(...)</code> on slices). It reuses Vela's existing safe-index sigil <code>#</code>
         (<code>xs[#i]</code>, <code>m[#k]</code>): <code>p[#h]</code> returns <code>maybe</code>, while <code>p[h]</code>
-        traps with source location on a stale handle, and adds compiler-checked scoped reference binding
-        (<code>when units[#boss] is {flex&amp; b}</code>) for zero-copy in-place mutation.
+        traps with source location on a stale handle, and adds a <em>proposed</em> compiler-checked scoped reference binding
+        (<code>when units[#boss] is {flex&amp; b}</code>, extending today's copy-binding <code>{flex b}</code>) for
+        zero-copy in-place mutation.
       </p>
       <pre><code><span class="keyword">task</span> tick_world(r: <span class="keyword">region</span>)
     <span class="keyword">flex</span> units: Pool[Unit]@r = <span class="keyword">new</span> Pool[Unit]() <span class="keyword">at</span> r
@@ -1303,7 +1374,7 @@ pool enemies of <span class="type">Enemy</span> <span class="keyword">at</span> 
         integrating cleanly with <code>safe</code> and <code>dense</code> modifiers:
       </p>
       <pre><code><span class="keyword">task</span> battle()
-    <span class="keyword">region</span> world
+    <span class="keyword">safe region</span> world                          <span class="comment">; safe region required for dynamic safe pool</span>
     pool allies of Unit <span class="keyword">at</span> world
     <span class="keyword">dense</span> pool enemies of Unit <span class="keyword">at</span> world       <span class="comment">; packed storage for fast SIMD ticks</span>
     <span class="keyword">safe</span> pool sessions of Session <span class="keyword">at</span> world    <span class="comment">; SafeBlock-protected concurrent pool</span>
@@ -1322,6 +1393,79 @@ pool enemies of <span class="type">Enemy</span> <span class="keyword">at</span> 
         <span class="keyword">fi</span>
     }
 <span class="keyword">fi</span></code></pre>
+
+      <h3>Proposal D: Region-Tagged Colon Declaration (<code>pool@r name: T</code> / <code>pool name: T at r</code>) <span class="badge b-green">Cleanest Declaration</span></h3>
+      <p>
+        Revises Proposal C to drop the non-Vela <code>of</code> preposition in favor of Vela's universal
+        <code>name: Type</code> declaration style and mirrors Vela's existing dual region-placement convention
+        (<code>new@r T(v)</code> vs. <code>new T(v) at r</code> in <code>src/parser.rs</code>). Writing <code>@r</code>
+        up front is the preferred form because it stays crisp even for long or regional element types; <code>at r</code>
+        is supported with identical semantics:
+      </p>
+      <pre><code><span class="keyword">task</span> battle()
+    <span class="keyword">safe region</span> world                          <span class="comment">; plain 'region world' suffices if no dynamic safe pool</span>
+    <span class="keyword">pool</span>@world allies: Unit
+    <span class="keyword">dense pool</span>@world enemies: Unit             <span class="comment">; packed storage for fast SIMD ticks</span>
+    <span class="keyword">safe pool</span>@world sessions: Session          <span class="comment">; SafeBlock-protected concurrent pool</span>
+
+    <span class="comment">; Equivalent `at` form (same semantics &amp; compile-time @allies_2 branding):</span>
+    <span class="keyword">pool</span> allies_2: Unit <span class="keyword">at</span> world
+
+    <span class="keyword">fixed</span> a: Id[Unit]@allies = allies.add(Unit { hp: <span class="number">100</span> })
+    <span class="keyword">fixed</span> e: Id[Unit]@enemies = enemies.add(Unit { hp: <span class="number">80</span> })
+    <span class="comment">; enemies.remove(a)  &lt;-- compile-time error: expected Id[Unit]@enemies, got Id[Unit]@allies</span>
+<span class="keyword">fi</span></code></pre>
+
+      <div class="card">
+        <h3>Analysis &amp; Verdict on Proposal D <span class="badge b-blue">Design Review</span></h3>
+        <p><strong>Strengths:</strong></p>
+        <ul>
+          <li><strong>100% idiomatic Vela punctuation:</strong> Eliminates Proposal C's foreign <code>of</code> keyword and matches <code>name: Type</code> used everywhere in Vela declarations, shapes, and parameters.</li>
+          <li><strong>Mirrors <code>new@r</code> vs. <code>new ... at r</code>:</strong> Keeping <code>@world</code> directly on <code>pool@world</code> stays readable when <code>T</code> is complex or generic (avoiding awkward repetition like <code>pool lists: [int]@world at world</code>), while still honoring <code>at world</code> for users who prefer prose order.</li>
+          <li><strong>Unambiguous parsing &amp; zero collisions:</strong> Both <code>pool</code> and <code>dense</code> have <strong>0</strong> identifier collisions across Vela's <code>examples/</code>, <code>tests/</code>, and <code>src/stdlib/</code>. Checking <code>pool@r</code> or <code>pool ident :</code> is trivial LL(2) parsing, and omitting both <code>@r</code> and <code>at r</code> composes cleanly when a <code>region r default</code> is active.</li>
+        </ul>
+        <p><strong>Edge cases &amp; rules to pin down before implementing:</strong></p>
+        <ul>
+          <li><strong>Canonical modifier order:</strong> Require <code>safe dense pool@r</code> (matching <code>shared safe flex</code> and <code>safe region</code> in <code>src/parser.rs</code>); diagnose <code>dense safe pool</code> with a targeted fix-it hint.</li>
+          <li><strong><code>safe region</code> rule:</strong> Dynamic <code>safe pool@world sessions: Session</code> requires <code>safe region world</code> (per <a href="safeblocks.html">SafeBlocks</a> Rule #4), unless the pool is fixed-cap (<code>#N</code>) or owns a private sub-region.</li>
+          <li><strong>Regional element types <code>T</code>:</strong> For <code>pool@world lists: [int]</code>, auto-supply <code>@world</code> as the element region; allow redundant <code>[int]@world</code>, and reject mismatched <code>@other</code> at compile time.</li>
+          <li><strong>Type-position companion spelling:</strong> Because <code>pool@r name: T</code> is a <em>statement</em> form, functions and shapes still need a companion <em>type</em> spelling (e.g. <code>Pool[Unit]@world</code>) to accept a pool as a parameter or store it in a shape field.</li>
+        </ul>
+        <p><strong>Verdict:</strong> <strong>Recommended over Proposal C</strong> &mdash; the cleanest, most readable declaration-style pool syntax for Vela.</p>
+      </div>
+
+      <h3>Proposal E: <code>bind</code>-Unified Pool Binding (<code>bind allies = pool@world Unit</code>) <span class="badge b-blue">Bridges B &amp; D</span></h3>
+      <p>
+        Inspired by Proposal D, this form turns <code>pool@r T</code> (or <code>pool T at r</code>) into an initializer
+        bound with Vela's existing <code>bind</code> modifier (the container handle/identity can never be reassigned, so
+        compile-time <code>@allies</code> branding stays sound while contents remain mutable). Every existing Vela
+        modifier &mdash; <code>bind</code>, <code>safe bind</code>, <code>shared safe bind</code>, <code>bind&amp;</code>,
+        <code>safe bind&amp;</code>, <code>safe fixed&amp;</code> &mdash; composes automatically with zero duplicate grammar:
+      </p>
+      <pre><code><span class="keyword">safe region</span> world
+<span class="keyword">bind</span> allies = <span class="keyword">pool</span>@world Unit
+<span class="keyword">bind</span> enemies = <span class="keyword">dense pool</span>@world Unit
+<span class="keyword">safe bind</span> sessions = <span class="keyword">pool</span>@world Session
+<span class="keyword">bind</span> allies_2 = <span class="keyword">pool</span> Unit <span class="keyword">at</span> world</code></pre>
+      <p>
+        <em>Trade-off:</em> Slightly wordier at the declaration site than Proposal D, but makes local bindings, shape
+        fields, and task parameters completely uniform.
+      </p>
+
+      <h3>Proposal F: Fixed-Cap &amp; Default-Region Pool Declaration (<code>pool@r name: T#N</code>) <span class="badge b-purple">Extends Proposal D</span></h3>
+      <p>
+        Extends Proposal D with Vela's fixed-size <code>#N</code> suffix (mirroring <code>[T#N]</code>) and
+        <code>region r default</code>:
+      </p>
+      <pre><code><span class="keyword">region</span> world <span class="keyword">default</span>
+<span class="keyword">pool</span> bullets: Bullet#<span class="number">4096</span>             <span class="comment">; single flat slab in default region (no page dir!)</span>
+<span class="keyword">safe pool</span> sessions: Session#<span class="number">1024</span>      <span class="comment">; fixed-cap safe pool (works even in non-safe region!)</span>
+<span class="keyword">pool</span>@world allies: Unit               <span class="comment">; dynamic paged pool</span></code></pre>
+      <p>
+        <em>Why it shines:</em> Zero page-directory indirection on lookup, bounded RAM with <code>maybe Id[T]</code>
+        backpressure from <code>add()</code>, and <code>safe</code> fixed-cap pools work even inside a plain non-<code>safe</code>
+        region because they never allocate again after creation.
+      </p>
 
       <h3>Proposal Comparison &amp; Recommended Rollout</h3>
       <div class="table-wrap">
@@ -1343,7 +1487,7 @@ pool enemies of <span class="type">Enemy</span> <span class="keyword">at</span> 
               <td>Small (runtime helper + stdlib)</td>
               <td>Runtime 16-bit pool salt</td>
               <td>Method calls (<code>.get()</code>, <code>.for_each()</code>)</td>
-              <td><span class="badge b-green">Stage 1</span> Ship first to validate real workloads</td>
+              <td><span class="badge b-green">Stage 1</span> Lowest-risk pilot</td>
             </tr>
             <tr>
               <td><strong>B. <code>Pool[T]@r</code></strong></td>
@@ -1351,7 +1495,7 @@ pool enemies of <span class="type">Enemy</span> <span class="keyword">at</span> 
               <td>Medium (type, <code>#h</code>, <code>each</code>, borrow check)</td>
               <td>Runtime salt (or typed newtype)</td>
               <td>Native <code>p[#h]</code>, <code>p[h]</code>, <code>each id, v in p</code></td>
-              <td><span class="badge b-blue">Stage 2</span> Best balance of ergonomics &amp; simplicity</td>
+              <td><span class="badge b-blue">Stage 2</span> Best type-level form (also pairs with D/E/F)</td>
             </tr>
             <tr>
               <td><strong>C. <code>pool p of T</code></strong></td>
@@ -1359,10 +1503,69 @@ pool enemies of <span class="type">Enemy</span> <span class="keyword">at</span> 
               <td>Large (pool-level region-like branding)</td>
               <td><strong>Compile-time</strong> (<code>@p</code>)</td>
               <td>Native + static branding + <code>dense</code>/<code>safe</code></td>
-              <td><span class="badge b-purple">Stage 3</span> Add branding only if Stage 2 shows need</td>
+              <td><span class="badge b-amber">Superseded by D</span> Non-Vela <code>of</code> syntax</td>
+            </tr>
+            <tr>
+              <td><strong>D. <code>pool@r p: T</code></strong><br><code>pool p: T at r</code></td>
+              <td>1 (<code>pool</code>; +opt <code>dense</code>; 0 conflicts)</td>
+              <td>Large (branded decl + companion type)</td>
+              <td><strong>Compile-time</strong> (<code>@p</code>)</td>
+              <td>Native + static branding + <code>safe</code>/<code>dense</code></td>
+              <td><span class="badge b-green">Top Pick (Decl)</span> Cleanest idiomatic syntax</td>
+            </tr>
+            <tr>
+              <td><strong>E. <code>bind p = pool@r T</code></strong></td>
+              <td>1 (<code>pool</code>; +opt <code>dense</code>; 0 conflicts)</td>
+              <td>Medium-Large (reuses <code>bind</code>/<code>safe bind</code>)</td>
+              <td><strong>Compile-time</strong> (<code>@p</code>)</td>
+              <td>Native + uniform parameter/field modifiers</td>
+              <td><span class="badge b-blue">Best Unified</span> Zero modifier duplication</td>
+            </tr>
+            <tr>
+              <td><strong>F. <code>pool@r p: T#N</code></strong></td>
+              <td>0 extra over D</td>
+              <td>Small add-on to D (single slab)</td>
+              <td><strong>Compile-time</strong> (<code>@p</code>)</td>
+              <td>Native + 0 page-dir + <code>maybe</code> full</td>
+              <td><span class="badge b-purple">Great Add-on</span> Pair with D for bounded pools</td>
             </tr>
           </tbody>
         </table>
+      </div>
+
+      <div class="card" id="regional-types">
+        <h3>4b. Can Pools Hold Regional Types Like Slices (<code>[T]@r</code>), Maps (<code>[K: V]@r</code>), or <code>text@r</code>?</h3>
+        <p>
+          <strong>Yes &mdash; structurally, any Vela value fits inside a pool slot.</strong> In generated C11
+          (<code>src/codegen.rs</code>), regional types are compact fixed-size headers pointing into region <code>r</code>:
+          <code>[T]@r</code> (24 bytes: <code>items*</code>, <code>len</code>, <code>room*</code>),
+          <code>[K: V]@r</code> (56 bytes: <code>entries*</code>, <code>slots*</code>, <code>used</code>, <code>live</code>, <code>cap</code>, <code>mask</code>, <code>region*</code>),
+          <code>text@r</code> (16 bytes), and <code>^T@r</code> (8 bytes). They store inside pool slots just like plain shapes.
+        </p>
+        <p><strong>Rule 1 &mdash; Region alignment:</strong> Every regional element stored in a pool at region <code>r</code>
+          must live in that same region <code>r</code> (or be lasting static <code>text</code>). Attempting to insert a
+          value holding <code>@inner</code> pointers into an <code>@outer</code> pool is a compile-time error.</p>
+        <div class="warn" style="margin:0.9rem 0;">
+          <strong>Rule 2 &mdash; CRITICAL (Shallow Slot Recycling):</strong> Calling <code>pool.remove(h)</code> recycles
+          <em>only</em> the slot's fixed-size header bytes (24 B / 56 B / 16 B) &mdash; <strong>NOT</strong> the backing
+          array, hash-table buffer, or string bytes that were bump-allocated inside region <code>r</code>! If a long-lived
+          loop runs <code>lists.add(new [int](...) at world)</code> followed by <code>lists.remove(h)</code>, the pool's
+          live slot count stays at 1 while <code>world</code>'s bump-allocated RAM still grows without bound.
+        </div>
+        <p><strong>Four clean patterns for variable-size data in long-lived pools:</strong></p>
+        <ol>
+          <li><strong>Clear &amp; reuse buffers in place:</strong> Keep the slice/map slot alive (or hold an internal reusable buffer list) and mutate it through a scoped <code>flex&amp;</code> borrow instead of allocating a fresh backing buffer on every insert.</li>
+          <li><strong>Fixed-cap inline arrays (<code>[T#N]</code>):</strong> Embed bounded arrays directly inside a pooled shape (e.g., <code>tags: [int#8]</code>) so 100% of bytes live inside the slot and recycle cleanly on <code>remove(h)</code>.</li>
+          <li><strong>Nested / secondary handle pools:</strong> Store variable-length graphs or child collections in a second pool (e.g., <code>pool@world edges: Edge</code>) linked by <code>maybe Id[Edge]@edges</code> handles so removed children recycle immediately.</li>
+          <li><strong>Future slot-owned sub-regions / removal hooks:</strong> Attach a private sub-region or <code>on_remove</code> hook to heavyweight slots that truly own dynamic buffers.</li>
+        </ol>
+        <p>
+          <strong>Escaping slice/map copy caution:</strong> Because Vela slices and maps are reference-header types,
+          copying a <code>[T]@r</code> header out via <code>get(h)</code> is memory-safe (no UB while <code>r</code> lives),
+          but if the slot's backing buffer is later cleared and reused for a new item, the escaped header would silently
+          alias the new item's elements. Prefer scoped borrows (<code>when lists[#h] is {flex&amp; xs}</code>) or
+          <code>own</code> handles when buffers are reused in place.
+        </p>
       </div>
     </section>
 
@@ -1389,7 +1592,7 @@ pool enemies of <span class="type">Enemy</span> <span class="keyword">at</span> 
           <ul>
             <li><strong>Indirection &amp; runtime check on access:</strong> Every unhoisted <code>get(h)</code> pays a page lookup + generation compare (not literally zero like a raw <code>^T@r</code> dereference).</li>
             <li><strong>Two-argument ergonomics:</strong> Accessing an item requires both the pool and the handle (<code>pool[#h]</code> instead of <code>p^</code>), and callers must handle <code>maybe</code>.</li>
-            <li><strong>Memory high-water mark:</strong> Unless empty pages are explicitly compacted/freed back to the OS, a temporary spike retains its slab capacity until the region exits.</li>
+            <li><strong>Memory high-water mark:</strong> Unless empty pages are explicitly compacted/freed back to the OS, a temporary spike retains its slab capacity until the region exits <em>(mitigated for large shapes by opt-in ABA-safe payload-only <code>shrink()</code> in Section 3 #10)</em>.</li>
             <li><strong>No automatic GC of unreferenced orphans:</strong> If you lose all handles to a live slot without calling <code>remove(h)</code>, that slot stays occupied until the region ends (a logical leak inside the pool, bounded by the region).</li>
             <li><strong>Ephemeral identity:</strong> Handles depend on runtime slot indices and generations; they cannot be blindly persisted to disk/JSON as permanent database IDs.</li>
             <li><strong>Dense mode complicates mutation during iteration:</strong> Swap-remove shifts the last element, requiring careful cursor handling or disallowing structural mutation inside <code>each</code>.</li>
@@ -1462,10 +1665,40 @@ pool enemies of <span class="type">Enemy</span> <span class="keyword">at</span> 
         </table>
       </div>
 
+      <div class="good">
+        <strong>Zero-Cost When Unused (Pay-As-You-Go):</strong> If an application does not use pools, <strong>benchmarks and
+        runtime metrics change by 0%</strong>. Generated C for non-pool programs is identical (no global hooks, no GC
+        barriers, no extra metadata on <code>^T@r</code> or regions), so all 10 existing benchmarks
+        (<code>01_mandelbrot</code>&ndash;<code>10_safeblock</code>) stay completely unaffected. Compile-time impact is
+        ~1&ndash;2 ms for ~180&ndash;250 lines of ISO C11 in <code>runtime/vela_rt.h</code>, or literally <strong>0 ms</strong>
+        when gated behind <code>#ifdef VELA_NEED_POOL</code> emitted only for programs that declare a pool.
+      </div>
+
+      <div class="card" id="own-metrics">
+        <h3>What Changes If We Upgrade <code>own</code>? (Reclaiming Moves &amp; Drop Flags) <span class="badge b-purple">Stage 3 Analysis</span></h3>
+        <p>
+          First, <strong>basic pools (Stages 1&ndash;2) require zero <code>own</code> refactor</strong> &mdash; ordinary
+          handles are plain copyable 64-bit values. Second, even when Vela later upgrades <code>own</code> from today's
+          logical-only move check (<code>self.moved</code> in <code>src/check.rs</code>; plain copy in
+          <code>src/codegen.rs</code>) into real reclaiming moves (auto-calling <code>remove(h)</code> or freeing
+          <code>own ^T@r</code> at scope exit):
+        </p>
+        <ul>
+          <li><strong>Non-<code>own</code> code &amp; all 10 existing benchmarks: 0% change.</strong> None of <code>benchmarks/*.vela</code> use <code>own</code>, and ordinary values (<code>int</code>, shapes, <code>^T@r</code>, slices, maps, lexical regions) never receive destructors or drop flags.</li>
+          <li><strong>Unconditional <code>own</code> moves: 0 runtime overhead.</strong> If <code>own h</code> is definitely moved (sent via <code>own h -&gt;&gt; ch</code> or returned), codegen emits nothing at exit; if never moved, it emits one static <code>pool.remove(h)</code> (exact same cost as removing manually, minus forgotten early-return leaks).</li>
+          <li><strong>Conditional <code>own</code> moves: 1 stack byte + 1 branch.</strong> Only when <code>own h</code> is moved on <em>one</em> branch of a <code>when</code>/<code>else</code> does codegen emit a Rust-style stack drop flag (<code>bool alive = true; ... if (alive) pool.remove(h);</code>) &mdash; zero heap overhead, ~1 ns branch at exit.</li>
+          <li><strong>Net performance &amp; memory wins:</strong> Enables 8-byte <em>O(1)</em> ownership handoff across <code>Chan[own Id[T]@p]</code> instead of deep copies, and guarantees deterministic reclamation on every exit/error path.</li>
+          <li><strong>Critical guard for future <code>own ^T@r</code> + <code>drop</code>:</strong> Keep <code>own ^T@r</code>'s free-list allocator completely separate from plain <code>new T at r</code> so plain bump-pointer allocation (~1 ns, powering <code>02_binary_trees</code>) is never slowed by a free-list branch.</li>
+          <li><strong>The real cost is compiler complexity, not runtime speed:</strong> Branch-sensitive move tracking, partial field/container moves, and cleanup emission across early returns and error paths.</li>
+        </ul>
+      </div>
+
       <h3>Memory Footprint</h3>
       <ul>
-        <li><strong>Per-slot overhead:</strong> With the odd/even generation parity trick and a <code>union { T payload; uint32_t next_free; }</code>, each slot adds only <strong>4 bytes</strong> (one <code>uint32_t generation</code>) plus alignment padding (e.g., 4 bytes for 4-byte-aligned shapes, 8 bytes for 8-byte-aligned shapes). A dense pool adds 4 bytes per slot for <code>dense_idx</code> + 4 bytes per live item for <code>back_slot</code>.</li>
-        <li><strong>Zero over-doubling waste:</strong> A dynamic slice that grows past 1,048,576 elements allocates a 2M-element array (and inside a region, leaves the old 1M array sitting until region exit!). A paged pool allocates fixed-size pages (e.g., 256 or 1,024 slots) on demand &mdash; <strong>zero old-buffer waste on growth</strong>.</li>
+        <li><strong>Per-slot overhead:</strong> With the odd/even generation parity trick and a <code>union { T payload; uint32_t next_free; }</code>, interleaved AoS adds <strong>4 bytes</strong> (<code>uint32_t gen</code>) plus alignment padding (ideal for tiny 4-byte-aligned types <code>&le; 28 B</code>). Split SoA pages (<code>gens[256]</code> + <code>live_bits[4]</code> + <code>items[256]</code>; Section 3 #8) cost just <strong>~4.125 bytes/slot</strong> with zero struct padding for 8-byte-aligned shapes. A dense pool adds 4 bytes per slot for <code>dense_idx</code> + 4 bytes per live item for <code>back_slot</code>.</li>
+        <li><strong>Zero over-doubling waste &amp; fixed-cap slabs:</strong> A dynamic slice that grows past 1,048,576 elements allocates a 2M-element array (leaving the old 1M array sitting in the region until exit!). A paged pool allocates fixed-size pages (e.g., 256 or 1,024 slots) on demand &mdash; <strong>zero old-buffer waste on growth</strong>. Fixed-cap <code>#N</code> pools (Section 3 #9) use one flat slab with zero page-directory overhead.</li>
+        <li><strong>Opt-in high-water reclamation:</strong> ABA-safe payload-only <code>shrink()</code> (Section 3 #10) frees <code>page-&gt;items</code> on empty pages (reclaiming ~98.5% of RAM for 256-byte shapes) while retaining 1 KB <code>gens[]</code> to preserve safety.</li>
+        <li><strong>Nested regional allocations caveat:</strong> Removing a slot holding a slice, map, or <code>text@r</code> recycles only the slot header, <em>not</em> backing buffers allocated in <code>r</code> (see <a href="#regional-types">Section 4b</a>).</li>
         <li><strong>Handle compactness:</strong> Every handle is 8 bytes (same as a pointer), or even 4 bytes for small fixed-cap pools (16-bit index + 16-bit generation for &le; 65,535 items).</li>
       </ul>
 
@@ -1508,11 +1741,12 @@ pool enemies of <span class="type">Enemy</span> <span class="keyword">at</span> 
         <h3>1. Generation Wraparound, Sign Bit &amp; ABA <span class="badge b-red">Critical</span></h3>
         <p>
           <strong>Real lesson from Vela's own runtime:</strong> In <code>runtime/vela_rt.h</code>,
-          <code>vela__rt__file_slot</code> (line 2365) and <code>vela__rt__socket_slot</code> (line 3369) currently pack
+          <code>vela__rt__file_slot</code> (struct line 2870, <code>slot-&gt;generation++</code> line 2979) still packs
           <code>(int64_t)(((uint64_t)slot-&gt;generation &lt;&lt; 32) | index)</code> with raw <code>slot-&gt;generation++</code>.
           If a single slot ever hits generation <code>2<sup>31</sup></code>, bit 63 turns on, making the signed
           <code>int64_t</code> handle <em>negative</em> &mdash; which <code>handle &lt; 0</code> rejects!
-          <code>vela__rt__chan_slot</code> (line 6780) already fixed this with <code>vela__rt__chan_next_gen</code>
+          <strong>Both</strong> <code>vela__rt__socket_slot</code> (<code>vela__rt__socket_next_gen</code>, line 3901)
+          and <code>vela__rt__chan_slot</code> (<code>vela__rt__chan_next_gen</code>, line 8062) already fixed this by
           clamping generations to <code>1..INT32_MAX</code>.
         </p>
         <p>
@@ -1671,10 +1905,10 @@ pool enemies of <span class="type">Enemy</span> <span class="keyword">at</span> 
               <td>In-place map compaction during <code>each k, v in m</code> can revisit or skip entries. Sparse-paged pools never pack slots in place; however, dense-packed pools still require explicit mutation-during-iteration guards.</td>
             </tr>
             <tr>
-              <td><strong>5. Runtime <code>File</code> &amp; <code>Socket</code> generation sign-bit overflow</strong></td>
-              <td>Low-Medium (edge-case DoS)<br><code>runtime/vela_rt.h</code> (lines 2365, 3369)</td>
+              <td><strong>5. Runtime <code>File</code> table flat-array scan &amp; generation sign-bit overflow</strong></td>
+              <td>Low-Medium (edge-case DoS)<br><code>runtime/vela_rt.h</code> (line 2979)</td>
               <td><span class="badge b-green">Solved if unified</span></td>
-              <td><code>vela__rt__file_slot</code> and <code>vela__rt__socket_slot</code> increment <code>uint32_t generation++</code> into a signed <code>int64_t</code> handle where <code>handle &lt; 0</code> means invalid &mdash; unlike <code>vela__rt__chan_slot</code>, which clamps to <code>1..INT32_MAX</code>. Unifying them onto a hardened pool primitive eliminates this gap.</td>
+              <td><code>vela__rt__file_slot</code> still uses a flat <code>realloc</code> array with linear scan and raw <code>uint32_t generation++</code> packed into a signed <code>int64_t</code> handle where <code>handle &lt; 0</code> means invalid. <code>vela__rt__socket_slot</code> and <code>vela__rt__chan_slot</code> already upgraded to paged <em>O(1)</em> free lists with <code>1..INT32_MAX</code> clamping &mdash; unifying <code>File</code> onto the same hardened pool primitive closes the last gap.</td>
             </tr>
             <tr>
               <td><strong>6. Pointer aliasing bypassing place-given-once (<code>f(&amp;p^, p)</code>, <code>two(&amp;p^.v, &amp;q^.v)</code>)</strong></td>
