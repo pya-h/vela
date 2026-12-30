@@ -169,18 +169,32 @@ Vela includes a standalone command-line compiler driver (`vela`) that compiles V
 
 ### 1. Building and Installing the Compiler
 
-#### Option A: Build the release binary locally
+#### Option A: Prebuilt Release Archives (Recommended for Users)
+Download the archive for your platform (`x86_64-unknown-linux-gnu` or `aarch64-apple-darwin`) from the [GitHub Releases](https://github.com/pya-h/vela/releases) page, extract it, and place both `vela` and `vela-lsp` together in a directory on your `PATH` (for example `/usr/local/bin` or `~/.local/bin`):
+```sh
+tar -xzf vela-<version>-<target>.tar.gz
+cd vela-<version>-<target>
+install -m 755 vela vela-lsp ~/.local/bin/
+```
+Keeping `vela` and `vela-lsp` in the same directory lets `vela lsp` find the companion language server automatically.
+
+#### Option B: Install from Source with Cargo
+To build and install `vela` globally into `~/.cargo/bin/vela` (ensure `~/.cargo/bin` is on your `PATH`):
+```sh
+cargo install --path .
+```
+The `--path .` flag tells Cargo to build and install from the current local directory instead of downloading a crate from crates.io.
+
+To also build and install the companion language server (`vela-lsp`):
+```sh
+cargo install --path ide/lsp --force
+```
+
+#### Option C: Build the Release Binary Locally
 ```sh
 cargo build --release
 ```
 The optimized binary will be created at `./target/release/vela`.
-
-#### Option B: Install globally to `$PATH` (Recommended)
-To run `vela` from any terminal or directory on your system:
-```sh
-cargo install --path .
-```
-This places `vela` into `~/.cargo/bin/vela`. Ensure `~/.cargo/bin` is in your `PATH` environment variable.
 
 > [!TIP]
 > **Updating to Future Versions**:
@@ -192,7 +206,15 @@ This places `vela` into `~/.cargo/bin/vela`. Ensure `~/.cargo/bin` is in your `P
 
 ---
 
-### 2. Compiling and Running Programs (Like `gcc` / `g++`)
+### 2. Compiling, Running, and Testing Programs
+
+#### Direct Run (`vela run`)
+Compile to a temporary executable with `-O0`, run it immediately, forward any trailing arguments to `sys.args()`, and clean up afterwards:
+```sh
+vela run examples/basics/hello.vela
+vela run examples/basics/hello.vela -- arg1 arg2
+vela run --release examples/basics/hello.vela   # optimize with -O2
+```
 
 #### Default Compilation (Outputs `a.out`)
 Just like running `gcc main.c`:
@@ -206,6 +228,14 @@ Just like running `gcc main.c -o myapp`:
 ```sh
 vela examples/basics/hello.vela -o hello
 ./hello
+```
+
+#### Run `#test` Tasks (`vela test`)
+Discover and run `#test`-annotated tasks in a file or directory tree:
+```sh
+vela test
+vela test path/to/file_or_dir --filter my_case
+vela test --release
 ```
 
 #### Syntax and Type Checking (`--check`)
@@ -242,17 +272,25 @@ CC="clang -O3 -march=native" vela program.vela -o myapp
 ### 3. Compiler CLI Reference
 
 ```
-vela <input.vela> [-o <output>] [--emit-c | --check | --quick] [--no-notices] [--repeat-warnings] [--cc <cmd>] [--]
+vela <input.vela> [-o <output>] [--emit-c | --check | --quick] [--cc <cmd>] [--no-notices] [--repeat-warnings] [--]
+vela run [--release | --quick] [--cc <cmd>] [--no-notices] [--repeat-warnings] <input.vela> [--] [args...]
+vela test [<path>] [--filter <pattern>] [--release | --quick] [--cc <cmd>] [--no-notices] [--repeat-warnings]
+vela lsp
 vela --help | --version
 ```
 
-| Option | Description |
+| Command / Option | Description |
 |---|---|
 | `<input.vela>` | Source file to compile (automatically resolves all `include` modules). |
+| `run <input.vela>` | Compiles to a temp binary (default `--quick` / `-O0`), runs it, and forwards args after `--`. |
+| `test [<path>]` | Discovers and runs `#test` tasks under `<path>` (defaults to `.`; supports `--filter <pattern>`). |
+| `lsp` | Launches the sibling or `PATH`-installed `vela-lsp` daemon over stdio. |
 | `-o <path>` | Sets output binary executable path (`a.out` by default). |
 | `--emit-c` | Emits generated ISO C11 code instead of compiling an executable. |
 | `--check` | Runs front-end checks (parser, type checker, regions) without code generation. |
 | `--quick` | Compiles C code with `-O0` for fast compilation cycles. |
+| `--release` | For `run` and `test`, enables default `-O2` optimization instead of `--quick`. |
+| `--filter <pattern>` | For `test`, runs only tests whose name contains `<pattern>`. |
 | `--no-notices` | Suppresses informational diagnostics on stderr. |
 | `--repeat-warnings` | Displays repeated warning occurrences across tasks and files. |
 | `--cc <cmd>` | Specifies custom C compiler command and flags (defaults to `$CC` or `cc`). |

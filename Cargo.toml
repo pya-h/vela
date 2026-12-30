@@ -6,6 +6,23 @@ authors = ["pya-h <thcplusplus@gmail.com>"]
 # Let chains (`if let … && …`), used across the workspace, need Rust 1.88.
 rust-version = "1.88"
 description = "A small systems language with a compiler to C11"
+license-file = "COPYRIGHT.md"
+repository = "https://github.com/pya-h/vela"
+homepage = "https://pya-h.github.io/vela/"
+readme = "README.md"
+keywords = ["compiler", "language", "c11", "regions", "systems"]
+categories = ["compilers", "development-tools"]
+exclude = [
+    ".github",
+    ".stuff",
+    "benchmarks",
+    "docs",
+    "editors",
+    "examples",
+    "ide",
+    "tests",
+    "a.out",
+]
 
 [dependencies]
 

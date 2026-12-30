@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use vela::driver;
 
-const USAGE: &str = "usage: vela <input.vela> [-o <output>] [--emit-c | --check | --quick] [--no-notices] [--repeat-warnings] [--]\n       vela run [--release | --quick] [--no-notices] [--repeat-warnings] <input.vela> [--] [args...]\n       vela test [<path>] [--filter <pattern>] [--release | --quick] [--no-notices] [--repeat-warnings]\n       vela lsp\n       vela --help | --version";
+const USAGE: &str = "usage: vela <input.vela> [-o <output>] [--emit-c | --check | --quick] [--cc <cmd>] [--no-notices] [--repeat-warnings] [--]\n       vela run [--release | --quick] [--cc <cmd>] [--no-notices] [--repeat-warnings] <input.vela> [--] [args...]\n       vela test [<path>] [--filter <pattern>] [--release | --quick] [--cc <cmd>] [--no-notices] [--repeat-warnings]\n       vela lsp\n       vela --help | --version";
 const VERSION: &str = concat!(env!("CARGO_PKG_NAME"), " ", env!("CARGO_PKG_VERSION"));
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -27,6 +27,7 @@ struct Options {
     emit_c: bool,
     check: bool,
     quick: bool,
+    cc: Option<String>,
     no_notices: bool,
     repeat_warnings: bool,
 }
@@ -35,6 +36,7 @@ struct RunOptions {
     input: String,
     args: Vec<String>,
     quick: bool,
+    cc: Option<String>,
     no_notices: bool,
     repeat_warnings: bool,
 }
@@ -43,6 +45,7 @@ struct TestOptions {
     path: String,
     filter: Option<String>,
     quick: bool,
+    cc: Option<String>,
     no_notices: bool,
     repeat_warnings: bool,
 }
@@ -122,6 +125,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Action, String> 
     let mut emit_c = false;
     let mut check = false;
     let mut quick = false;
+    let mut cc = None;
     let mut no_notices = false;
     let mut repeat_warnings = false;
     let mut version = false;
@@ -141,6 +145,16 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Action, String> 
             "--emit-c" => emit_c = true,
             "--check" => check = true,
             "--quick" => quick = true,
+            "--cc" => match args.next() {
+                Some(cmd) if cc.is_none() => {
+                    if cmd.trim().is_empty() {
+                        return Err("--cc requires a non-empty command".to_string());
+                    }
+                    cc = Some(cmd);
+                }
+                Some(_) => return Err("--cc given more than once".to_string()),
+                None => return Err("--cc requires a compiler command".to_string()),
+            },
             "--no-notices" => no_notices = true,
             "--repeat-warnings" => repeat_warnings = true,
             "-o" => match args.next() {
@@ -168,6 +182,13 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Action, String> 
             other
         ));
     }
+    if cc.is_some() && (emit_c || check) {
+        let other = if emit_c { "--emit-c" } else { "--check" };
+        return Err(format!(
+            "--cc chooses the C compiler, and {} invokes none, so they can't be used together",
+            other
+        ));
+    }
     if no_notices && check {
         return Err("--no-notices changes the program built, and --check builds none, so they can't be used together".to_string());
     }
@@ -178,6 +199,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Result<Action, String> 
         emit_c,
         check,
         quick,
+        cc,
         no_notices,
         repeat_warnings,
     }))
@@ -187,11 +209,12 @@ fn parse_run_args(mut args: impl Iterator<Item = String>) -> Result<Action, Stri
     let mut quick = true;
     let mut saw_quick = false;
     let mut saw_release = false;
+    let mut cc = None;
     let mut no_notices = false;
     let mut repeat_warnings = false;
     let mut only_file = false;
     let mut input = None;
-    for arg in &mut args {
+    while let Some(arg) = args.next() {
         match arg.as_str() {
             "--" if !only_file => only_file = true,
             _ if only_file => {
@@ -207,6 +230,16 @@ fn parse_run_args(mut args: impl Iterator<Item = String>) -> Result<Action, Stri
                 quick = false;
                 saw_release = true;
             }
+            "--cc" => match args.next() {
+                Some(cmd) if cc.is_none() => {
+                    if cmd.trim().is_empty() {
+                        return Err("--cc requires a non-empty command".to_string());
+                    }
+                    cc = Some(cmd);
+                }
+                Some(_) => return Err("--cc given more than once".to_string()),
+                None => return Err("--cc requires a compiler command".to_string()),
+            },
             "--no-notices" => no_notices = true,
             "--repeat-warnings" => repeat_warnings = true,
             flag if flag.starts_with('-') && flag != "-" => {
@@ -230,6 +263,7 @@ fn parse_run_args(mut args: impl Iterator<Item = String>) -> Result<Action, Stri
         input,
         args: forwarded,
         quick,
+        cc,
         no_notices,
         repeat_warnings,
     }))
@@ -241,6 +275,7 @@ fn parse_test_args(mut args: impl Iterator<Item = String>) -> Result<Action, Str
     let mut quick = true;
     let mut saw_quick = false;
     let mut saw_release = false;
+    let mut cc = None;
     let mut no_notices = false;
     let mut repeat_warnings = false;
     while let Some(arg) = args.next() {
@@ -254,6 +289,16 @@ fn parse_test_args(mut args: impl Iterator<Item = String>) -> Result<Action, Str
                 quick = false;
                 saw_release = true;
             }
+            "--cc" => match args.next() {
+                Some(cmd) if cc.is_none() => {
+                    if cmd.trim().is_empty() {
+                        return Err("--cc requires a non-empty command".to_string());
+                    }
+                    cc = Some(cmd);
+                }
+                Some(_) => return Err("--cc given more than once".to_string()),
+                None => return Err("--cc requires a compiler command".to_string()),
+            },
             "--no-notices" => no_notices = true,
             "--repeat-warnings" => repeat_warnings = true,
             "--filter" => match args.next() {
@@ -275,6 +320,7 @@ fn parse_test_args(mut args: impl Iterator<Item = String>) -> Result<Action, Str
         path: path.unwrap_or_else(|| ".".to_string()),
         filter,
         quick,
+        cc,
         no_notices,
         repeat_warnings,
     }))
@@ -290,9 +336,11 @@ fn temp_exe(prefix: &str) -> PathBuf {
     env::temp_dir().join(name)
 }
 
-fn cc_for(quick: bool) -> String {
-    let cc = driver::c_compiler_from_env();
-    // Placed after `$CC` words so `-O0` wins over any `-O` flag in `CC`.
+fn cc_for(custom: Option<&str>, quick: bool) -> String {
+    let cc = custom
+        .map(str::to_string)
+        .unwrap_or_else(driver::c_compiler_from_env);
+    // Placed after `$CC` / `--cc` words so `-O0` wins over any `-O` flag in them.
     if quick {
         format!("{} -O0", cc)
     } else {
@@ -304,7 +352,7 @@ fn run_program(opts: &RunOptions) -> Result<i32, String> {
     let source = fs::read_to_string(&opts.input)
         .map_err(|e| format!("error: cannot read '{}': {}", opts.input, e))?;
     let exe = temp_exe("vela-run");
-    let cc = cc_for(opts.quick);
+    let cc = cc_for(opts.cc.as_deref(), opts.quick);
     let warnings = driver::build(
         &source,
         Path::new(&opts.input),
@@ -382,7 +430,7 @@ fn run_tests(opts: &TestOptions) -> Result<bool, String> {
         }
     }
 
-    let cc = cc_for(opts.quick);
+    let cc = cc_for(opts.cc.as_deref(), opts.quick);
     let mut temp_bins = TempBins(Vec::new());
     let mut compiled: Vec<(PathBuf, String, PathBuf, Vec<String>)> = Vec::new();
     let mut total = 0usize;
@@ -512,13 +560,7 @@ fn build(opts: &Options) -> Result<(), String> {
     }
 
     let output = opts.output.as_deref().unwrap_or("a.out");
-    let cc = driver::c_compiler_from_env();
-    // Placed after `$CC` words so `-O0` wins over any `-O` flag in `CC`.
-    let cc = if opts.quick {
-        format!("{} -O0", cc)
-    } else {
-        cc
-    };
+    let cc = cc_for(opts.cc.as_deref(), opts.quick);
     let warnings = driver::build(
         &source,
         Path::new(&opts.input),

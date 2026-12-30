@@ -1137,3 +1137,43 @@ fi\n",
     assert!(stdout2.contains("msg=def\n"), "{}", stdout2);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn cc_flag_overrides_c_compiler_and_validates_conflicts() {
+    let dir = temp_dir("cc_flag");
+    let src = dir.join("hello.vela");
+    let exe = dir.join("hello");
+    std::fs::write(&src, "task main()\n    show(\"ok\")\nfi\n").unwrap();
+
+    // Missing, empty, duplicate, and conflicting uses are rejected with exit code 2.
+    for args in [
+        vec![src.to_str().unwrap(), "--cc"],
+        vec![src.to_str().unwrap(), "--cc", "   "],
+        vec![src.to_str().unwrap(), "--cc", "cc", "--cc", "cc"],
+        vec![src.to_str().unwrap(), "--cc", "cc", "--check"],
+        vec![src.to_str().unwrap(), "--cc", "cc", "--emit-c"],
+        vec!["run", "--cc", "   ", src.to_str().unwrap()],
+        vec!["test", "--cc"],
+    ] {
+        let out = vela(&args);
+        assert_eq!(out.status.code(), Some(2), "args={:?} stderr={}", args, stderr(&out));
+    }
+
+    // Build and run both honor `--cc` (a nonexistent binary proves it was actually used).
+    let missing_build = vela(&[src.to_str().unwrap(), "-o", exe.to_str().unwrap(), "--cc", "vela-no-such-cc"]);
+    assert_eq!(missing_build.status.code(), Some(1), "{}", stderr(&missing_build));
+    assert!(stderr(&missing_build).contains("vela-no-such-cc"), "{}", stderr(&missing_build));
+
+    let missing_run = vela(&["run", "--cc", "vela-no-such-cc", src.to_str().unwrap()]);
+    assert_eq!(missing_run.status.code(), Some(1), "{}", stderr(&missing_run));
+    assert!(stderr(&missing_run).contains("vela-no-such-cc"), "{}", stderr(&missing_run));
+
+    // A valid `--cc` command with flags succeeds for both build and run.
+    let ok_build = vela(&[src.to_str().unwrap(), "-o", exe.to_str().unwrap(), "--cc", "cc -O1"]);
+    assert!(ok_build.status.success(), "{}", stderr(&ok_build));
+    let ok_run = vela(&["run", "--cc", "cc -O1", "--release", src.to_str().unwrap()]);
+    assert!(ok_run.status.success(), "{}", stderr(&ok_run));
+    assert_eq!(String::from_utf8_lossy(&ok_run.stdout), "ok\n");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
