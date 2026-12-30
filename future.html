@@ -1150,7 +1150,7 @@
         </div>
         <div class="card" id="perf-roadmap">
           <h3>Loop Hoisting, Lock-Free Channels &amp; Benchmark Simulator <span class="badge b-idea">Active Roadmap</span></h3>
-          <p>Explore live projections for 16 concrete compiler and runtime optimizations (<code>L1&ndash;L4</code> hardware <code>sqrt</code>, loop-header hoisting &amp; while-loop proofs, <code>C1&ndash;C4</code> lock-free channels &amp; M:N fibers, <code>W1&ndash;W3</code> <code>SO_REUSEPORT</code> &amp; <code>epoll</code> web reactors, <code>M1&ndash;M4</code> order-preserving compact maps, growth reclamation &amp; update fusion, and <code>S1</code> SafeBlock fast paths) in the interactive <a href="benchmarks.html#simulator">Benchmarks &amp; Optimization Simulator</a>.</p>
+          <p>Explore live projections for 20 concrete compiler and runtime optimizations (<code>L1&ndash;L4</code> hardware <code>sqrt</code>, loop-header hoisting &amp; while-loop proofs, <code>C1&ndash;C4</code> lock-free channels &amp; M:N fibers, <code>W1&ndash;W3</code> <code>SO_REUSEPORT</code> &amp; <code>epoll</code> web reactors, <code>M1&ndash;M4</code> order-preserving compact maps, growth reclamation &amp; update fusion, and <code>S1&ndash;S5</code> SafeBlock fast paths &amp; 8-byte futex rwlock) in the interactive <a href="benchmarks.html#simulator">Benchmarks &amp; Optimization Simulator</a>.</p>
         </div>
         <div class="card" id="channel-status">
           <h3>Channel Runtime Status: C1+C2 Implemented, C3/C4 Remaining <span class="badge b-resolved">C1+C2 Done</span></h3>
@@ -1209,7 +1209,7 @@
             <li>Bare-metal / minimal-runtime embedded target.</li>
             <li>SIMD auto-vectorization loop pre-headers, while-loop proofs, and hardware <code>sqrt</code> lowering (Tracks L1&ndash;L4).</li>
             <li>Lock-free bounded channel rings and M:N fiber scheduler (Tracks C1&ndash;C4).</li>
-            <li>Order-preserving compact/reclaimable maps and SafeBlock fast paths (Tracks M1&ndash;M4, S1).</li>
+            <li>Order-preserving compact/reclaimable maps (Tracks M1&ndash;M4) and deferred SafeBlock escape-analysis elision / opt-in padding (S4&ndash;S5; S1&ndash;S3 shipped: <strong>15.7 ms</strong>, #2 of 5).</li>
           </ul>
         </div>
       </div>

@@ -660,6 +660,276 @@
       }
     }
     /* === End Vela Responsive Navigation v2 === */
+
+    /* === Vela Benchmark Comparison Tooltip & Modal === */
+    .opt-metric {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.32rem;
+      font: inherit;
+      color: inherit;
+      background: rgba(16, 185, 129, 0.08);
+      border: 1px dashed rgba(52, 211, 153, 0.55);
+      border-radius: 6px;
+      padding: 0.08rem 0.42rem;
+      cursor: pointer;
+      text-align: left;
+      transition: background 0.14s ease, border-color 0.14s ease, transform 0.12s ease, box-shadow 0.14s ease;
+    }
+    .opt-metric:hover, .opt-metric:focus-visible {
+      background: rgba(16, 185, 129, 0.18);
+      border-color: #34d399;
+      box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.18);
+      transform: translateY(-1px);
+      outline: none;
+    }
+    .opt-metric.partial {
+      background: rgba(56, 189, 248, 0.08);
+      border-color: rgba(56, 189, 248, 0.5);
+    }
+    .opt-metric.partial:hover, .opt-metric.partial:focus-visible {
+      background: rgba(56, 189, 248, 0.16);
+      border-color: #38bdf8;
+      box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.18);
+    }
+    .opt-metric .opt-chip {
+      display: inline-flex;
+      align-items: center;
+      font-size: 0.68rem;
+      font-weight: 800;
+      letter-spacing: 0.02em;
+      padding: 0.04rem 0.32rem;
+      border-radius: 999px;
+      background: rgba(16, 185, 129, 0.22);
+      color: #6ee7b7;
+      white-space: nowrap;
+    }
+    .opt-metric.partial .opt-chip {
+      background: rgba(56, 189, 248, 0.2);
+      color: #7dd3fc;
+    }
+    .kpi-card.is-opt {
+      cursor: pointer;
+      position: relative;
+      transition: transform 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
+    }
+    .kpi-card.is-opt:hover, .kpi-card.is-opt:focus-visible {
+      transform: translateY(-2px);
+      border-color: rgba(52, 211, 153, 0.65);
+      box-shadow: 0 10px 26px rgba(0, 0, 0, 0.32), 0 0 0 1px rgba(52, 211, 153, 0.22);
+      outline: none;
+    }
+    .kpi-opt-pill {
+      position: absolute;
+      top: 0.6rem;
+      right: 0.65rem;
+      font-size: 0.66rem;
+      font-weight: 800;
+      color: #6ee7b7;
+      background: rgba(16, 185, 129, 0.16);
+      border: 1px solid rgba(52, 211, 153, 0.45);
+      border-radius: 999px;
+      padding: 0.08rem 0.45rem;
+    }
+    .mini-bench.is-opt {
+      border-color: rgba(52, 211, 153, 0.42);
+      cursor: pointer;
+      transition: border-color 0.14s ease, transform 0.12s ease, box-shadow 0.14s ease;
+    }
+    .mini-bench.is-opt:hover, .mini-bench.is-opt:focus-visible {
+      border-color: #34d399;
+      transform: translateY(-1px);
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.28);
+      outline: none;
+    }
+    .mini-bench.is-opt.partial { border-color: rgba(56, 189, 248, 0.36); }
+    .mini-bench.is-opt.partial:hover, .mini-bench.is-opt.partial:focus-visible { border-color: #38bdf8; }
+    .mini-opt-tag {
+      display: inline-block;
+      margin-left: 0.3rem;
+      font-size: 0.64rem;
+      font-weight: 800;
+      padding: 0.03rem 0.32rem;
+      border-radius: 999px;
+      background: rgba(16, 185, 129, 0.18);
+      color: #6ee7b7;
+      vertical-align: middle;
+    }
+    .mini-opt-tag.partial { background: rgba(56, 189, 248, 0.18); color: #7dd3fc; }
+    .opt-item.is-done {
+      opacity: 0.88;
+      border-color: rgba(52, 211, 153, 0.45);
+      background: rgba(16, 185, 129, 0.07);
+      cursor: default;
+    }
+    .opt-done-badge {
+      display: inline-block;
+      margin-left: 0.35rem;
+      font-size: 0.64rem;
+      font-weight: 800;
+      padding: 0.04rem 0.36rem;
+      border-radius: 999px;
+      background: rgba(16, 185, 129, 0.2);
+      color: #6ee7b7;
+      vertical-align: middle;
+    }
+
+    #vela-opt-tip {
+      position: fixed;
+      z-index: 9998;
+      max-width: 300px;
+      padding: 0.65rem 0.8rem;
+      border-radius: 10px;
+      background: rgba(11, 15, 25, 0.96);
+      border: 1px solid rgba(52, 211, 153, 0.5);
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
+      backdrop-filter: blur(10px);
+      color: var(--fg);
+      font-size: 0.78rem;
+      line-height: 1.45;
+      pointer-events: none;
+      opacity: 0;
+      transform: translateY(4px);
+      transition: opacity 0.12s ease, transform 0.12s ease;
+    }
+    #vela-opt-tip.show { opacity: 1; transform: translateY(0); }
+    #vela-opt-tip .tip-title {
+      font-weight: 800;
+      color: #6ee7b7;
+      margin-bottom: 0.25rem;
+      font-size: 0.79rem;
+    }
+    #vela-opt-tip .tip-row {
+      display: flex;
+      justify-content: space-between;
+      gap: 0.75rem;
+      margin: 0.1rem 0;
+    }
+    #vela-opt-tip .tip-k { color: var(--muted); }
+    #vela-opt-tip .tip-old { color: #fca5a5; text-decoration: line-through; }
+    #vela-opt-tip .tip-new { color: #34d399; font-weight: 700; }
+    #vela-opt-tip .tip-foot {
+      margin-top: 0.35rem;
+      padding-top: 0.3rem;
+      border-top: 1px solid rgba(51, 65, 85, 0.7);
+      font-size: 0.71rem;
+      color: var(--accent);
+      font-weight: 600;
+    }
+
+    #vela-opt-modal-bg {
+      position: fixed;
+      inset: 0;
+      z-index: 9999;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 1rem;
+      background: rgba(5, 8, 16, 0.76);
+      backdrop-filter: blur(6px);
+    }
+    #vela-opt-modal-bg.open { display: flex; }
+    .vela-opt-modal {
+      width: min(760px, 100%);
+      max-height: 88vh;
+      overflow-y: auto;
+      background: #111827;
+      border: 1px solid rgba(52, 211, 153, 0.42);
+      border-radius: 16px;
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.65);
+      padding: 1.35rem 1.45rem;
+      color: var(--fg);
+      position: relative;
+    }
+    .vela-opt-modal-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 1rem;
+      margin-bottom: 1rem;
+    }
+    .vela-opt-modal-head h3 {
+      margin: 0;
+      font-size: 1.2rem;
+      color: var(--fg);
+      line-height: 1.3;
+    }
+    .vela-opt-modal-sub {
+      margin-top: 0.25rem;
+      font-size: 0.82rem;
+      color: var(--muted);
+    }
+    .vela-opt-close {
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.05);
+      color: var(--fg);
+      width: 32px;
+      height: 32px;
+      border-radius: 8px;
+      font-size: 1.15rem;
+      line-height: 1;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+    .vela-opt-close:hover { background: rgba(248, 113, 113, 0.18); border-color: rgba(248, 113, 113, 0.55); }
+    .vela-cmp-hero {
+      display: grid;
+      grid-template-columns: 1fr auto 1fr;
+      gap: 0.75rem;
+      align-items: center;
+      margin-bottom: 1rem;
+    }
+    .vela-cmp-box {
+      padding: 0.8rem 0.9rem;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: rgba(21, 28, 44, 0.9);
+    }
+    .vela-cmp-box.old { border-color: rgba(248, 113, 113, 0.35); }
+    .vela-cmp-box.new { border-color: rgba(52, 211, 153, 0.5); background: rgba(16, 185, 129, 0.08); }
+    .vela-cmp-label { font-size: 0.7rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
+    .vela-cmp-val { font-size: 1.35rem; font-weight: 800; margin-top: 0.15rem; }
+    .vela-cmp-box.old .vela-cmp-val { color: #fca5a5; }
+    .vela-cmp-box.new .vela-cmp-val { color: #34d399; }
+    .vela-cmp-meta { font-size: 0.76rem; color: var(--muted); margin-top: 0.2rem; }
+    .vela-cmp-arrow { text-align: center; font-weight: 800; color: #34d399; font-size: 0.85rem; }
+    .vela-cmp-arrow .big { display: block; font-size: 1.3rem; line-height: 1.1; }
+    .vela-opt-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 0.6rem 0 1rem;
+      font-size: 0.82rem;
+    }
+    .vela-opt-table th, .vela-opt-table td {
+      padding: 0.42rem 0.6rem;
+      border-bottom: 1px solid rgba(51, 65, 85, 0.65);
+      text-align: left;
+    }
+    .vela-opt-table th { color: var(--muted); font-weight: 700; font-size: 0.74rem; text-transform: uppercase; }
+    .vela-opt-section-title {
+      font-size: 0.8rem;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--accent);
+      margin: 0.9rem 0 0.45rem;
+    }
+    .vela-opt-list { margin: 0; padding-left: 1.15rem; font-size: 0.85rem; color: #e2e8f0; }
+    .vela-opt-list li { margin-bottom: 0.35rem; }
+    .vela-opt-note {
+      margin-top: 0.85rem;
+      padding: 0.6rem 0.8rem;
+      border-radius: 9px;
+      background: rgba(251, 191, 36, 0.09);
+      border: 1px solid rgba(251, 191, 36, 0.32);
+      font-size: 0.78rem;
+      color: #fde68a;
+    }
+    @media (max-width: 600px) {
+      .vela-cmp-hero { grid-template-columns: 1fr; }
+      .vela-cmp-arrow .big { transform: rotate(90deg); display: inline-block; margin-right: 0.25rem; }
+    }
+    /* === End Vela Benchmark Comparison Tooltip & Modal === */
   </style>
 </head>
 <body>
@@ -1043,7 +1313,7 @@
               <td><strong>Latency &amp; Throughput</strong></td>
               <td>
                 <ul>
-                  <li><strong>Measured throughput (<code>benchmarks/10_safeblock</code>, Dec 29, 2026):</strong> 500,000 concurrent ops (80% parallel reads, 20% address-sorted transfers) across 256 sharded <code>[safe Account#256]</code> stripes complete in <strong>34.4 ms</strong> median (mean 43.8 &plusmn; 25.4 ms, 1.8 MB RSS, 30.3 KB binary, 0.020s CPU) &mdash; <strong>1.30&times;</strong> raw C <code>pthread_rwlock_t</code> (26.5 ms) and <strong>1.39&times;</strong> Zig (24.7 ms), vs. 30.9 ms for 100k lock-free channel hops after C1+C2 (see <a href="benchmarks.html">Benchmarks</a>).</li>
+                  <li><strong>Measured throughput (<code>benchmarks/10_safeblock</code>, Dec 31, 2026):</strong> After Track E (<code>S1&ndash;S3</code>: specialized 1/2-lock fast paths, 8-byte atomic + Linux <code>futex</code> rwlock, and LIFO TLS held-lock stack), 500,000 concurrent ops (80% parallel reads, 20% address-sorted transfers) across 256 sharded <code>[safe Account#256]</code> stripes complete in <button type="button" class="opt-metric" data-opt="10_safeblock"><strong>15.7 ms</strong> <span class="opt-chip">&Delta; S1&ndash;S3</span></button> median (mean 14.6 &plusmn; 2.4 ms, 1.9 MB RSS, 34.3 KB binary, 0.030s CPU) &mdash; <strong>#2 of 5</strong>, <strong>1.46&times; faster than C</strong> <code>pthread_rwlock_t</code> (23.0 ms), <strong>1.36&times; faster than Go</strong> (21.4 ms), and <strong>1.61&times; faster than Zig</strong> (25.2 ms), just 1.4 ms behind Rust (14.3 ms) (pre-Track E Dec 29 baseline: 34.4 ms median, 43.8 &plusmn; 25.4 ms mean; see <a href="benchmarks.html">Benchmarks</a>).</li>
                   <li><strong>Linear multi-core read scaling:</strong> Read-only <code>fixed&amp;</code> locks allow simultaneous readers across all cores.</li>
                   <li><strong>Sharded parallelism:</strong> <code>[safe Account#256]</code> + Tier 2 <code>&amp;[flex&amp; slot = &amp;ledger[i]]</code> lets independent stripes execute concurrently with near-zero contention.</li>
                 </ul>
@@ -1431,6 +1701,184 @@
       applyMode(savedMode, false);
       centerActive();
       updateRailHints();
+    })();
+  </script>
+
+  <script>
+    const OPT_DETAILS = {
+      '10_safeblock': {
+        title: '10 Sharded Ledger — SafeBlocks Track E (S1 + S2 + S3)',
+        badge: 'S1–S3 Shipped',
+        partial: false,
+        shortTag: 'Δ S1–S3',
+        oldDate: 'Dec 29',
+        newDate: 'Dec 31',
+        oldLabel: '34.4 ms',
+        newLabel: '15.7 ms',
+        delta: '2.19x faster raw',
+        normDelta: '0.77x C → 1.46x C (#5 → #2 of 5)',
+        oldSub: 'Dec 29 capture • mean 43.8 ± 25.4 ms • #5 of 5',
+        newSub: 'Dec 31 capture • mean 14.6 ± 2.4 ms • #2 of 5',
+        rows: [
+          ['Vela Median', '34.4 ms (#5)', '15.7 ms (#2)', '2.19x faster (-54.4%)'],
+          ['Mean ± Stddev', '43.8 ± 25.4 ms', '14.6 ± 2.4 ms', '3.00x mean; >10x tighter'],
+          ['vs C pthread_rwlock', '1.30x slower (C 26.5 ms)', '1.46x faster (C 23.0 ms)', 'Flipped to big win'],
+          ['vs Go / Zig', '1.26x / 1.39x slower', '1.36x / 1.61x faster', 'Passed Go, C & Zig'],
+          ['vs Rust RwLock', '2.12x slower (16.3 ms)', '1.10x slower (14.3 ms)', 'Gap cut +18.1 → +1.4 ms'],
+          ['RSS / Binary', '1.8 MB / 30.3 KB', '1.9 MB / 34.3 KB', 'Lock 64 B → 8 B; +4 KB bin']
+        ],
+        reasons: [
+          '<strong>S1 — Specialized 1/2-Lock SafeBlock Fast Paths:</strong> Codegen routes non-fallible, non-region 1- and 2-lock blocks to <code>vela__rt__safeblock_enter_1</code> / <code>enter_2</code> (no <code>safelock_req_t[]</code> array, insertion sort, dedup, zero-fill, or timeout/cancel setup).',
+          '<strong>S2 — Compact 8-Byte Atomic + Linux <code>futex</code> RwLock:</strong> Replaced 64-byte <code>pthread_rwlock_t</code> + separate <code>_Atomic bool poisoned</code> with <code>state</code> + <code>writer_notify</code> (8 B total, poison packed into bit 31). Shrinks <code>Safe&lt;Account&gt;</code> from 80 B → 24 B (256 accounts fit in 6 KB L1D), eliminates PLT calls on uncontended locks, and uses <code>CLOCK_MONOTONIC</code> timeouts.',
+          '<strong>S3 — Zero-Init TLS Stack &amp; LIFO Pop:</strong> Removed lazy <code>held.items == NULL</code> checks, added O(1) LIFO top-of-stack pop in <code>thread_remove_lock_in</code>, and passed one TLS pointer across enter/leave instead of 3 lookups.'
+        ],
+        note: 'Host-variance check: on Dec 31 (load 1.01), peers stayed near Dec 29 (C 26.5 → 23.0 ms, Rust 16.3 → 14.3 ms, Go 27.4 → 21.4 ms, Zig 24.7 → 25.2 ms), while Vela fell 34.4 → 15.7 ms (1.90x peer-normalized speedup vs C). Remaining +1.4 ms gap to Rust comes mostly from checked array/arithmetic ops (Track L4).'
+      }
+    };
+
+    /* === Tooltip & Modal Controller === */
+    (function () {
+      const tip = document.createElement('div');
+      tip.id = 'vela-opt-tip';
+      tip.setAttribute('role', 'tooltip');
+      document.body.appendChild(tip);
+
+      const modalBg = document.createElement('div');
+      modalBg.id = 'vela-opt-modal-bg';
+      modalBg.setAttribute('role', 'dialog');
+      modalBg.setAttribute('aria-modal', 'true');
+      modalBg.innerHTML = '<div class="vela-opt-modal" id="vela-opt-modal-content"></div>';
+      document.body.appendChild(modalBg);
+
+      const modalContent = document.getElementById('vela-opt-modal-content');
+      let lastTrigger = null;
+
+      function posTip(el) {
+        const r = el.getBoundingClientRect();
+        const tw = tip.offsetWidth || 280;
+        const th = tip.offsetHeight || 110;
+        let left = r.left + r.width / 2 - tw / 2;
+        left = Math.max(12, Math.min(window.innerWidth - tw - 12, left));
+        let top = r.top - th - 10;
+        if (top < 12) top = Math.min(window.innerHeight - th - 12, r.bottom + 10);
+        tip.style.left = left + 'px';
+        tip.style.top = top + 'px';
+      }
+
+      function showTip(el) {
+        const id = el.getAttribute('data-opt');
+        const d = OPT_DETAILS[id];
+        if (!d) return;
+        const od = d.oldDate || 'Dec 25';
+        const nd = d.newDate || 'Dec 29';
+        tip.innerHTML = `
+          <div class="tip-title">${d.badge} &bull; ${d.delta}</div>
+          <div class="tip-row"><span class="tip-k">Old (${od}):</span><span class="tip-old">${d.oldLabel}</span></div>
+          <div class="tip-row"><span class="tip-k">New (${nd}):</span><span class="tip-new">${d.newLabel}</span></div>
+          <div class="tip-row"><span class="tip-k">Peer-norm:</span><span>${d.normDelta}</span></div>
+          <div class="tip-foot">Click for full comparison &amp; why it improved &rarr;</div>
+        `;
+        tip.classList.add('show');
+        posTip(el);
+      }
+
+      function hideTip() { tip.classList.remove('show'); }
+
+      function openModal(id, trigger) {
+        const d = OPT_DETAILS[id];
+        if (!d) return;
+        const od = d.oldDate || 'Dec 25';
+        const nd = d.newDate || 'Dec 29';
+        const oldRuns = od === 'Dec 25' ? '5 runs' : '7 runs';
+        hideTip();
+        lastTrigger = trigger || null;
+        modalContent.innerHTML = `
+          <div class="vela-opt-modal-head">
+            <div>
+              <span class="badge-tag ${d.partial ? 'tag-info' : 'tag-win'}" style="margin-bottom:0.35rem;">${d.badge}</span>
+              <h3>${d.title}</h3>
+              <div class="vela-opt-modal-sub">${d.normDelta}</div>
+            </div>
+            <button type="button" class="vela-opt-close" id="vela-opt-close-btn" aria-label="Close modal">&times;</button>
+          </div>
+          <div class="vela-cmp-hero">
+            <div class="vela-cmp-box old">
+              <div class="vela-cmp-label">Before (${od}, ${oldRuns})</div>
+              <div class="vela-cmp-val">${d.oldLabel}</div>
+              <div class="vela-cmp-meta">${d.oldSub}</div>
+            </div>
+            <div class="vela-cmp-arrow">
+              <span class="big">&rarr;</span>
+              <span>${d.delta}</span>
+            </div>
+            <div class="vela-cmp-box new">
+              <div class="vela-cmp-label">After (${nd}, 7 runs)</div>
+              <div class="vela-cmp-val">${d.newLabel}</div>
+              <div class="vela-cmp-meta">${d.newSub}</div>
+            </div>
+          </div>
+          <div class="vela-opt-section-title">Side-by-Side Metrics</div>
+          <table class="vela-opt-table">
+            <thead><tr><th>Metric</th><th>Old (${od})</th><th>New (${nd})</th><th>Impact</th></tr></thead>
+            <tbody>
+              ${d.rows.map(r => `<tr><td><strong>${r[0]}</strong></td><td>${r[1]}</td><td style="color:#6ee7b7;font-weight:600;">${r[2]}</td><td>${r[3]}</td></tr>`).join('')}
+            </tbody>
+          </table>
+          <div class="vela-opt-section-title">Which Optimizations Caused This &amp; Why</div>
+          <ul class="vela-opt-list">
+            ${d.reasons.map(x => `<li>${x}</li>`).join('')}
+          </ul>
+          <div class="vela-opt-note">${d.note}</div>
+        `;
+        modalBg.classList.add('open');
+        document.body.style.overflow = 'hidden';
+        const cb = document.getElementById('vela-opt-close-btn');
+        if (cb) {
+          cb.addEventListener('click', closeModal);
+          cb.focus();
+        }
+      }
+
+      function closeModal() {
+        if (!modalBg.classList.contains('open')) return;
+        modalBg.classList.remove('open');
+        document.body.style.overflow = '';
+        if (lastTrigger && typeof lastTrigger.focus === 'function') lastTrigger.focus();
+      }
+
+      modalBg.addEventListener('click', e => { if (e.target === modalBg) closeModal(); });
+      document.addEventListener('keydown', e => { if (e.key === 'Escape') closeModal(); });
+
+      document.addEventListener('mouseover', e => {
+        const el = e.target.closest('[data-opt]');
+        if (el) showTip(el);
+      });
+      document.addEventListener('mouseout', e => {
+        const el = e.target.closest('[data-opt]');
+        if (el && !el.contains(e.relatedTarget)) hideTip();
+      });
+      document.addEventListener('focusin', e => {
+        const el = e.target.closest('[data-opt]');
+        if (el) showTip(el);
+      });
+      document.addEventListener('focusout', e => {
+        const el = e.target.closest('[data-opt]');
+        if (el && !el.contains(e.relatedTarget)) hideTip();
+      });
+      document.addEventListener('click', e => {
+        const el = e.target.closest('[data-opt]');
+        if (el) openModal(el.getAttribute('data-opt'), el);
+      });
+      document.addEventListener('keydown', e => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          const el = e.target.closest('[data-opt]');
+          if (el && el.tagName !== 'BUTTON') {
+            e.preventDefault();
+            openModal(el.getAttribute('data-opt'), el);
+          }
+        }
+      });
+      window.addEventListener('scroll', hideTip, { passive: true });
     })();
   </script>
 </body>
