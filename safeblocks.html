@@ -1313,7 +1313,7 @@
               <td><strong>Latency &amp; Throughput</strong></td>
               <td>
                 <ul>
-                  <li><strong>Measured throughput (<code>benchmarks/10_safeblock</code>, Dec 31, 2026):</strong> After Track E (<code>S1&ndash;S3</code>: specialized 1/2-lock fast paths, 8-byte atomic + Linux <code>futex</code> rwlock, and LIFO TLS held-lock stack), 500,000 concurrent ops (80% parallel reads, 20% address-sorted transfers) across 256 sharded <code>[safe Account#256]</code> stripes complete in <button type="button" class="opt-metric" data-opt="10_safeblock"><strong>15.7 ms</strong> <span class="opt-chip">&Delta; S1&ndash;S3</span></button> median (mean 14.6 &plusmn; 2.4 ms, 1.9 MB RSS, 34.3 KB binary, 0.030s CPU) &mdash; <strong>#2 of 5</strong>, <strong>1.46&times; faster than C</strong> <code>pthread_rwlock_t</code> (23.0 ms), <strong>1.36&times; faster than Go</strong> (21.4 ms), and <strong>1.61&times; faster than Zig</strong> (25.2 ms), just 1.4 ms behind Rust (14.3 ms) (pre-Track E Dec 29 baseline: 34.4 ms median, 43.8 &plusmn; 25.4 ms mean; see <a href="benchmarks.html">Benchmarks</a>).</li>
+                  <li><strong>Measured throughput (<code>benchmarks/10_safeblock</code>, Dec 31, 2026):</strong> After Track E (<code>S1&ndash;S3</code>: specialized 1/2-lock fast paths, 8-byte atomic + Linux <code>futex</code> rwlock, and LIFO TLS held-lock stack), 500,000 concurrent ops (80% parallel reads, 20% address-sorted transfers) across 256 sharded <code>[safe Account#256]</code> stripes complete in <button type="button" class="opt-metric" data-opt="10_safeblock"><strong>6.1 ms</strong> <span class="opt-chip">&Delta; S1&ndash;S3</span></button> median (mean 6.1 &plusmn; 0.21 ms, 1.8 MB RSS, 34.3 KB binary, 0.010s CPU, clean <code>load 0.15</code> / <code>performance</code> EPP) &mdash; <strong>#1 tied with Rust (6.1 ms)</strong>, <strong>1.43&times; faster than C</strong> <code>pthread_rwlock_t</code> (8.7 ms), <strong>1.48&times; faster than Zig</strong> (9.0 ms), and <strong>1.64&times; faster than Go</strong> (10.0 ms) (pre-Track E Dec 29 baseline: 34.4 ms median, 43.8 &plusmn; 25.4 ms mean; see <a href="benchmarks.html">Benchmarks</a>).</li>
                   <li><strong>Linear multi-core read scaling:</strong> Read-only <code>fixed&amp;</code> locks allow simultaneous readers across all cores.</li>
                   <li><strong>Sharded parallelism:</strong> <code>[safe Account#256]</code> + Tier 2 <code>&amp;[flex&amp; slot = &amp;ledger[i]]</code> lets independent stripes execute concurrently with near-zero contention.</li>
                 </ul>
@@ -1714,25 +1714,25 @@
         oldDate: 'Dec 29',
         newDate: 'Dec 31',
         oldLabel: '34.4 ms',
-        newLabel: '15.7 ms',
-        delta: '2.19x faster raw',
-        normDelta: '0.77x C → 1.46x C (#5 → #2 of 5)',
-        oldSub: 'Dec 29 capture • mean 43.8 ± 25.4 ms • #5 of 5',
-        newSub: 'Dec 31 capture • mean 14.6 ± 2.4 ms • #2 of 5',
+        newLabel: '6.1 ms',
+        delta: '5.64x faster raw',
+        normDelta: '0.77x C → 1.43x C (#5 → #1 tied with Rust)',
+        oldSub: 'Dec 29 capture (pre-Track E) • mean 43.8 ± 25.4 ms • #5 of 5',
+        newSub: 'Dec 31 clean (load 0.15, perf) • mean 6.1 ± 0.21 ms • #1 tied',
         rows: [
-          ['Vela Median', '34.4 ms (#5)', '15.7 ms (#2)', '2.19x faster (-54.4%)'],
-          ['Mean ± Stddev', '43.8 ± 25.4 ms', '14.6 ± 2.4 ms', '3.00x mean; >10x tighter'],
-          ['vs C pthread_rwlock', '1.30x slower (C 26.5 ms)', '1.46x faster (C 23.0 ms)', 'Flipped to big win'],
-          ['vs Go / Zig', '1.26x / 1.39x slower', '1.36x / 1.61x faster', 'Passed Go, C & Zig'],
-          ['vs Rust RwLock', '2.12x slower (16.3 ms)', '1.10x slower (14.3 ms)', 'Gap cut +18.1 → +1.4 ms'],
-          ['RSS / Binary', '1.8 MB / 30.3 KB', '1.9 MB / 34.3 KB', 'Lock 64 B → 8 B; +4 KB bin']
+          ['Vela Median', '34.4 ms (#5)', '6.1 ms (#1 tied)', '5.64x faster (-82.3%)'],
+          ['Mean ± Stddev', '43.8 ± 25.4 ms', '6.1 ± 0.21 ms', '7.18x mean; >120x tighter'],
+          ['vs C pthread_rwlock', '1.30x slower (C 26.5 ms)', '1.43x faster (C 8.7 ms)', '1.85x peer-norm gain'],
+          ['vs Go / Zig', '1.26x / 1.39x slower', '1.64x / 1.48x faster', 'Passed Go, C & Zig'],
+          ['vs Rust RwLock', '2.11x slower (16.3 ms)', '1.00x tied (6.1 ms)', 'Gap closed +18.1 → 0.0 ms'],
+          ['RSS / Binary', '1.8 MB / 30.3 KB', '1.8 MB / 34.3 KB', 'Lock 64 B → 8 B; +4 KB bin']
         ],
         reasons: [
           '<strong>S1 — Specialized 1/2-Lock SafeBlock Fast Paths:</strong> Codegen routes non-fallible, non-region 1- and 2-lock blocks to <code>vela__rt__safeblock_enter_1</code> / <code>enter_2</code> (no <code>safelock_req_t[]</code> array, insertion sort, dedup, zero-fill, or timeout/cancel setup).',
           '<strong>S2 — Compact 8-Byte Atomic + Linux <code>futex</code> RwLock:</strong> Replaced 64-byte <code>pthread_rwlock_t</code> + separate <code>_Atomic bool poisoned</code> with <code>state</code> + <code>writer_notify</code> (8 B total, poison packed into bit 31). Shrinks <code>Safe&lt;Account&gt;</code> from 80 B → 24 B (256 accounts fit in 6 KB L1D), eliminates PLT calls on uncontended locks, and uses <code>CLOCK_MONOTONIC</code> timeouts.',
           '<strong>S3 — Zero-Init TLS Stack &amp; LIFO Pop:</strong> Removed lazy <code>held.items == NULL</code> checks, added O(1) LIFO top-of-stack pop in <code>thread_remove_lock_in</code>, and passed one TLS pointer across enter/leave instead of 3 lookups.'
         ],
-        note: 'Host-variance check: on Dec 31 (load 1.01), peers stayed near Dec 29 (C 26.5 → 23.0 ms, Rust 16.3 → 14.3 ms, Go 27.4 → 21.4 ms, Zig 24.7 → 25.2 ms), while Vela fell 34.4 → 15.7 ms (1.90x peer-normalized speedup vs C). Remaining +1.4 ms gap to Rust comes mostly from checked array/arithmetic ops (Track L4).'
+        note: 'Clean capture (Dec 31, load 0.15, EPP performance): eliminating ramp-up latency cut all 5 languages vs Dec 29, while Vela tied Rust at 6.1 ms (±210.7 µs) and beat C (8.7 ms), Zig (9.0 ms), and Go (10.0 ms). Peer-normalized vs C jumped 0.77x → 1.43x (1.85x gain), matching our earlier loaded capture (15.7 ms vs C 23.0 ms = 1.46x C, 1.90x gain).'
       }
     };
 
@@ -1770,7 +1770,7 @@
         const d = OPT_DETAILS[id];
         if (!d) return;
         const od = d.oldDate || 'Dec 25';
-        const nd = d.newDate || 'Dec 29';
+        const nd = d.newDate || 'Dec 31';
         tip.innerHTML = `
           <div class="tip-title">${d.badge} &bull; ${d.delta}</div>
           <div class="tip-row"><span class="tip-k">Old (${od}):</span><span class="tip-old">${d.oldLabel}</span></div>
@@ -1788,7 +1788,7 @@
         const d = OPT_DETAILS[id];
         if (!d) return;
         const od = d.oldDate || 'Dec 25';
-        const nd = d.newDate || 'Dec 29';
+        const nd = d.newDate || 'Dec 31';
         const oldRuns = od === 'Dec 25' ? '5 runs' : '7 runs';
         hideTip();
         lastTrigger = trigger || null;
