@@ -339,18 +339,39 @@ ln -s "$(pwd)/editors/vscode" ~/.vscode/extensions/vela
 
 ### Vela Studio (Browser IDE)
 
-Vela Studio provides a browser-based IDE powered by the compiler's analysis engine compiled to WebAssembly:
+Vela Studio is a self-contained local IDE powered by the compiler's analysis engine compiled to WebAssembly and embedded directly into the `vela-studio` binary (no Node.js required for prebuilt binaries).
+
+#### Option A: Prebuilt Release Archive
+Download `vela-studio-<version>-<target>.tar.gz` from [GitHub Releases](https://github.com/pya-h/vela/releases), extract it, and install the binary onto your `PATH`:
 
 ```sh
-# Install WebAssembly target
+tar -xzf vela-studio-<version>-<target>.tar.gz
+install -m 755 vela-studio-<version>-<target>/vela-studio ~/.local/bin/
+vela-studio /path/to/your/project
+```
+
+#### Option B: Build and Install from Source
+Requires the `wasm32-unknown-unknown` Rust target and Node.js 22.12+:
+
+```sh
+# 1. Install WebAssembly target
 rustup target add wasm32-unknown-unknown
 
-# Build web client
-npm --prefix ide/web install
+# 2. Build the web client and WASM analyzer (embedded during compilation)
+npm --prefix ide/web ci
 npm --prefix ide/web run build
 
-# Start Vela Studio workspace server
-cargo run -p vela-studio --release -- examples
+# 3. Install `vela-studio` globally to ~/.cargo/bin
+cargo install --path ide/server --force
+
+# 4. Open any folder in Vela Studio (defaults to current directory)
+vela-studio examples
+```
+
+You can also pass `--port <N>` to fix the localhost port or `--no-open` to skip launching the browser automatically:
+
+```sh
+vela-studio [WORKSPACE] [--port N] [--no-open]
 ```
 
 See [docs/ide.html](https://pya-h.github.io/vela/ide.html) for shortcuts, live diagnostic features, and security settings.

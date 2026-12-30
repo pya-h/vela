@@ -41,12 +41,57 @@ jobs:
           mkdir -p "dist/${PKG}"
           strip target/release/vela target/release/vela-lsp
           cp target/release/vela target/release/vela-lsp "dist/${PKG}/"
-          cp README.md COPYRIGHT.md "dist/${PKG}/"
+          cp README.md COPYRIGHT.md THIRD_PARTY_NOTICES.md "dist/${PKG}/"
           tar -C dist -czf "dist/${PKG}.tar.gz" "${PKG}"
           rm -rf "dist/${PKG}"
       - uses: actions/upload-artifact@v4
         with:
           name: binaries-${{ matrix.target }}
+          path: dist/*.tar.gz
+
+  studio:
+    name: Build Vela Studio (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+          - os: macos-latest
+            target: aarch64-apple-darwin
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.97.1
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: ide/web/package-lock.json
+      - name: Build web client and WASM analyzer
+        run: |
+          npm --prefix ide/web ci --no-audit --no-fund
+          npm --prefix ide/web run build
+      - name: Build vela-studio
+        run: cargo build --release --locked -p vela-studio
+      - name: Smoke test Vela Studio
+        run: ./target/release/vela-studio --help
+      - name: Package archive
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          PKG="vela-studio-${TAG}-${{ matrix.target }}"
+          mkdir -p "dist/${PKG}"
+          strip target/release/vela-studio
+          cp target/release/vela-studio "dist/${PKG}/"
+          cp README.md COPYRIGHT.md THIRD_PARTY_NOTICES.md "dist/${PKG}/"
+          tar -C dist -czf "dist/${PKG}.tar.gz" "${PKG}"
+          rm -rf "dist/${PKG}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-${{ matrix.target }}
           path: dist/*.tar.gz
 
   vsix:
@@ -70,7 +115,7 @@ jobs:
 
   publish:
     name: Publish GitHub Release
-    needs: [build, vsix]
+    needs: [build, studio, vsix]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
