@@ -12,6 +12,9 @@
 #if defined(__linux__) && !defined(_GNU_SOURCE)
 #define _GNU_SOURCE
 #endif
+#if defined(__APPLE__) && !defined(_DARWIN_C_SOURCE)
+#define _DARWIN_C_SOURCE
+#endif
 
 #include <stddef.h>
 #include <stdint.h>
@@ -8587,7 +8590,7 @@ static inline void vela__rt__select_init_waiter(vela__rt__select_waiter* w, bool
     pthread_mutex_init(&w->lock, NULL);
     w->signaled = false;
     *out_clk = CLOCK_REALTIME;
-#if defined(CLOCK_MONOTONIC)
+#if defined(CLOCK_MONOTONIC) && defined(_POSIX_CLOCK_SELECTION) && (_POSIX_CLOCK_SELECTION > 0) && !defined(__APPLE__)
     if (timed) {
         pthread_condattr_t attr;
         if (pthread_condattr_init(&attr) == 0) {
