@@ -1,6 +1,6 @@
 [package]
 name = "vela-studio"
-version = "0.1.4"
+version = "0.1.5"
 edition = "2024"
 description = "Vela Studio: a local IDE for Vela (server for files, builds, runs, and terminals)"
 publish = false
