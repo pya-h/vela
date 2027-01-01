@@ -1,0 +1,112 @@
+  1 | ; Track D regressions: fused RMW, tombstone compaction, empty/non-empty copy,
+    | comment:; Track D regressions: fused RMW, tombstone compaction, empty/non-empty copy,
+  2 | ; JSON formatting after deletes, and snapshot iteration with growth/breaks.
+    | comment:; JSON formatting after deletes, and snapshot iteration with growth/breaks.
+  3 | task main()
+    | keyword:task  task:main  punctuation:(  punctuation:)
+  4 |     region r
+    | keyword:region  region:r
+  6 |     ; Fused RMW with scalar and non-scalar keys, both operand orders, and default-only.
+    | comment:; Fused RMW with scalar and non-scalar keys, both operand orders, and default-only.
+  7 |     flex counts = new [int: int]() at r
+    | keyword:flex  variable:counts  operator:=  keyword:new  punctuation:[  type-builtin:int  punctuation::  type-builtin:int  punctuation:]  punctuation:(  punctuation:)  keyword:at  region:r
+  8 |     each i in 0..32
+    | keyword:each  variable:i  keyword:in  number:0  operator:..  number:32
+  9 |         fixed k = i % 5
+    | keyword:fixed  variable:k  operator:=  variable:i  operator:%  number:5
+ 10 |         counts[k] = counts[#k] { 0 } + 1
+    | variable:counts  punctuation:[  variable:k  punctuation:]  operator:=  variable:counts  punctuation:[  punctuation:#  variable:k  punctuation:]  punctuation:{  number:0  punctuation:}  operator:+  number:1
+ 11 |     fi
+    | keyword:fi
+ 12 |     counts[99] = 10 + counts[#99] { 5 }
+    | variable:counts  punctuation:[  number:99  punctuation:]  operator:=  number:10  operator:+  variable:counts  punctuation:[  punctuation:#  number:99  punctuation:]  punctuation:{  number:5  punctuation:}
+ 13 |     counts[99] = 1 + counts[#99] { 100 }
+    | variable:counts  punctuation:[  number:99  punctuation:]  operator:=  number:1  operator:+  variable:counts  punctuation:[  punctuation:#  number:99  punctuation:]  punctuation:{  number:100  punctuation:}
+ 14 |     counts[77] = counts[#77] { 42 }
+    | variable:counts  punctuation:[  number:77  punctuation:]  operator:=  variable:counts  punctuation:[  punctuation:#  number:77  punctuation:]  punctuation:{  number:42  punctuation:}
+ 15 |     counts[77] = counts[#77] { 99 }
+    | variable:counts  punctuation:[  number:77  punctuation:]  operator:=  variable:counts  punctuation:[  punctuation:#  number:77  punctuation:]  punctuation:{  number:99  punctuation:}
+ 16 |     show(counts)
+    | builtin-fn:show  punctuation:(  variable:counts  punctuation:)
+ 18 |     flex words = new [text: int]() at r
+    | keyword:flex  variable:words  operator:=  keyword:new  punctuation:[  type-builtin:text  punctuation::  type-builtin:int  punctuation:]  punctuation:(  punctuation:)  keyword:at  region:r
+ 19 |     words["a"] = words[#"a"] { 0 } + 1
+    | variable:words  punctuation:[  string:"a"  punctuation:]  operator:=  variable:words  punctuation:[  punctuation:#  string:"a"  punctuation:]  punctuation:{  number:0  punctuation:}  operator:+  number:1
+ 20 |     words["b"] = words[#"b"] { 10 } + 2
+    | variable:words  punctuation:[  string:"b"  punctuation:]  operator:=  variable:words  punctuation:[  punctuation:#  string:"b"  punctuation:]  punctuation:{  number:10  punctuation:}  operator:+  number:2
+ 21 |     words["a"] = words[#"a"] { 100 } + 3
+    | variable:words  punctuation:[  string:"a"  punctuation:]  operator:=  variable:words  punctuation:[  punctuation:#  string:"a"  punctuation:]  punctuation:{  number:100  punctuation:}  operator:+  number:3
+ 22 |     show(words, " ", words.del("b"), " ", words)
+    | builtin-fn:show  punctuation:(  variable:words  punctuation:,  string:" "  punctuation:,  variable:words  punctuation:.  field:del  punctuation:(  string:"b"  punctuation:)  punctuation:,  string:" "  punctuation:,  variable:words  punctuation:)
+ 24 |     ; Snapshot `each` that mutates and grows the map past multiple resizes.
+    | comment:; Snapshot `each` that mutates and grows the map past multiple resizes.
+ 25 |     flex grow = new [int: int]() at r
+    | keyword:flex  variable:grow  operator:=  keyword:new  punctuation:[  type-builtin:int  punctuation::  type-builtin:int  punctuation:]  punctuation:(  punctuation:)  keyword:at  region:r
+ 26 |     each i in 0..10
+    | keyword:each  variable:i  keyword:in  number:0  operator:..  number:10
+ 27 |         grow[i] = i
+    | variable:grow  punctuation:[  variable:i  punctuation:]  operator:=  variable:i
+ 28 |     fi
+    | keyword:fi
+ 29 |     flex seen = 0
+    | keyword:flex  variable:seen  operator:=  number:0
+ 30 |     each k, v in grow
+    | keyword:each  variable:k  punctuation:,  variable:v  keyword:in  variable:grow
+ 31 |         seen += 1
+    | variable:seen  operator:+=  number:1
+ 32 |         each j in 0..4
+    | keyword:each  variable:j  keyword:in  number:0  operator:..  number:4
+ 33 |             grow[1000 + k * 10 + j] = v + j
+    | variable:grow  punctuation:[  number:1000  operator:+  variable:k  operator:*  number:10  operator:+  variable:j  punctuation:]  operator:=  variable:v  operator:+  variable:j
+ 34 |         fi
+    | keyword:fi
+ 35 |     fi
+    | keyword:fi
+ 36 |     show(seen, " ", grow.len)
+    | builtin-fn:show  punctuation:(  variable:seen  punctuation:,  string:" "  punctuation:,  variable:grow  punctuation:.  field:len  punctuation:)
+ 38 |     ; Early break inside mutating snapshot `each` must still release iter_depth.
+    | comment:; Early break inside mutating snapshot `each` must still release iter_depth.
+ 39 |     each k, _ in grow
+    | keyword:each  variable:k  punctuation:,  keyword:_  keyword:in  variable:grow
+ 40 |         grow[2000 + k] = 1
+    | variable:grow  punctuation:[  number:2000  operator:+  variable:k  punctuation:]  operator:=  number:1
+ 41 |         when k == 2
+    | keyword:when  variable:k  operator:==  number:2
+ 42 |             break
+    | keyword:break
+ 43 |         fi
+    | keyword:fi
+ 44 |     fi
+    | keyword:fi
+ 45 |     each i in 0..64
+    | keyword:each  variable:i  keyword:in  number:0  operator:..  number:64
+ 46 |         grow[3000 + i] = i
+    | variable:grow  punctuation:[  number:3000  operator:+  variable:i  punctuation:]  operator:=  variable:i
+ 47 |     fi
+    | keyword:fi
+ 48 |     show(grow.len)
+    | builtin-fn:show  punctuation:(  variable:grow  punctuation:.  field:len  punctuation:)
+ 50 |     ; Deep copy of empty and populated maps across regions.
+    | comment:; Deep copy of empty and populated maps across regions.
+ 51 |     flex empty_src = new [int: int]() at r
+    | keyword:flex  variable:empty_src  operator:=  keyword:new  punctuation:[  type-builtin:int  punctuation::  type-builtin:int  punctuation:]  punctuation:(  punctuation:)  keyword:at  region:r
+ 52 |     region dst
+    | keyword:region  region:dst
+ 53 |     flex empty_copy = empty_src.copy() at dst
+    | keyword:flex  variable:empty_copy  operator:=  variable:empty_src  punctuation:.  field:copy  punctuation:(  punctuation:)  keyword:at  region:dst
+ 54 |     empty_copy[7] = 70
+    | variable:empty_copy  punctuation:[  number:7  punctuation:]  operator:=  number:70
+ 55 |     show(empty_src.len, " ", empty_copy)
+    | builtin-fn:show  punctuation:(  variable:empty_src  punctuation:.  field:len  punctuation:,  string:" "  punctuation:,  variable:empty_copy  punctuation:)
+ 57 |     flex src = [1: 11, 2: 22, 3: 33] at r
+    | keyword:flex  variable:src  operator:=  punctuation:[  number:1  punctuation::  number:11  punctuation:,  number:2  punctuation::  number:22  punctuation:,  number:3  punctuation::  number:33  punctuation:]  keyword:at  region:r
+ 58 |     src.del(2)
+    | variable:src  punctuation:.  field:del  punctuation:(  number:2  punctuation:)
+ 59 |     flex copied = src.copy() at dst
+    | keyword:flex  variable:copied  operator:=  variable:src  punctuation:.  field:copy  punctuation:(  punctuation:)  keyword:at  region:dst
+ 60 |     copied[4] = 44
+    | variable:copied  punctuation:[  number:4  punctuation:]  operator:=  number:44
+ 61 |     show(src, " ", copied)
+    | builtin-fn:show  punctuation:(  variable:src  punctuation:,  string:" "  punctuation:,  variable:copied  punctuation:)
+ 62 | fi
+    | keyword:fi
