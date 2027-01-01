@@ -437,6 +437,15 @@
       border-color: rgba(251,191,36,0.3);
       border-left-color: var(--warn);
     }
+    .callout.red {
+      background: rgba(248,113,113,0.08);
+      border-color: rgba(248,113,113,0.32);
+      border-left-color: var(--danger);
+    }
+    .imp-card.tradeoff {
+      border-color: rgba(248,113,113,0.32);
+      background: linear-gradient(180deg, rgba(248,113,113,0.05), rgba(15,23,42,0.72));
+    }
 
     /* Root cause forensics + pipeline diagrams */
     .cause-card {
@@ -1894,9 +1903,9 @@ double* vela__place__23 = &amp;(*vela__at__slice__float(
 
     <!-- 4. OPTIMIZATION CATALOG -->
     <section id="improvements">
-      <h2><span class="sec-num">4</span>Engineering Optimization Catalog (7 Tracks, 34 Improvements)</h2>
+      <h2><span class="sec-num">4</span>Engineering Optimization Catalog (8 Tracks, 45 Improvements &mdash; 7 Pure Tracks + 1 Red-Badged Tradeoff Track)</h2>
       <p>
-        Thirty-four targeted improvements across seven tracks covering Vela's C runtime, <code>std/web</code>, <code>std/json</code>, SafeBlocks, compiler codegen, and C backend emission (14 shipped in the Jan 1 baseline; 20 open). Every card preserves Vela's region isolation and safety checks without unsafe global toggles.
+        Thirty-nine pure optimizations across seven tracks covering Vela's C runtime, <code>std/web</code>, <code>std/json</code>, SafeBlocks, compiler codegen, and C backend emission (14 shipped in the Jan 1 baseline; 25 pure open &mdash; every pure card preserves Vela's region isolation and safety checks without regressing other benchmarks), plus <strong>6 explicitly quarantined tradeoff/downside ideas in Track H</strong> (marked with red badges).
       </p>
 
       <h3>Track A: Concurrency &amp; Channels (C1+C2 Implemented; C3&ndash;C5 Remaining)</h3>
@@ -1947,7 +1956,7 @@ double* vela__place__23 = &amp;(*vela__at__slice__float(
         </div>
       </div>
 
-      <h3>Track B: Web Servers &amp; <code>std/web</code> (W1&ndash;W3 Implemented; W4&ndash;W5 Remaining)</h3>
+      <h3>Track B: Web Servers &amp; <code>std/web</code> (W1&ndash;W3 Implemented; W4&ndash;W10 Remaining &mdash; Pure Only)</h3>
       <div class="imp-grid cols-2">
         <div class="imp-card">
           <div>
@@ -1992,6 +2001,51 @@ double* vela__place__23 = &amp;(*vela__at__slice__float(
             <p class="imp-desc"><strong>How &amp; Why:</strong> Runtime <code>epoll</code> already fills <code>ready_indices</code> in <em>O(ready)</em> (<code>runtime/vela_rt.h:4844</code>), yet <code>event_loop_tick_dyn</code> (<code>std/web.vela:1347</code>) still linearly scans <code>0..conns.len</code> twice per tick (timeout sweep + readiness checks &mdash; 20,000 checks/tick at C10K). Expose <code>native_poll_ready_count()</code> / <code>native_poll_ready_at(i)</code> plus a coarse timer wheel.<br><strong>Consequences:</strong> zero change on <code>serve_concurrent</code> (<code>07_web_server</code>), but unlocks true end-to-end <em>O(ready)</em> scaling in <code>Server.serve()</code>.</p>
           </div>
           <div class="imp-meta"><span>Est. Impact: <strong>5&times;&ndash;50&times; less CPU</strong> at C10K</span><span>For <code>Server.serve()</code> idle connections</span></div>
+        </div>
+
+        <div class="imp-card">
+          <div>
+            <div class="imp-top"><span class="imp-id">W6</span><span class="badge-tag tag-win">std/web + Codegen &bull; Peak RSS</span></div>
+            <div class="imp-name">Compact <code>RouteEntry</code>/<code>Router</code> &amp; In-Place Shared Global Init</div>
+            <p class="imp-desc"><strong>How &amp; Why:</strong> <code>RouteEntry</code> (<code>std/web.vela:669</code>) embeds <code>maybe RpcServer</code> (<code>[RpcEntry#128]</code> = <code>4,104 B</code>) inline, blowing <code>sizeof(RouteEntry)</code> up to <code>4,208 B</code>, <code>sizeof(Router)</code> to <code>538,648 B</code>, and <code>DefaultRouter.shared_routes</code> (<code>std/web.vela:810</code>) to <code>538,624 B</code> in <code>.bss</code>. Worse, <code>main()</code> calls <code>vela__fill__array__128</code> by value, faulting <strong>544 KB on main <code>[stack]</code></strong> and <strong>532 KB in <code>.bss</code></strong> (&gt;1.0 MB wasted RSS) even when <code>DefaultRouter</code> is never used (measured: <code>3,384 &rarr; 2,864 kB</code> in-place, <code>&rarr; 2,344 kB</code> unreferenced). Replace inline <code>RpcServer</code> with a compact handle/index (<code>4,208 &rarr; ~104 B</code>), emit in-place array-fill loops with no stack return temporary, and drop unreachable <code>shared flex</code> init via <code>B1</code>.<br><strong>Consequences:</strong> zero downside; also eliminates a real 538 KB stack-overflow risk whenever a user creates a local <code>Router</code>.</p>
+          </div>
+          <div class="imp-meta"><span>Peak RSS: <strong>-1.0 MB</strong> (3.3 &rarr; ~2.3 MB)</span><span>Zero downside; removes 538 KB stack temp</span></div>
+        </div>
+
+        <div class="imp-card">
+          <div>
+            <div class="imp-top"><span class="imp-id">W7</span><span class="badge-tag tag-win">Runtime &bull; Peak RSS &amp; Startup</span></div>
+            <div class="imp-name">On-Demand Scheduler Worker Pool Scaling</div>
+            <p class="imp-desc"><strong>How &amp; Why:</strong> <code>vela__rt__sched_init_if_needed()</code> (<code>runtime/vela_rt.h:7863&ndash;7880</code>) eagerly spawns <code>min(nprocs, 32)</code> OS threads on the very first <code>rush</code>. On this 20-core host, <code>web.vela</code> (<code>workers = 4</code>, 3 <code>rush</code> tasks) spawns <strong>21 OS threads</strong> &mdash; leaving 17 threads permanently idle. Scale the pool lazily inside <code>sched_submit()</code> only when <code>busy_workers + queued &gt; spawned &amp;&amp; spawned &lt; max_threads</code>.<br><strong>Consequences:</strong> measured drop from 21 to 5 threads trims RSS to <strong>~2.0 MB</strong> (combined with <code>W6</code> + section GC: <code>2,040 kB</code>, beating Rust <code>2.3 MB</code> &amp; Zig <code>3.0 MB</code>) and speeds up startup on <code>03_concurrency</code> and <code>10_safeblock</code>.</p>
+          </div>
+          <div class="imp-meta"><span>Peak RSS: <strong>~2.3 &rarr; ~2.0 MB</strong> (beats Rust &amp; Zig)</span><span>Also trims startup on 03 &amp; 10</span></div>
+        </div>
+
+        <div class="imp-card">
+          <div>
+            <div class="imp-top"><span class="imp-id">W8</span><span class="badge-tag tag-win">Runtime &bull; Peak RSS &amp; Cache</span></div>
+            <div class="imp-name">Stack-First Exact-Size Socket Read &amp; Region Bump Rewind</div>
+            <p class="imp-desc"><strong>How &amp; Why:</strong> <code>read_chunk_blocking(client, 8192, ...)</code> (<code>std/web.vela:1840</code>) calls <code>vela__rt__web_socket_read</code> (<code>runtime/vela_rt.h:4741</code>), which invokes <code>region_alloc(into, 8192, 1)</code> <em>before</em> <code>recv()</code>. Because <code>8192 + sizeof(chunk) &gt; 8192</code>, every 58-byte <code>GET /json</code> forces a <strong>16 KB</strong> region chunk instead of the <code>4 KB</code> bucket (<code>VELA__RT__CHUNK_FIRST = 4096</code>) and leaks unused bytes (even leaking 8,192 B on <code>EAGAIN</code>/EOF). Read <code>&le; 4&ndash;8 KB</code> into a stack buffer and allocate the exact <code>n</code> bytes in <code>into</code>; rewind <code>chunk-&gt;used</code> on short reads for larger buffers.<br><strong>Consequences:</strong> zero allocation on <code>EAGAIN</code>/EOF, 4&times; smaller per-worker region footprint, and hotter L1D cache.</p>
+          </div>
+          <div class="imp-meta"><span>Worker chunks: <strong>4&times; smaller</strong> (16 &rarr; 4 KB)</span><span>Zero alloc on EAGAIN / EOF</span></div>
+        </div>
+
+        <div class="imp-card">
+          <div>
+            <div class="imp-top"><span class="imp-id">W9</span><span class="badge-tag tag-win">Runtime + std/web &bull; High RPS</span></div>
+            <div class="imp-name">Syscall Reduction &amp; Per-Thread Socket Slot Cache (<code>6.26 &rarr; 4.00</code> Syscalls/Req)</div>
+            <p class="imp-desc"><strong>How &amp; Why:</strong> <code>strace -ff</code> over 1,000 requests proved Vela runs <strong>6.26 syscalls/req</strong> vs C/Rust/Zig's <strong>4.00</strong> (+56% extra kernel crossings). Four pure fixes: (1) set <code>TCP_NODELAY</code> once on the listener instead of every accepted client (verified inherited on Linux; drops <code>1,000</code> <code>setsockopt</code>/1k reqs); (2) use timed blocking <code>accept4</code> (<code>SO_RCVTIMEO = 25 ms</code>; verified waking cleanly on <code>EAGAIN</code> after <code>25.5 ms</code> while returning <code>SOCK_NONBLOCK | SOCK_CLOEXEC</code> client fds; drops <code>628</code> <code>EAGAIN</code> + <code>628</code> <code>poll</code>/1k reqs); (3) skip redundant <code>drain()</code> / <code>native_socket_flush</code> (<code>std/web.vela:1548</code>) when <code>queue_pair</code> returns <code>0</code> left; (4) cache a few recycled socket slot indices in TLS to avoid global <code>table-&gt;lock</code> (<code>runtime/vela_rt.h:4249, 4266</code>) on every accept/close.<br><strong>Consequences:</strong> preserves identical 25 ms shutdown latency and full non-blocking client I/O.</p>
+          </div>
+          <div class="imp-meta"><span>Est. Impact: <strong>~105k&ndash;115k req/s</strong> (+15%&ndash;28%)</span><span>Matches C/Rust/Zig 4 syscalls/req</span></div>
+        </div>
+
+        <div class="imp-card">
+          <div>
+            <div class="imp-top"><span class="imp-id">W10</span><span class="badge-tag tag-win">std/web &bull; RPS &amp; Binary Size</span></div>
+            <div class="imp-name">Single-Pass HTTP Header Scanner &amp; Lean <code>serve_concurrent</code> Binary Footprint</div>
+            <p class="imp-desc"><strong>How &amp; Why:</strong> <code>read_http_request_with_stash</code> (<code>std/web.vela:1848&ndash;1908</code>) performs 5+ separate <code>text_find</code> scans, and <code>parse_request</code> (<code>std/web.vela:1916&ndash;1985</code>) repeats the <code>\r\n\r\n</code> scan and allocates lowercased header names &mdash; collapse into a single-pass scanner keeping full RFC 9112 &sect;6.3 checks. Meanwhile, <code>stop_requested()</code> (<code>std/web.vela:1510</code>) uses a full <code>select</code> block solely to poll <code>stop: maybe Chan[int]</code>, pulling <code>vela__rt__chan_select</code> (<code>2.2 KB</code>) + <code>select_waiter</code> into every HTTP binary, while <code>put_response</code> (<code>3.8 KB</code>) and <code>spawn_worker_pool</code> (<code>5.3 KB</code>) inline cold streaming/WS-101 branches. Replace <code>select</code> with non-blocking <code>try_receive()</code> and split cold branches.<br><strong>Consequences:</strong> combined with <code>B1</code> + <code>B3</code> + <code>B4</code> (<code>--gc-sections</code> already measured <code>252 &rarr; 84 KB</code>, <code>456 &rarr; 96</code> funcs, <code>-156 KB</code> file RSS) + <code>W4</code>, reaches <strong>~45&ndash;75 KB</strong> &mdash; 3&ndash;5&times; smaller than Zig &amp; Rust.</p>
+          </div>
+          <div class="imp-meta"><span>Binary (w/ B1+B3+W4): <strong>246 &rarr; ~45&ndash;75 KB</strong></span><span>Beats Zig (184 KB) &amp; Rust (363 KB)</span></div>
         </div>
       </div>
 
@@ -2225,6 +2279,66 @@ double* vela__place__23 = &amp;(*vela__at__slice__float(
           <div class="imp-meta"><span>Est. Impact: <strong>2&times;&ndash;4&times; faster</strong> long string scan</span><span>Helps JSON, logging &amp; text formatting</span></div>
         </div>
       </div>
+
+      <h3>Track H: Tradeoff &amp; Downside-Bearing Optimizations <span class="badge-tag tag-lag" style="vertical-align:middle; margin-left:0.45rem;">Tradeoff / Downside</span></h3>
+      <div class="callout red">
+        <strong>Quarantined From Pure Tracks (Not in Default Roadmap):</strong> Every idea below improves one isolated metric (Peak RSS, binary size, or HTTP RPS) <em>only</em> by regressing another metric, weakening security/diagnostics, or breaking debugging/profiling. They are kept strictly separate from Track B and are <strong>not</strong> recommended as default Vela optimizations.
+      </div>
+      <div class="imp-grid cols-2">
+        <div class="imp-card tradeoff">
+          <div>
+            <div class="imp-top"><span class="imp-id">X1</span><span class="badge-tag tag-lag">Tradeoff / Downside &bull; Unwind</span></div>
+            <div class="imp-name">Strip Unwind Tables (<code>-fno-asynchronous-unwind-tables -fno-unwind-tables</code>)</div>
+            <p class="imp-desc"><strong>Potential Gain:</strong> Removes <code>.eh_frame</code> and <code>.eh_frame_hdr</code>, saving <strong><code>-23.2 KB</code></strong> pre-DCE (measured <code>252 &rarr; 228 KB</code>) or <strong><code>-4.1 KB</code></strong> after <code>--gc-sections</code> (<code>84 &rarr; 80 KB</code>).<br><strong>Downside / Why Not Pure:</strong> Breaks DWARF stack backtraces in <code>gdb</code>/<code>lldb</code> and <code>perf --call-graph dwarf</code>, hurting crash investigation and production profiling for a tiny post-DCE saving.</p>
+          </div>
+          <div class="imp-meta"><span>Gain: <strong>-4 to -23 KB</strong> binary</span><span>Downside: <strong>Breaks DWARF backtraces</strong></span></div>
+        </div>
+
+        <div class="imp-card tradeoff">
+          <div>
+            <div class="imp-top"><span class="imp-id">X2</span><span class="badge-tag tag-lag">Tradeoff / Downside &bull; Speed</span></div>
+            <div class="imp-name">Size-Optimized Compilation (<code>-Os</code> / <code>-Oz</code>)</div>
+            <p class="imp-desc"><strong>Potential Gain:</strong> Shrinks final stripped binary by roughly <strong><code>-15%&ndash;30%</code></strong> (projected <code>~30&ndash;40 KB</code> post-DCE).<br><strong>Downside / Why Not Pure:</strong> Disables aggressive loop unrolling, auto-vectorization, and inlining, directly regressing scalar/vector compute and HTTP throughput by <strong><code>-5%&ndash;25%</code></strong> across benchmarks.</p>
+          </div>
+          <div class="imp-meta"><span>Gain: <strong>-15%&ndash;30%</strong> binary</span><span>Downside: <strong>-5%&ndash;25% throughput</strong></span></div>
+        </div>
+
+        <div class="imp-card tradeoff">
+          <div>
+            <div class="imp-top"><span class="imp-id">X3</span><span class="badge-tag tag-lag">Tradeoff / Downside &bull; Diagnostics</span></div>
+            <div class="imp-name">Strip Runtime Trap Location Strings (<code>--strip-trap-locs</code>)</div>
+            <p class="imp-desc"><strong>Potential Gain:</strong> Drops inline <code>"line:col in task 'name'"</code> trap metadata from <code>.rodata</code> (measured <strong><code>14.8 KB</code></strong> across 346 trap sites pre-DCE; <code>~3&ndash;5 KB</code> post-DCE).<br><strong>Downside / Why Not Pure:</strong> Bounds, overflow, and SafeBlock runtime traps lose source line, column, and task context, degrading Vela's diagnostic safety experience.</p>
+          </div>
+          <div class="imp-meta"><span>Gain: <strong>-3 to -15 KB</strong> .rodata</span><span>Downside: <strong>Loses trap source locations</strong></span></div>
+        </div>
+
+        <div class="imp-card tradeoff">
+          <div>
+            <div class="imp-top"><span class="imp-id">X4</span><span class="badge-tag tag-lag">Tradeoff / Downside &bull; Allocator</span></div>
+            <div class="imp-name">Restrict glibc Malloc Arenas (<code>M_ARENA_MAX=1</code>) &amp; Aggressive <code>malloc_trim()</code></div>
+            <p class="imp-desc"><strong>Potential Gain:</strong> Trims <strong><code>-50 to -150 KB</code></strong> RSS on small multi-threaded servers (larger savings under many-thread workloads).<br><strong>Downside / Why Not Pure:</strong> Serializes heap allocations behind a single arena lock under concurrent load and introduces <code>madvise</code> syscall latency jitter on tail P95/P99 response times.</p>
+          </div>
+          <div class="imp-meta"><span>Gain: <strong>-50 to -150 KB</strong> RSS</span><span>Downside: <strong>Arena contention &amp; P99 jitter</strong></span></div>
+        </div>
+
+        <div class="imp-card tradeoff">
+          <div>
+            <div class="imp-top"><span class="imp-id">X5</span><span class="badge-tag tag-lag">Tradeoff / Downside &bull; Security</span></div>
+            <div class="imp-name">Relaxed / Minimal HTTP Parser (Skip Full Header Map, UTF-8 &amp; RFC 9112 &sect;6.3 Checks)</div>
+            <p class="imp-desc"><strong>Potential Gain:</strong> Mimicking raw <code>strncmp</code> microbenchmark servers (like minimal C/Rust/Zig harnesses) could push <code>07_web_server</code> to <strong><code>~125k&ndash;140k+ req/s</code></strong>.<br><strong>Downside / Why Not Pure:</strong> Violates Vela's security-by-default guarantee (reopening HTTP request smuggling and invalid UTF-8 path bugs) and breaks <code>std/web</code>'s public <code>Request</code> API contract.</p>
+          </div>
+          <div class="imp-meta"><span>Gain: <strong>~125&ndash;140k+ req/s</strong></span><span>Downside: <strong>Weakens HTTP security &amp; API</strong></span></div>
+        </div>
+
+        <div class="imp-card tradeoff">
+          <div>
+            <div class="imp-top"><span class="imp-id">X6</span><span class="badge-tag tag-lag">Tradeoff / Downside &bull; CPU &amp; Hardening</span></div>
+            <div class="imp-name">Busy-Spinning (<code>SO_BUSY_POLL</code>) &amp; Stripping ELF Hardening (<code>norelro</code> / <code>build-id=none</code>)</div>
+            <p class="imp-desc"><strong>Potential Gain:</strong> Busy-polling can lift microbenchmark RPS by <strong><code>+5%&ndash;15%</code></strong> with lower P95; <code>-Wl,-z,norelro -Wl,--build-id=none</code> shaved <strong><code>-3.0 KB</code></strong> (measured <code>252 &rarr; 249 KB</code>).<br><strong>Downside / Why Not Pure:</strong> Busy-spinning burns <strong>100% CPU while idle</strong> (hurting multi-tenant servers and laptops); <code>norelro</code> weakens GOT exploit mitigation, and dropping build-id breaks binary symbolication.</p>
+          </div>
+          <div class="imp-meta"><span>Gain: <strong>+5%&ndash;15% RPS / -3 KB ELF</strong></span><span>Downside: <strong>100% idle CPU &amp; weaker security</strong></span></div>
+        </div>
+      </div>
     </section>
 
     <!-- 5. INTERACTIVE SIMULATOR -->
@@ -2317,7 +2431,7 @@ double* vela__place__23 = &amp;(*vela__at__slice__float(
           <ul>
             <li>Core runtime shipped: <code>C1&ndash;C2</code> (<strong>31.0 ms</strong>), <code>S1&ndash;S3</code> (<strong>6.2 ms, #1</strong>), and <code>M1&ndash;M4</code> (<strong>65.9 ms / 5.9 MB, #1</strong>)</li>
             <li><strong>Wave 1&ndash;2 (next):</strong> cold traps &amp; <code>map_remake</code> (<code>B3</code>), <code>static</code> DCE (<code>B1</code>), gated <code>vela_rt.h</code> (<code>B2</code>), fast ints (<code>T1</code>), thread-safe file table (<code>T3</code>), &amp; <code>std/json</code> fixes (<code>T2</code>)</li>
-            <li><strong>Wave 3:</strong> static <code>[T#N]</code> bounds (<code>L5</code>), cached places/<code>__restrict</code> (<code>L3</code>), while-loop proofs (<code>L4</code>), single-block maps (<code>M5</code>), &amp; zero-map HTTP (<code>W4</code>).</li>
+            <li><strong>Wave 3:</strong> static <code>[T#N]</code> bounds (<code>L5</code>), cached places/<code>__restrict</code> (<code>L3</code>), while-loop proofs (<code>L4</code>), single-block maps (<code>M5</code>), zero-map HTTP (<code>W4</code>), plus pure web RSS/binary/RPS targets <code>W6&ndash;W10</code> (<strong>~1.9&ndash;2.0 MB</strong> RSS, <strong>~45&ndash;75 KB</strong> binary, <strong>~115&ndash;130k req/s</strong>).</li>
           </ul>
         </div>
         <div class="phase-card">
@@ -2761,10 +2875,12 @@ double* vela__place__23 = &amp;(*vela__at__slice__float(
       { id: 'C3', group: 'Track A: Concurrency & Channels (C1–C2 Done)', name: 'C3: True M:N User-Space Fibers + Work-Stealing', sub: '20ns user-space fiber swaps for Go-tier oversubscription' },
       { id: 'C4', group: 'Track A: Concurrency & Channels (C1–C2 Done)', name: 'C4: Direct sudog Stack Handoff & LIFO Slot', sub: 'Writes straight to waiting fiber slot on cap=1/unbuffered channels' },
 
-      { id: 'W1', done: true, group: 'Track B: Web Servers & std/web (W1–W3 Done)', name: 'W1: SO_REUSEPORT Per-Worker Listeners', sub: 'Included in Jan 1 baseline (Web: 35.9k → 89.5k req/s)' },
-      { id: 'W2', done: true, group: 'Track B: Web Servers & std/web (W1–W3 Done)', name: 'W2: Thread-Local epoll / Dynamic Event Loop', sub: 'Included in Jan 1 baseline (io_uring & fiber integration deferred)' },
-      { id: 'W3', done: true, group: 'Track B: Web Servers & std/web (W1–W3 Done)', name: 'W3: Zero-Copy Scan, Keep-Alive & sendmsg()', sub: 'Included in Jan 1 baseline (RFC 9112 §6.3 checks included)' },
-      { id: 'W4', group: 'Track B: Web Servers & std/web (W1–W3 Done)', name: 'W4: Zero-Map HTTP Fast Path & Stack Header Format', sub: 'Lazy req.params/headers & stack Content-Length formatting' },
+      { id: 'W1', done: true, group: 'Track B: Web Servers & std/web (W1–W3 Done; Pure Only)', name: 'W1: SO_REUSEPORT Per-Worker Listeners', sub: 'Included in Jan 1 baseline (Web: 35.9k → 89.5k req/s)' },
+      { id: 'W2', done: true, group: 'Track B: Web Servers & std/web (W1–W3 Done; Pure Only)', name: 'W2: Thread-Local epoll / Dynamic Event Loop', sub: 'Included in Jan 1 baseline (io_uring & fiber integration deferred)' },
+      { id: 'W3', done: true, group: 'Track B: Web Servers & std/web (W1–W3 Done; Pure Only)', name: 'W3: Zero-Copy Scan, Keep-Alive & sendmsg()', sub: 'Included in Jan 1 baseline (RFC 9112 §6.3 checks included)' },
+      { id: 'W9', group: 'Track B: Web Servers & std/web (W1–W3 Done; Pure Only)', name: 'W9: Syscall Reduction & TLS Socket Cache', sub: '6.26 → 4.00 syscalls/req (TCP_NODELAY inherit, timed accept4, TLS slots)' },
+      { id: 'W4', group: 'Track B: Web Servers & std/web (W1–W3 Done; Pure Only)', name: 'W4: Zero-Map HTTP Fast Path & Stack Header Format', sub: 'Lazy req.params/headers & stack Content-Length formatting' },
+      { id: 'W10', group: 'Track B: Web Servers & std/web (W1–W3 Done; Pure Only)', name: 'W10: Single-Pass HTTP Scan & Lean Server Binary', sub: 'Drops 6+ scans & chan_select; binary 246 → ~45–75 KB w/ B1+B3' },
 
       { id: 'M1', done: true, group: 'Track D: Memory & Hash Maps (M1–M4 Done)', name: 'M1: Order-Preserving SoA Control-Byte Map', sub: 'Included in Jan 1 baseline (06_hashmap: 78.4 → 65.9 ms, #1)' },
       { id: 'M2', done: true, group: 'Track D: Memory & Hash Maps (M1–M4 Done)', name: 'M2: TLS Ordinary Region Chunk Freelist', sub: 'Included in Jan 1 baseline (4 KB–128 KB, max 448 KB/thread)' },
@@ -2783,8 +2899,8 @@ double* vela__place__23 = &amp;(*vela__at__slice__float(
     const PRESETS = [
       { label: 'Current Baseline (Jan 1)', ids: [] },
       { label: '+ Safe Quick Wins (B1, B3, L5, M5)', ids: ['B1','B3','L5','M5'] },
-      { label: '+ Loops & Web (B1, B3, L3–L5, M5, W4)', ids: ['B1','B3','L3','L4','L5','M5','W4'] },
-      { label: '+ Full Ideal (All Pending)', ids: ['B1','B3','L3','L4','L5','M5','W4','C5','C3','C4'] }
+      { label: '+ Loops & Web (B1, B3, L3–L5, M5, W4, W9–W10)', ids: ['B1','B3','L3','L4','L5','M5','W4','W9','W10'] },
+      { label: '+ Full Ideal (All Pure Pending)', ids: ['B1','B3','L3','L4','L5','M5','W4','W9','W10','C5','C3','C4'] }
     ];
 
     const BENCH_MODEL = [
@@ -2854,9 +2970,11 @@ double* vela__place__23 = &amp;(*vela__at__slice__float(
           let rps = 89520;
           if (on('B1')) rps *= 1.05;
           if (on('M5')) rps *= 1.04;
-          if (on('W4')) rps *= 1.18;
-          if (on('C3')) rps *= 1.08;
-          return Math.min(125000, Math.round(rps));
+          if (on('W9')) rps *= 1.16;
+          if (on('W4')) rps *= 1.14;
+          if (on('W10')) rps *= 1.04;
+          if (on('C3')) rps *= 1.06;
+          return Math.min(135000, Math.round(rps));
         }
       },
       {
