@@ -2,7 +2,7 @@
   "name": "vela",
   "displayName": "Vela",
   "description": "Rich language support for Vela (syntax highlighting, diagnostics, completions, and hovers)",
-  "version": "0.1.0",
+  "version": "0.1.3",
   "publisher": "pya-h",
   "license": "SEE LICENSE IN LICENSE.md",
   "repository": {
