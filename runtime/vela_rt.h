@@ -1772,7 +1772,122 @@ static inline void vela__rt__region_alloc_unlock(vela__rt__region* r) {
     }
 }
 
-enum { VELA__RT__CHUNK_FIRST = 4096, VELA__RT__CHUNK_MAX = 1 << 20 };
+enum {
+    VELA__RT__CHUNK_FIRST = 4096,
+    VELA__RT__CHUNK_MAX = 1 << 20,
+    VELA__RT__CHUNK_CACHE_BUCKETS = 6
+};
+
+typedef struct vela__rt__chunk_cache {
+    vela__rt__chunk* heads[VELA__RT__CHUNK_CACHE_BUCKETS];
+    size_t counts[VELA__RT__CHUNK_CACHE_BUCKETS];
+} vela__rt__chunk_cache;
+
+static pthread_once_t vela__rt__chunk_cache_once = PTHREAD_ONCE_INIT;
+static pthread_key_t vela__rt__chunk_cache_key;
+
+static inline unsigned vela__rt__chunk_bucket(size_t total) {
+    if (total < VELA__RT__CHUNK_FIRST || (total & (total - 1)) != 0) {
+        return VELA__RT__CHUNK_CACHE_BUCKETS;
+    }
+    unsigned b = 0;
+    size_t sz = VELA__RT__CHUNK_FIRST;
+    while (sz < total && b < VELA__RT__CHUNK_CACHE_BUCKETS) {
+        sz *= 2;
+        b++;
+    }
+    return b;
+}
+
+static inline size_t vela__rt__chunk_bucket_cap(unsigned b) {
+    static const size_t caps[VELA__RT__CHUNK_CACHE_BUCKETS] = { 8, 4, 4, 2, 2, 1 };
+    return caps[b];
+}
+
+static inline void vela__rt__chunk_cache_free_all(vela__rt__chunk_cache* cache) {
+    if (cache == NULL) {
+        return;
+    }
+    for (unsigned b = 0; b < VELA__RT__CHUNK_CACHE_BUCKETS; b++) {
+        vela__rt__chunk* c = cache->heads[b];
+        while (c != NULL) {
+            vela__rt__chunk* prev = c->previous;
+            free(c);
+            c = prev;
+        }
+        cache->heads[b] = NULL;
+        cache->counts[b] = 0;
+    }
+}
+
+static void vela__rt__chunk_cache_destroy(void* ptr) {
+    vela__rt__chunk_cache* cache = (vela__rt__chunk_cache*)ptr;
+    vela__rt__chunk_cache_free_all(cache);
+    free(cache);
+}
+
+static void vela__rt__chunk_cache_key_init(void) {
+    (void)pthread_key_create(&vela__rt__chunk_cache_key, vela__rt__chunk_cache_destroy);
+}
+
+static _Thread_local vela__rt__chunk_cache* vela__rt__tls_chunk_cache = NULL;
+
+static inline vela__rt__chunk_cache* vela__rt__chunk_cache_get(void) {
+    vela__rt__chunk_cache* cache = vela__rt__tls_chunk_cache;
+    if (cache != NULL) {
+        return cache;
+    }
+    (void)pthread_once(&vela__rt__chunk_cache_once, vela__rt__chunk_cache_key_init);
+    cache = (vela__rt__chunk_cache*)calloc(1, sizeof(vela__rt__chunk_cache));
+    if (cache == NULL) {
+        return NULL;
+    }
+    if (pthread_setspecific(vela__rt__chunk_cache_key, cache) != 0) {
+        free(cache);
+        return NULL;
+    }
+    vela__rt__tls_chunk_cache = cache;
+    return cache;
+}
+
+static inline vela__rt__chunk* vela__rt__chunk_alloc(size_t header, size_t capacity) {
+    if (capacity > SIZE_MAX - header) {
+        vela__rt__out_of_memory();
+    }
+    size_t total = header + capacity;
+    unsigned b = vela__rt__chunk_bucket(total);
+    if (b < VELA__RT__CHUNK_CACHE_BUCKETS) {
+        vela__rt__chunk_cache* cache = vela__rt__tls_chunk_cache;
+        if (cache != NULL && cache->heads[b] != NULL) {
+            vela__rt__chunk* chunk = cache->heads[b];
+            cache->heads[b] = chunk->previous;
+            cache->counts[b]--;
+            chunk->size = capacity;
+            return chunk;
+        }
+    }
+    vela__rt__chunk* chunk = malloc(total);
+    if (chunk == NULL) {
+        vela__rt__out_of_memory();
+    }
+    chunk->size = capacity;
+    return chunk;
+}
+
+static inline void vela__rt__chunk_free(vela__rt__chunk* chunk) {
+    size_t total = sizeof(vela__rt__chunk) + chunk->size;
+    unsigned b = vela__rt__chunk_bucket(total);
+    if (b < VELA__RT__CHUNK_CACHE_BUCKETS) {
+        vela__rt__chunk_cache* cache = vela__rt__chunk_cache_get();
+        if (cache != NULL && cache->counts[b] < vela__rt__chunk_bucket_cap(b)) {
+            chunk->previous = cache->heads[b];
+            cache->heads[b] = chunk;
+            cache->counts[b]++;
+            return;
+        }
+    }
+    free(chunk);
+}
 
 /* Double ordinary chunks up to 1 MB; oversized allocs go behind newest so small bumps keep the tip. */
 static inline void* vela__rt__region_grow_unlocked(vela__rt__region* r, size_t size) {
@@ -1795,14 +1910,7 @@ static inline void* vela__rt__region_grow_unlocked(vela__rt__region* r, size_t s
     if (own) {
         capacity = size;
     }
-    if (capacity > SIZE_MAX - header) {
-        vela__rt__out_of_memory();
-    }
-    vela__rt__chunk* chunk = malloc(header + capacity);
-    if (chunk == NULL) {
-        vela__rt__out_of_memory();
-    }
-    chunk->size = capacity;
+    vela__rt__chunk* chunk = vela__rt__chunk_alloc(header, capacity);
     chunk->used = size;
     if (own && r->newest != NULL) {
         chunk->previous = r->newest->previous;
@@ -1825,14 +1933,7 @@ static inline void* vela__rt__region_grow_newest_unlocked(vela__rt__region* r, s
     if (capacity < size) {
         capacity = size;
     }
-    if (capacity > SIZE_MAX - header) {
-        vela__rt__out_of_memory();
-    }
-    vela__rt__chunk* chunk = malloc(header + capacity);
-    if (chunk == NULL) {
-        vela__rt__out_of_memory();
-    }
-    chunk->size = capacity;
+    vela__rt__chunk* chunk = vela__rt__chunk_alloc(header, capacity);
     chunk->used = size;
     chunk->previous = r->newest;
     r->newest = chunk;
@@ -1976,8 +2077,107 @@ static inline _Noreturn void vela__rt__no_key(const char* at) {
     vela__rt__int_trap("no such key in the map", at);
 }
 
+/* Map control-byte helpers (0x00 empty, 0x01 tombstone, 0x80|h2 occupied). */
+static inline uint8_t vela__rt__map_h2(uint64_t h) {
+    return (uint8_t)((h >> 57) | UINT64_C(0x80));
+}
+
+static inline uint64_t vela__rt__map_load_group(const uint8_t* ctrl, uint64_t g) {
+    uint64_t word;
+    memcpy(&word, ctrl + g, 8);
+    return word;
+}
+
+static inline uint64_t vela__rt__map_group_match(uint64_t word, uint8_t byte) {
+    uint64_t x = word ^ (UINT64_C(0x0101010101010101) * (uint64_t)byte);
+    return (x - UINT64_C(0x0101010101010101)) & ~x & UINT64_C(0x8080808080808080);
+}
+
+static inline uint64_t vela__rt__map_group_empty(uint64_t word) {
+    return (word - UINT64_C(0x0101010101010101)) & ~word & UINT64_C(0x8080808080808080);
+}
+
+static inline uint64_t vela__rt__map_group_avail(uint64_t word) {
+    /* Both EMPTY (0x00) and TOMBSTONE (0x01) have MSB == 0; occupied entries have MSB == 1. */
+    return ~word & UINT64_C(0x8080808080808080);
+}
+
+static inline unsigned vela__rt__map_ctz64(uint64_t mask) {
+#if defined(__GNUC__) || defined(__clang__)
+    return (unsigned)__builtin_ctzll(mask);
+#else
+    unsigned n = 0;
+    while ((mask & 1u) == 0u) {
+        mask >>= 1;
+        n++;
+    }
+    return n;
+#endif
+}
+
+static inline void vela__rt__free_handle(int64_t handle) {
+    free((void*)(uintptr_t)handle);
+}
+
 /* Slot indices are signed 32-bit ints, capping map capacity below 2^30. */
-static inline void* vela__rt__map_room(vela__rt__region* r, int64_t count, size_t size, size_t align, bool zero) {
+static inline void* vela__rt__map_alloc(vela__rt__region* r, int64_t count, size_t size, size_t align, bool zero) {
+    if (count > (INT64_C(1) << 31)) {
+        fflush(stdout);
+        fputs("vela: a map can't hold more than 2^30 keys\n", stderr);
+        abort();
+    }
+    if (count <= 0) {
+        return NULL;
+    }
+    if ((uint64_t)count > SIZE_MAX / size) {
+        vela__rt__out_of_memory();
+    }
+    size_t n = (size_t)count;
+    if (r->fixed_cap > 0) {
+        void* room = vela__rt__region_alloc(r, n * size, align);
+        if (zero) {
+            memset(room, 0, n * size);
+        }
+        return room;
+    }
+    void* room = zero ? calloc(n, size) : malloc(n * size);
+    if (room == NULL) {
+        vela__rt__out_of_memory();
+    }
+    return room;
+}
+
+static inline void vela__rt__map_release(vela__rt__region* r, void* ptr, bool defer) {
+    if (ptr == NULL || r->fixed_cap > 0) {
+        return;
+    }
+    if (defer) {
+        vela__rt__region_add_closer(r, (int64_t)(uintptr_t)ptr, vela__rt__free_handle);
+    } else {
+        free(ptr);
+    }
+}
+
+static inline void vela__rt__map_alive_fill(uint64_t* alive, int64_t kept, int64_t words) {
+    if (words <= 0) {
+        return;
+    }
+    int64_t full = kept >> 6;
+    if (full > 0) {
+        memset(alive, 0xFF, (size_t)full * sizeof(uint64_t));
+    }
+    int64_t rem = kept & 63;
+    int64_t tail_start = full;
+    if (rem > 0 && full < words) {
+        alive[full] = (UINT64_C(1) << rem) - 1;
+        tail_start = full + 1;
+    }
+    if (tail_start < words) {
+        memset(alive + tail_start, 0, (size_t)(words - tail_start) * sizeof(uint64_t));
+    }
+}
+
+VELA__RT__MAYBE_UNUSED static inline void* vela__rt__map_room(vela__rt__region* r, int64_t count, size_t size, size_t align, bool zero) {
     if (count > (INT64_C(1) << 31)) {
         fflush(stdout);
         fputs("vela: a map can't hold more than 2^30 keys\n", stderr);
@@ -3206,7 +3406,7 @@ static inline void vela__rt__region_free(vela__rt__region* r) {
     vela__rt__chunk* chunk = r->newest;
     while (chunk != NULL) {
         vela__rt__chunk* previous = chunk->previous;
-        free(chunk);
+        vela__rt__chunk_free(chunk);
         chunk = previous;
     }
     r->newest = NULL;

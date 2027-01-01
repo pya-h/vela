@@ -1,0 +1,62 @@
+; Track D regressions: fused RMW, tombstone compaction, empty/non-empty copy,
+; JSON formatting after deletes, and snapshot iteration with growth/breaks.
+task main()
+    region r
+
+    ; Fused RMW with scalar and non-scalar keys, both operand orders, and default-only.
+    flex counts = new [int: int]() at r
+    each i in 0..32
+        fixed k = i % 5
+        counts[k] = counts[#k] { 0 } + 1
+    fi
+    counts[99] = 10 + counts[#99] { 5 }
+    counts[99] = 1 + counts[#99] { 100 }
+    counts[77] = counts[#77] { 42 }
+    counts[77] = counts[#77] { 99 }
+    show(counts)
+
+    flex words = new [text: int]() at r
+    words["a"] = words[#"a"] { 0 } + 1
+    words["b"] = words[#"b"] { 10 } + 2
+    words["a"] = words[#"a"] { 100 } + 3
+    show(words, " ", words.del("b"), " ", words)
+
+    ; Snapshot `each` that mutates and grows the map past multiple resizes.
+    flex grow = new [int: int]() at r
+    each i in 0..10
+        grow[i] = i
+    fi
+    flex seen = 0
+    each k, v in grow
+        seen += 1
+        each j in 0..4
+            grow[1000 + k * 10 + j] = v + j
+        fi
+    fi
+    show(seen, " ", grow.len)
+
+    ; Early break inside mutating snapshot `each` must still release iter_depth.
+    each k, _ in grow
+        grow[2000 + k] = 1
+        when k == 2
+            break
+        fi
+    fi
+    each i in 0..64
+        grow[3000 + i] = i
+    fi
+    show(grow.len)
+
+    ; Deep copy of empty and populated maps across regions.
+    flex empty_src = new [int: int]() at r
+    region dst
+    flex empty_copy = empty_src.copy() at dst
+    empty_copy[7] = 70
+    show(empty_src.len, " ", empty_copy)
+
+    flex src = [1: 11, 2: 22, 3: 33] at r
+    src.del(2)
+    flex copied = src.copy() at dst
+    copied[4] = 44
+    show(src, " ", copied)
+fi

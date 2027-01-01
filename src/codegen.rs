@@ -60,6 +60,8 @@ enum SafeCleanup {
     Single(String, bool),
     /// Specialized non-fallible, non-region dual lock (`lk2` may be `NULL` if deduplicated).
     Dual(String, String),
+    /// Decrements a map's active snapshot-iteration depth so superseded tables can free again.
+    MapIter(String),
 }
 
 /// Generates ISO C11 from the checked AST; multi-statement expressions emit preludes prior to their host statement.
@@ -405,10 +407,6 @@ impl Generator {
         for ty in &used.compounds {
             self.w
                 .line(&format!("typedef struct {0} {0};", compound_name(ty)));
-            if matches!(ty, Type::Map(..)) {
-                self.w
-                    .line(&format!("typedef struct {0} {0};", map_entry(ty)));
-            }
         }
         for ty in &used.tasks {
             self.gen_task_type(ty);
@@ -1700,18 +1698,20 @@ impl Generator {
     /// read.
     fn gen_compound(&mut self, ty: &Type) {
         if let Type::Map(key, value, _) = ty {
-            self.w.open(&format!("struct {}", map_entry(ty)));
-            self.w.line("uint64_t hash;");
-            self.w.line(&format!("{} key;", c_type(key)));
-            self.w.line(&format!("{} value;", c_type(value)));
-            self.w.close_with(";");
             self.w.open(&format!("struct {}", compound_name(ty)));
-            self.w.line(&format!("{}* entries;", map_entry(ty)));
+            self.w.line(&format!("{}* keys;", c_type(key)));
+            self.w.line(&format!("{}* values;", c_type(value)));
+            if !is_scalar_map_key(key) {
+                self.w.line("uint64_t* hashes;");
+            }
+            self.w.line("uint64_t* alive;");
+            self.w.line("uint8_t* ctrl;");
             self.w.line("uint32_t* slots;");
             self.w.line("int64_t used;");
             self.w.line("int64_t live;");
             self.w.line("int64_t cap;");
             self.w.line("uint64_t mask;");
+            self.w.line("uint32_t iter_depth;");
             self.w.line("vela__rt__region* region;");
             self.w.close_with(";");
             return;
@@ -1820,7 +1820,7 @@ impl Generator {
             let Type::Map(key, value, _) = map else {
                 continue;
             };
-            let (m, e) = (compound_name(map), map_entry(map));
+            let (m, keep_hash) = (compound_name(map), !is_scalar_map_key(key));
             let (k, v) = (c_type(key), c_type(value));
             let maybe = c_type(&Type::Maybe(value.clone()));
             // A maybe of a pointer is the pointer, NULL for none.
@@ -1838,8 +1838,33 @@ impl Generator {
                 }
             };
             let hash = format!("vela__rt__kept_hash(vela__hash__{}(key))", type_word(key));
+            let hash_at = |i: &str| {
+                if keep_hash {
+                    format!("m->hashes[{}]", i)
+                } else {
+                    format!(
+                        "vela__rt__kept_hash(vela__hash__{}(m->keys[{}]))",
+                        type_word(key),
+                        i
+                    )
+                }
+            };
             let same = |a: &str| format!("vela__keyeq__{}({}, key)", type_word(key), a);
             let name = |what: &str| item_helper(what, map);
+            self.w.open(&format!(
+                "static void {}(int64_t handle)",
+                name("map_free")
+            ));
+            self.w.line(&format!("{}* m = ({}*)(uintptr_t)handle;", m, m));
+            self.w.line("free(m->keys);");
+            self.w.line("free(m->values);");
+            if keep_hash {
+                self.w.line("free(m->hashes);");
+            }
+            self.w.line("free(m->alive);");
+            self.w.line("free(m->ctrl);");
+            self.w.line("free(m->slots);");
+            self.w.close();
             self.w.open(&format!(
                 "VELA__RT__MAYBE_UNUSED static inline {}* {}(vela__rt__region* r, int64_t hint)",
                 m,
@@ -1849,20 +1874,46 @@ impl Generator {
                 "{0}* m = vela__rt__region_alloc(r, sizeof({0}), _Alignof({0}));",
                 m
             ));
-            self.w.line("int64_t cap = 8;");
-            self.w.open("while (cap < hint)");
-            self.w.line("cap *= 2;");
+            self.w.line("int64_t slot_cap = 8;");
+            self.w.open("while (slot_cap - (slot_cap >> 3) < hint)");
+            self.w.line("slot_cap *= 2;");
             self.w.close();
+            self.w.line("int64_t cap = slot_cap - (slot_cap >> 3);");
+            self.w.line("int64_t alive_words = (cap + 63) >> 6;");
             self.w.line(&format!(
-                "m->entries = vela__rt__map_room(r, cap, sizeof({0}), _Alignof({0}), false);",
-                e
+                "m->keys = vela__rt__map_alloc(r, cap, sizeof({0}), _Alignof({0}), false);",
+                k
             ));
-            self.w.line("m->slots = vela__rt__map_room(r, cap * 2, sizeof(uint32_t), _Alignof(uint32_t), true);");
+            self.w.line(&format!(
+                "m->values = vela__rt__map_alloc(r, cap, sizeof({0}), _Alignof({0}), false);",
+                v
+            ));
+            if keep_hash {
+                self.w.line(
+                    "m->hashes = vela__rt__map_alloc(r, cap, sizeof(uint64_t), _Alignof(uint64_t), false);",
+                );
+            }
+            self.w.line(
+                "m->alive = vela__rt__map_alloc(r, alive_words, sizeof(uint64_t), _Alignof(uint64_t), true);",
+            );
+            self.w.line(
+                "m->ctrl = vela__rt__map_alloc(r, slot_cap, sizeof(uint8_t), _Alignof(uint8_t), true);",
+            );
+            self.w.line(
+                "m->slots = vela__rt__map_alloc(r, slot_cap, sizeof(uint32_t), _Alignof(uint32_t), false);",
+            );
             self.w.line("m->used = 0;");
             self.w.line("m->live = 0;");
             self.w.line("m->cap = cap;");
-            self.w.line("m->mask = (uint64_t)(cap * 2 - 1);");
+            self.w.line("m->mask = (uint64_t)(slot_cap - 1);");
+            self.w.line("m->iter_depth = 0;");
             self.w.line("m->region = r;");
+            self.w.open("if (r->fixed_cap == 0)");
+            self.w.line(&format!(
+                "vela__rt__region_add_closer(r, (int64_t)(uintptr_t)m, {});",
+                name("map_free")
+            ));
+            self.w.close();
             self.w.line("return m;");
             self.w.close();
             self.w.open(&format!(
@@ -1871,19 +1922,26 @@ impl Generator {
                 m,
                 k
             ));
-            self.w.line("uint64_t i = h & m->mask;");
+            self.w.line("uint8_t h2 = vela__rt__map_h2(h);");
+            self.w.line("uint64_t g = (h & m->mask) & ~UINT64_C(7);");
             self.w.open("for (;;)");
-            self.w.line("uint32_t s = m->slots[i];");
-            self.w.open("if (s == 0)");
+            self.w.line("uint64_t word = vela__rt__map_load_group(m->ctrl, g);");
+            self.w.line("uint64_t match = vela__rt__map_group_match(word, h2);");
+            self.w.open("while (match != 0)");
+            self.w.line("unsigned pos = vela__rt__map_ctz64(match) >> 3;");
+            self.w.line("match &= match - 1;");
+            self.w.line("uint64_t idx = g + pos;");
+            self.w.open(&format!(
+                "if (m->ctrl[idx] == h2 && {})",
+                same("m->keys[m->slots[idx]]")
+            ));
+            self.w.line("return (int64_t)idx;");
+            self.w.close();
+            self.w.close();
+            self.w.open("if (vela__rt__map_group_empty(word) != 0)");
             self.w.line("return -1;");
             self.w.close();
-            self.w.open(&format!(
-                "if (s >= 2 && m->entries[s - 2].hash == h && {})",
-                same("m->entries[s - 2].key")
-            ));
-            self.w.line("return (int64_t)i;");
-            self.w.close();
-            self.w.line("i = (i + 1) & m->mask;");
+            self.w.line("g = (g + 8) & m->mask;");
             self.w.close();
             self.w.close();
             self.w.open(&format!(
@@ -1891,45 +1949,128 @@ impl Generator {
                 name("map_place"),
                 m
             ));
-            self.w.line("uint64_t i = h & m->mask;");
-            self.w.open("while (m->slots[i] >= 2)");
-            self.w.line("i = (i + 1) & m->mask;");
+            self.w.line("uint8_t h2 = vela__rt__map_h2(h);");
+            self.w.line("uint64_t g = (h & m->mask) & ~UINT64_C(7);");
+            self.w.open("for (;;)");
+            self.w.line("uint64_t word = vela__rt__map_load_group(m->ctrl, g);");
+            self.w.line("uint64_t avail = vela__rt__map_group_avail(word);");
+            self.w.open("if (avail != 0)");
+            self.w.line("unsigned pos = vela__rt__map_ctz64(avail) >> 3;");
+            self.w.line("uint64_t idx = g + pos;");
+            self.w.line("m->ctrl[idx] = h2;");
+            self.w.line("m->slots[idx] = (uint32_t)entry;");
+            self.w.line("return;");
             self.w.close();
-            self.w.line("m->slots[i] = (uint32_t)(entry + 2);");
+            self.w.line("g = (g + 8) & m->mask;");
+            self.w.close();
             self.w.close();
             self.w.open(&format!(
                 "VELA__RT__MAYBE_UNUSED static inline void {}({}* m)",
                 name("map_remake"),
                 m
             ));
+            self.w.line("bool defer = m->iter_depth > 0;");
+            self.w.line("bool grow = m->live * 2 > m->cap || m->live == m->cap;");
             self.w.line("int64_t kept = 0;");
-            self.w
-                .open("if (m->live * 2 > m->cap || m->live == m->cap)");
-            self.w.line("int64_t cap = m->cap < 8 ? 8 : m->cap * 2;");
-            self.w.line(&format!("{0}* entries = vela__rt__map_room(m->region, cap, sizeof({0}), _Alignof({0}), false);", e));
+            self.w.open("if (grow || defer)");
+            self.w.line("int64_t old_slot_cap = (int64_t)(m->mask + 1);");
+            self.w.line("int64_t slot_cap = grow ? (old_slot_cap < 8 ? 8 : old_slot_cap * 2) : old_slot_cap;");
+            self.w.line("int64_t cap = slot_cap - (slot_cap >> 3);");
+            self.w.line("int64_t alive_words = (cap + 63) >> 6;");
+            self.w.line(&format!(
+                "{0}* keys = vela__rt__map_alloc(m->region, cap, sizeof({0}), _Alignof({0}), false);",
+                k
+            ));
+            self.w.line(&format!(
+                "{0}* values = vela__rt__map_alloc(m->region, cap, sizeof({0}), _Alignof({0}), false);",
+                v
+            ));
+            if keep_hash {
+                self.w.line(
+                    "uint64_t* hashes = vela__rt__map_alloc(m->region, cap, sizeof(uint64_t), _Alignof(uint64_t), false);",
+                );
+            }
+            self.w.line(
+                "uint64_t* alive = vela__rt__map_alloc(m->region, alive_words, sizeof(uint64_t), _Alignof(uint64_t), false);",
+            );
             self.w.open("for (int64_t i = 0; i < m->used; i++)");
-            self.w.open("if (m->entries[i].hash != 0)");
-            self.w.line("entries[kept++] = m->entries[i];");
+            self.w.open("if ((m->alive[i >> 6] & (UINT64_C(1) << (i & 63))) != 0)");
+            self.w.line("keys[kept] = m->keys[i];");
+            self.w.line("values[kept] = m->values[i];");
+            if keep_hash {
+                self.w.line("hashes[kept] = m->hashes[i];");
+            }
+            self.w.line("kept++;");
             self.w.close();
             self.w.close();
-            self.w.line("m->entries = entries;");
+            self.w.line("vela__rt__map_alive_fill(alive, kept, alive_words);");
+            self.w.line("vela__rt__map_release(m->region, m->keys, defer);");
+            self.w.line("vela__rt__map_release(m->region, m->values, defer);");
+            if keep_hash {
+                self.w.line("vela__rt__map_release(m->region, m->hashes, defer);");
+            }
+            self.w.line("vela__rt__map_release(m->region, m->alive, defer);");
+            self.w.line("vela__rt__map_release(m->region, m->ctrl, defer);");
+            self.w.line("vela__rt__map_release(m->region, m->slots, defer);");
+            self.w.line("m->keys = keys;");
+            self.w.line("m->values = values;");
+            if keep_hash {
+                self.w.line("m->hashes = hashes;");
+            }
+            self.w.line("m->alive = alive;");
+            self.w.line(
+                "m->ctrl = vela__rt__map_alloc(m->region, slot_cap, sizeof(uint8_t), _Alignof(uint8_t), true);",
+            );
+            self.w.line(
+                "m->slots = vela__rt__map_alloc(m->region, slot_cap, sizeof(uint32_t), _Alignof(uint32_t), false);",
+            );
             self.w.line("m->cap = cap;");
-            self.w.line("m->slots = vela__rt__map_room(m->region, cap * 2, sizeof(uint32_t), _Alignof(uint32_t), true);");
-            self.w.line("m->mask = (uint64_t)(cap * 2 - 1);");
+            self.w.line("m->mask = (uint64_t)(slot_cap - 1);");
             self.w.reopen("else");
             self.w.open("for (int64_t i = 0; i < m->used; i++)");
-            self.w.open("if (m->entries[i].hash != 0)");
-            self.w.line("m->entries[kept++] = m->entries[i];");
+            self.w.open("if ((m->alive[i >> 6] & (UINT64_C(1) << (i & 63))) != 0)");
+            self.w.open("if (kept != i)");
+            self.w.line("m->keys[kept] = m->keys[i];");
+            self.w.line("m->values[kept] = m->values[i];");
+            if keep_hash {
+                self.w.line("m->hashes[kept] = m->hashes[i];");
+            }
+            self.w.close();
+            self.w.line("kept++;");
             self.w.close();
             self.w.close();
-            self.w
-                .line("memset(m->slots, 0, (size_t)(m->mask + 1) * sizeof(uint32_t));");
+            self.w.line("vela__rt__map_alive_fill(m->alive, kept, (m->cap + 63) >> 6);");
+            self.w.line("memset(m->ctrl, 0, (size_t)(m->mask + 1));");
             self.w.close();
             self.w.line("m->used = kept;");
             self.w.open("for (int64_t i = 0; i < kept; i++)");
-            self.w
-                .line(&format!("{}(m, m->entries[i].hash, i);", name("map_place")));
+            self.w.line(&format!(
+                "{}(m, {}, i);",
+                name("map_place"),
+                hash_at("i")
+            ));
             self.w.close();
+            self.w.close();
+            self.w.open(&format!(
+                "VELA__RT__MAYBE_UNUSED static inline void {}({}* m, {} key, uint64_t h, {} value)",
+                name("map_insert_new"),
+                m,
+                k,
+                v
+            ));
+            self.w.open("if (m->used == m->cap)");
+            self.w.line(&format!("{}(m);", name("map_remake")));
+            self.w.close();
+            self.w.line("int64_t idx = m->used;");
+            self.w.line("m->keys[idx] = key;");
+            self.w.line("m->values[idx] = value;");
+            if keep_hash {
+                self.w.line("m->hashes[idx] = h;");
+            }
+            self.w.line("m->alive[idx >> 6] |= UINT64_C(1) << (idx & 63);");
+            self.w.line(&format!("{}(m, h, idx);", name("map_place")));
+            self.w.line("m->used = idx + 1;");
+            self.w.line("m->live++;");
             self.w.close();
             self.w.open(&format!(
                 "VELA__RT__MAYBE_UNUSED static inline void {}({}* m, {} key, {} value)",
@@ -1942,20 +2083,10 @@ impl Generator {
             self.w
                 .line(&format!("int64_t s = {}(m, key, h);", name("map_slot")));
             self.w.open("if (s >= 0)");
-            self.w.line("m->entries[m->slots[s] - 2].value = value;");
+            self.w.line("m->values[m->slots[s]] = value;");
             self.w.line("return;");
             self.w.close();
-            self.w.open("if (m->used == m->cap)");
-            self.w.line(&format!("{}(m);", name("map_remake")));
-            self.w.close();
-            self.w.line(&format!(
-                "m->entries[m->used] = ({}){{ .hash = h, .key = key, .value = value }};",
-                e
-            ));
-            self.w
-                .line(&format!("{}(m, h, m->used);", name("map_place")));
-            self.w.line("m->used++;");
-            self.w.line("m->live++;");
+            self.w.line(&format!("{}(m, key, h, value);", name("map_insert_new")));
             self.w.close();
             self.w.open(&format!(
                 "VELA__RT__MAYBE_UNUSED static inline {}* {}({}* m, {} key, const char* at)",
@@ -1972,7 +2103,7 @@ impl Generator {
             self.w.open("if (s < 0)");
             self.w.line("vela__rt__no_key(at);");
             self.w.close();
-            self.w.line("return &m->entries[m->slots[s] - 2].value;");
+            self.w.line("return &m->values[m->slots[s]];");
             self.w.close();
             self.w.open(&format!(
                 "VELA__RT__MAYBE_UNUSED static inline {} {}(const {}* m, {} key)",
@@ -1989,10 +2120,7 @@ impl Generator {
             self.w.open("if (s < 0)");
             self.w.line(&format!("return {};", none));
             self.w.close();
-            self.w.line(&format!(
-                "return {};",
-                some("m->entries[m->slots[s] - 2].value")
-            ));
+            self.w.line(&format!("return {};", some("m->values[m->slots[s]]")));
             self.w.close();
             self.w.open(&format!(
                 "VELA__RT__MAYBE_UNUSED static inline {} {}({}* m, {} key)",
@@ -2009,12 +2137,11 @@ impl Generator {
             self.w.open("if (s < 0)");
             self.w.line(&format!("return {};", none));
             self.w.close();
-            self.w
-                .line(&format!("{}* entry = &m->entries[m->slots[s] - 2];", e));
-            self.w.line("entry->hash = 0;");
-            self.w.line("m->slots[s] = 1;");
+            self.w.line("uint32_t idx = m->slots[s];");
+            self.w.line("m->alive[idx >> 6] &= ~(UINT64_C(1) << (idx & 63));");
+            self.w.line("m->ctrl[s] = 1;");
             self.w.line("m->live--;");
-            self.w.line(&format!("return {};", some("entry->value")));
+            self.w.line(&format!("return {};", some("m->values[idx]")));
             self.w.close();
             self.w.open(&format!(
                 "VELA__RT__MAYBE_UNUSED static inline bool {}(const {}* m, {} key)",
@@ -2030,7 +2157,7 @@ impl Generator {
             self.w.close();
             self.w.open(&format!("VELA__RT__MAYBE_UNUSED static inline {0}* {1}(vela__rt__region* r, int64_t n, {2} const* keys, {3} const* values)", m, name("map_of"), k, v));
             self.w
-                .line(&format!("{}* m = {}(r, n * 2);", m, name("map_new")));
+                .line(&format!("{}* m = {}(r, n);", m, name("map_new")));
             self.w.open("for (int64_t i = 0; i < n; i++)");
             self.w
                 .line(&format!("{}(m, keys[i], values[i]);", name("map_set")));
@@ -2038,8 +2165,8 @@ impl Generator {
             self.w.line("return m;");
             self.w.close();
             for (what, ty, member) in [
-                ("map_keys", &**key, "key"),
-                ("map_values", &**value, "value"),
+                ("map_keys", &**key, "keys"),
+                ("map_values", &**value, "values"),
             ] {
                 let slice = c_type(&Type::Slice(Box::new(ty.clone()), None));
                 let item = c_type(ty);
@@ -2055,12 +2182,12 @@ impl Generator {
                     slice
                 ));
                 self.w.close();
-                self.w.line(&format!("{0}* items = vela__rt__region_items(r, m->live, sizeof({0}), _Alignof({0}), \"a map's {1}s\");", item, member));
+                self.w.line(&format!("{0}* items = vela__rt__region_items(r, m->live, sizeof({0}), _Alignof({0}), \"a map's {1}\");", item, member));
                 self.w.line("int64_t n = 0;");
                 self.w.open("for (int64_t i = 0; i < m->used; i++)");
-                self.w.open("if (m->entries[i].hash != 0)");
+                self.w.open("if ((m->alive[i >> 6] & (UINT64_C(1) << (i & 63))) != 0)");
                 self.w
-                    .line(&format!("items[n++] = m->entries[i].{};", member));
+                    .line(&format!("items[n++] = m->{}[i];", member));
                 self.w.close();
                 self.w.close();
                 self.w.line(&format!(
@@ -2098,61 +2225,96 @@ impl Generator {
         let Type::Map(key, value, _) = &ty else {
             return Err(Error::internal_at(items.span, "each over no map"));
         };
-        let (walked, entries, count, index) = (
+        let need_keys = !matches!(only, Some(MapOp::Values)) && name != DISCARD;
+        let need_values = matches!(only, Some(MapOp::Values)) && name != DISCARD
+            || second.is_some_and(|s| s != DISCARD);
+        let (walked, keys_var, values_var, alive_var, count, index) = (
             self.fresh_temp("map"),
-            self.fresh_temp("entries"),
+            self.fresh_temp("keys"),
+            self.fresh_temp("values"),
+            self.fresh_temp("alive"),
             self.fresh_temp("count"),
             self.fresh_temp("index"),
         );
+        let guard_iter = !live && map_iter_may_mutate(body);
         self.w.open("");
-        let (entries_now, count_now) = if live {
+        let (keys_now, values_now, alive_now, count_now) = if live {
             let address = self.gen_address(map)?;
             self.w
                 .line(&format!("{} const* {} = {};", c_type(&ty), walked, address));
             (
-                format!("(*{})->entries", walked),
+                format!("(*{})->keys", walked),
+                format!("(*{})->values", walked),
+                format!("(*{})->alive", walked),
                 format!("(*{})->used", walked),
             )
         } else {
-            let value = self.gen_expr(map)?;
-            self.w.line(&format!(
-                "{}* {} = ({})->entries;",
-                map_entry(&ty),
-                entries,
-                value
-            ));
+            let value_c = self.gen_expr(map)?;
             self.w
-                .line(&format!("int64_t {} = ({})->used;", count, value));
-            (entries.clone(), count.clone())
+                .line(&format!("{} {} = {};", c_type(&ty), walked, value_c));
+            if guard_iter {
+                self.w.line(&format!("{}->iter_depth++;", walked));
+                self.enter_block();
+                if let Some(cleanups) = self.safe_cleanups.last_mut() {
+                    cleanups.push(SafeCleanup::MapIter(walked.clone()));
+                }
+            }
+            if need_keys {
+                self.w.line(&format!(
+                    "{}* {} = ({})->keys;",
+                    c_type(key),
+                    keys_var,
+                    walked
+                ));
+            }
+            if need_values {
+                self.w.line(&format!(
+                    "{}* {} = ({})->values;",
+                    c_type(value),
+                    values_var,
+                    walked
+                ));
+            }
+            self.w
+                .line(&format!("uint64_t* {} = ({})->alive;", alive_var, walked));
+            self.w
+                .line(&format!("int64_t {} = ({})->used;", count, walked));
+            (
+                keys_var.clone(),
+                values_var.clone(),
+                alive_var.clone(),
+                count.clone(),
+            )
         };
         self.enter_loop(named, finally.is_some());
         self.w.open(&format!(
             "for (int64_t {0} = 0; {0} < {1}; {0}++)",
             index, count_now
         ));
-        self.w
-            .open(&format!("if ({}[{}].hash != 0)", entries_now, index));
-        let (first, first_ty, member) = match only {
-            Some(MapOp::Values) => (name, &**value, "value"),
-            _ => (name, &**key, "key"),
+        self.w.open(&format!(
+            "if (({0}[{1} >> 6] & (UINT64_C(1) << ({1} & 63))) != 0)",
+            alive_now, index
+        ));
+        let (first, first_ty, first_arr) = match only {
+            Some(MapOp::Values) => (name, &**value, &values_now),
+            _ => (name, &**key, &keys_now),
         };
         if first != DISCARD {
             self.w.line(&format!(
-                "{} {} = {}[{}].{};",
+                "{} {} = {}[{}];",
                 c_type(first_ty),
                 c_ident(first),
-                entries_now,
-                index,
-                member
+                first_arr,
+                index
             ));
             self.use_if_unread(first, body);
         }
         if let Some(second) = second.filter(|second| *second != DISCARD) {
             self.w.line(&format!(
-                "{} {} = {}[{}].value;",
+                "{} {} = {}[{}];",
                 c_type(value),
                 c_ident(second),
-                entries_now,
+                values_now,
                 index
             ));
             self.use_if_unread(second, body);
@@ -2163,6 +2325,9 @@ impl Generator {
         self.w.close();
         self.finish_loop(finally)?;
         self.leave_loop();
+        if guard_iter {
+            self.leave_block(&[]);
+        }
         self.w.close();
         Ok(())
     }
@@ -2750,11 +2915,11 @@ impl Generator {
                     self.w.line("return false;");
                     self.w.close();
                     self.w.open("for (int64_t i = 0; i < m->used; i++)");
-                    self.w.open("if (m->entries[i].hash == 0)");
+                    self.w.open("if ((m->alive[i >> 6] & (UINT64_C(1) << (i & 63))) == 0)");
                     self.w.line("continue;");
                     self.w.close();
                     self.w.line(&format!(
-                        "{} found = {}(n, m->entries[i].key);",
+                        "{} found = {}(n, m->keys[i]);",
                         c_type(&Type::Maybe(value.clone())),
                         item_helper("lookup", ty)
                     ));
@@ -2763,7 +2928,7 @@ impl Generator {
                     } else {
                         ("!found.has", "found.value")
                     };
-                    let test = self.compare_item("similar", value, "m->entries[i].value", found);
+                    let test = self.compare_item("similar", value, "m->values[i]", found);
                     self.w.open(&format!("if ({} || !({}))", missing, test));
                     self.w.line("return false;");
                     self.w.close();
@@ -3110,27 +3275,81 @@ impl Generator {
 
     fn gen_fix_table(&mut self, ty: &Type) {
         let Type::Map(key, value, _) = ty else { return };
-        let (header, entry) = (compound_name(ty), map_entry(ty));
+        let (header, keep_hash) = (compound_name(ty), !is_scalar_map_key(key));
+        let (k, v) = (c_type(key), c_type(value));
         self.w.open(&format!(
             "static void {}(vela__rt__copy* c, void* at)",
             copy_helper("fixtable", ty)
         ));
         self.w.line(&format!("{}* m = at;", header));
+        self.w.line("int64_t slot_cap = (int64_t)(m->mask + 1);");
+        self.w.line("int64_t alive_words = (m->cap + 63) >> 6;");
+        self.w.line(&format!(
+            "{0}* keys = vela__rt__map_alloc(c->r, m->cap, sizeof({0}), _Alignof({0}), false);",
+            k
+        ));
+        self.w.line(&format!(
+            "{0}* values = vela__rt__map_alloc(c->r, m->cap, sizeof({0}), _Alignof({0}), false);",
+            v
+        ));
+        if keep_hash {
+            self.w.line(
+                "uint64_t* hashes = vela__rt__map_alloc(c->r, m->cap, sizeof(uint64_t), _Alignof(uint64_t), false);",
+            );
+        }
+        self.w.line(
+            "uint64_t* alive = vela__rt__map_alloc(c->r, alive_words, sizeof(uint64_t), _Alignof(uint64_t), false);",
+        );
+        self.w.line(
+            "uint8_t* ctrl = vela__rt__map_alloc(c->r, slot_cap, sizeof(uint8_t), _Alignof(uint8_t), false);",
+        );
+        self.w.line(
+            "uint32_t* slots = vela__rt__map_alloc(c->r, slot_cap, sizeof(uint32_t), _Alignof(uint32_t), false);",
+        );
+        self.w.open("if (m->used > 0)");
+        self.w.line(&format!(
+            "memcpy(keys, m->keys, (size_t)m->used * sizeof({}));",
+            k
+        ));
+        self.w.line(&format!(
+            "memcpy(values, m->values, (size_t)m->used * sizeof({}));",
+            v
+        ));
+        if keep_hash {
+            self.w.line("memcpy(hashes, m->hashes, (size_t)m->used * sizeof(uint64_t));");
+        }
+        self.w.close();
+        self.w.open("if (alive_words > 0)");
+        self.w.line("memcpy(alive, m->alive, (size_t)alive_words * sizeof(uint64_t));");
+        self.w.close();
+        self.w.line("memcpy(ctrl, m->ctrl, (size_t)slot_cap * sizeof(uint8_t));");
+        self.w.line("memcpy(slots, m->slots, (size_t)slot_cap * sizeof(uint32_t));");
         self.w.line("m->region = c->r;");
-        self.w.line(&format!("m->entries = vela__rt__copy_items(c, m->entries, m->used, sizeof({0}), _Alignof({0}));", entry));
-        self.w.line("m->slots = vela__rt__copy_items(c, m->slots, (int64_t)(m->mask + 1), sizeof(uint32_t), _Alignof(uint32_t));");
-        self.w.line("m->cap = m->used;");
-        let fixes: Vec<(&str, String)> = [("key", &**key), ("value", &**value)]
+        self.w.line("m->keys = keys;");
+        self.w.line("m->values = values;");
+        if keep_hash {
+            self.w.line("m->hashes = hashes;");
+        }
+        self.w.line("m->alive = alive;");
+        self.w.line("m->ctrl = ctrl;");
+        self.w.line("m->slots = slots;");
+        self.w.line("m->iter_depth = 0;");
+        self.w.open("if (c->r->fixed_cap == 0)");
+        self.w.line(&format!(
+            "vela__rt__region_add_closer(c->r, (int64_t)(uintptr_t)m, {});",
+            item_helper("map_free", ty)
+        ));
+        self.w.close();
+        let fixes: Vec<(&str, String)> = [("keys", &**key), ("values", &**value)]
             .into_iter()
             .filter(|(_, ty)| self.needs_fix(&fix_type(ty)))
             .map(|(member, ty)| (member, copy_helper("fix", &fix_type(ty))))
             .collect();
         if !fixes.is_empty() {
             self.w.open("for (int64_t i = 0; i < m->used; i++)");
-            self.w.open("if (m->entries[i].hash != 0)");
+            self.w.open("if ((m->alive[i >> 6] & (UINT64_C(1) << (i & 63))) != 0)");
             for (member, fix) in fixes {
-                self.w
-                    .line(&format!("{}(c, &m->entries[i].{});", fix, member));
+                self.w.line(&format!("{}(c, &m->{}[i]);", fix, member));
             }
             self.w.close();
             self.w.close();
@@ -3957,16 +4176,16 @@ impl Generator {
                 self.w.line("VELA__RT__PUT(w, \"[\");");
                 self.w.line("bool first = true;");
                 self.w.open("for (int64_t i = 0; i < v->used; i++)");
-                self.w.open("if (v->entries[i].hash == 0)");
+                self.w.open("if ((v->alive[i >> 6] & (UINT64_C(1) << (i & 63))) == 0)");
                 self.w.line("continue;");
                 self.w.close();
                 self.w.open("if (!first)");
                 self.w.line("VELA__RT__PUT(w, \", \");");
                 self.w.close();
                 self.w.line("first = false;");
-                self.w.line(&self.put_item(key, "v->entries[i].key"));
+                self.w.line(&self.put_item(key, "v->keys[i]"));
                 self.w.line("VELA__RT__PUT(w, \": \");");
-                self.w.line(&self.put_item(value, "v->entries[i].value"));
+                self.w.line(&self.put_item(value, "v->values[i]"));
                 self.w.close();
                 self.w.line("VELA__RT__PUT(w, \"]\");");
             }
@@ -4187,7 +4406,7 @@ impl Generator {
                 self.w.line("VELA__RT__PUT(w, \"{\");");
                 self.w.line("bool first = true;");
                 self.w.open("for (int64_t i = 0; i < v->used; i++)");
-                self.w.open("if (v->entries[i].hash == 0)");
+                self.w.open("if ((v->alive[i >> 6] & (UINT64_C(1) << (i & 63))) == 0)");
                 self.w.line("continue;");
                 self.w.close();
                 self.w.open("if (!first)");
@@ -4195,16 +4414,16 @@ impl Generator {
                 self.w.close();
                 self.w.line("first = false;");
                 if matches!(&**key, Type::Text(_)) {
-                    self.w.line("vela__rt__put_json_text(w, v->entries[i].key);");
+                    self.w.line("vela__rt__put_json_text(w, v->keys[i]);");
                 } else if matches!(&**key, Type::Char) {
-                    self.w.line("vela__rt__put_json_char(w, v->entries[i].key);");
+                    self.w.line("vela__rt__put_json_char(w, v->keys[i]);");
                 } else {
                     self.w.line("VELA__RT__PUT(w, \"\\\"\");");
-                    self.w.line(&self.put_item(key, "v->entries[i].key"));
+                    self.w.line(&self.put_item(key, "v->keys[i]"));
                     self.w.line("VELA__RT__PUT(w, \"\\\"\");");
                 }
                 self.w.line("VELA__RT__PUT(w, \":\");");
-                self.w.line(&self.put_json_item(value, "v->entries[i].value"));
+                self.w.line(&self.put_json_item(value, "v->values[i]"));
                 self.w.close();
                 self.w.line("VELA__RT__PUT(w, \"}\");");
             }
@@ -5123,6 +5342,9 @@ impl Generator {
                 self.w
                     .line(&format!("vela__rt__safeblock_leave_2({}, {});", lk1, lk2));
             }
+            SafeCleanup::MapIter(map) => {
+                self.w.line(&format!("{}->iter_depth--;", map));
+            }
         }
     }
 
@@ -5634,6 +5856,82 @@ impl Generator {
                     self.replaced = None;
                     self.w.line(&format!("*{} = {};", pointer, value?));
                     self.gen_mutation_trigger(lhs)?;
+                } else if let ([Target::Place(lhs)], [rhs]) =
+                    (targets.as_slice(), values.as_slice())
+                    && let ExprKind::Index(map, key) = &lhs.kind
+                    && let Some(map_ty @ Type::Map(key_ty, val_ty, _)) = &map.ty
+                    && is_pure_map_expr(map)
+                    && is_pure_map_expr(key)
+                    && let Some(plan_b) = find_rmw_plan_b(rhs, map, key)
+                    && is_safe_rmw_expr(rhs, plan_b)
+                {
+                    // Fuse `m[k] = ... m[#k] { default } ...` into a single hash/probe lookup.
+                    let map_base = map_ty.without_regions();
+                    let map_c = self.gen_expr(map)?;
+                    let key_c = self.gen_expr(key)?;
+                    let m_tmp = self.fresh_temp("rmw_map");
+                    let k_tmp = self.fresh_temp("rmw_key");
+                    let h_tmp = self.fresh_temp("rmw_h");
+                    let s_tmp = self.fresh_temp("rmw_slot");
+                    let idx_tmp = self.fresh_temp("rmw_idx");
+                    let def_tmp = self.fresh_temp("rmw_def");
+                    let val_tmp = self.fresh_temp("rmw_val");
+                    let (body_stmts, body_ty) = {
+                        let pb = unsafe { &*plan_b };
+                        let ExprKind::PlanB { body, .. } = &pb.kind else {
+                            return Err(Error::internal_at(
+                                stmt.span,
+                                "fused map RMW lost its PlanB node",
+                            ));
+                        };
+                        (body, pb.ty()?.clone())
+                    };
+                    self.w.open("");
+                    self.w
+                        .line(&format!("{} {} = {};", c_type(map_ty), m_tmp, map_c));
+                    self.w
+                        .line(&format!("{} {} = {};", c_type(key_ty), k_tmp, key_c));
+                    self.w.line(&format!(
+                        "uint64_t {} = vela__rt__kept_hash(vela__hash__{}({}));",
+                        h_tmp,
+                        type_word(key_ty),
+                        k_tmp
+                    ));
+                    self.w.line(&format!(
+                        "int64_t {} = {}({}, {}, {});",
+                        s_tmp,
+                        item_helper("map_slot", &map_base),
+                        m_tmp,
+                        k_tmp,
+                        h_tmp
+                    ));
+                    self.w.open(&format!("if ({} >= 0)", s_tmp));
+                    self.w
+                        .line(&format!("uint32_t {} = {}->slots[{}];", idx_tmp, m_tmp, s_tmp));
+                    self.replaced = Some((plan_b, format!("{}->values[{}]", m_tmp, idx_tmp)));
+                    let hit_val = self.gen_expr(rhs);
+                    self.replaced = None;
+                    self.w
+                        .line(&format!("{}->values[{}] = {};", m_tmp, idx_tmp, hit_val?));
+                    self.w.reopen("else");
+                    self.w
+                        .line(&format!("{} {} = {{ 0 }};", c_type(&body_ty), def_tmp));
+                    self.gen_value_block(body_stmts, &def_tmp)?;
+                    self.replaced = Some((plan_b, def_tmp));
+                    let miss_val = self.gen_expr(rhs);
+                    self.replaced = None;
+                    self.w
+                        .line(&format!("{} {} = {};", c_type(val_ty), val_tmp, miss_val?));
+                    self.w.line(&format!(
+                        "{}({}, {}, {}, {});",
+                        item_helper("map_insert_new", &map_base),
+                        m_tmp,
+                        k_tmp,
+                        h_tmp,
+                        val_tmp
+                    ));
+                    self.w.close();
+                    self.w.close();
                 } else if let ([Target::Place(lhs)], [rhs]) =
                     (targets.as_slice(), values.as_slice())
                     && let ExprKind::Index(map, key) = &lhs.kind
@@ -14353,8 +14651,203 @@ fn compound_name(ty: &Type) -> String {
     }
 }
 
-fn map_entry(ty: &Type) -> String {
-    format!("vela__entry__{}", type_word(ty))
+fn is_scalar_map_key(ty: &Type) -> bool {
+    matches!(
+        ty,
+        Type::Int
+            | Type::Int8
+            | Type::Int16
+            | Type::Int32
+            | Type::Unit
+            | Type::Uint16
+            | Type::Uint32
+            | Type::Uint64
+            | Type::Char
+            | Type::Bool
+            | Type::Ptr(..)
+    )
+}
+
+fn is_pure_map_expr(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::IntLit(_)
+        | ExprKind::FloatLit(_)
+        | ExprKind::CharLit(_)
+        | ExprKind::BoolLit(_)
+        | ExprKind::TextLit(_)
+        | ExprKind::NoneLit
+        | ExprKind::Var(_)
+        | ExprKind::Shared { .. } => true,
+        ExprKind::Field(base, _) | ExprKind::Deref(base) | ExprKind::Unary(_, base)
+        | ExprKind::Widen(base) => is_pure_map_expr(base),
+        ExprKind::Binary(_, a, b) => is_pure_map_expr(a) && is_pure_map_expr(b),
+        _ => false,
+    }
+}
+
+fn same_pure_expr(a: &Expr, b: &Expr) -> bool {
+    match (&a.kind, &b.kind) {
+        (ExprKind::IntLit(x), ExprKind::IntLit(y)) => x == y,
+        (ExprKind::CharLit(x), ExprKind::CharLit(y)) => x == y,
+        (ExprKind::BoolLit(x), ExprKind::BoolLit(y)) => x == y,
+        (ExprKind::TextLit(x), ExprKind::TextLit(y)) => x == y,
+        (ExprKind::Var(x), ExprKind::Var(y)) => x == y,
+        (
+            ExprKind::Shared { shape: s1, field: f1 },
+            ExprKind::Shared { shape: s2, field: f2 },
+        ) => s1 == s2 && f1 == f2,
+        (ExprKind::Field(b1, f1), ExprKind::Field(b2, f2)) => f1 == f2 && same_pure_expr(b1, b2),
+        (ExprKind::Deref(x), ExprKind::Deref(y)) | (ExprKind::Widen(x), ExprKind::Widen(y)) => {
+            same_pure_expr(x, y)
+        }
+        (ExprKind::Unary(op1, x), ExprKind::Unary(op2, y)) => op1 == op2 && same_pure_expr(x, y),
+        (ExprKind::Binary(op1, l1, r1), ExprKind::Binary(op2, l2, r2)) => {
+            op1 == op2 && same_pure_expr(l1, l2) && same_pure_expr(r1, r2)
+        }
+        _ => false,
+    }
+}
+
+fn is_pure_plan_b_body(body: &[Stmt]) -> bool {
+    match body {
+        [stmt] => match &stmt.kind {
+            StmtKind::Expr(e) => is_pure_map_expr(e),
+            StmtKind::Send(values) => matches!(values.as_slice(), [e] if is_pure_map_expr(e)),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+fn find_rmw_plan_b(rhs: &Expr, map: &Expr, key: &Expr) -> Option<*const Expr> {
+    match &rhs.kind {
+        ExprKind::PlanB {
+            value,
+            error: None,
+            body,
+        } => {
+            if let ExprKind::Lookup(lmap, lkey) = &value.kind
+                && same_pure_expr(lmap, map)
+                && same_pure_expr(lkey, key)
+                && is_pure_plan_b_body(body)
+            {
+                Some(rhs as *const Expr)
+            } else {
+                None
+            }
+        }
+        ExprKind::Unary(_, inner) | ExprKind::Widen(inner) => find_rmw_plan_b(inner, map, key),
+        ExprKind::Binary(_, l, r) => match (find_rmw_plan_b(l, map, key), find_rmw_plan_b(r, map, key)) {
+            (Some(found), None) | (None, Some(found)) => Some(found),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn is_safe_rmw_expr(e: &Expr, plan_b: *const Expr) -> bool {
+    if std::ptr::eq(e, plan_b) {
+        return true;
+    }
+    match &e.kind {
+        ExprKind::IntLit(_)
+        | ExprKind::FloatLit(_)
+        | ExprKind::CharLit(_)
+        | ExprKind::BoolLit(_)
+        | ExprKind::TextLit(_)
+        | ExprKind::NoneLit
+        | ExprKind::Var(_)
+        | ExprKind::Shared { .. } => true,
+        ExprKind::Unary(_, inner) | ExprKind::Widen(inner) => is_safe_rmw_expr(inner, plan_b),
+        ExprKind::Binary(_, l, r) => is_safe_rmw_expr(l, plan_b) && is_safe_rmw_expr(r, plan_b),
+        _ => false,
+    }
+}
+
+fn map_iter_may_mutate(body: &[Stmt]) -> bool {
+    body.iter().any(stmt_may_mutate_map)
+}
+
+fn stmt_may_mutate_map(stmt: &Stmt) -> bool {
+    match &stmt.kind {
+        StmtKind::Assign(targets, values) => {
+            targets.iter().any(|t| matches!(t, Target::Place(p) if matches!(p.kind, ExprKind::Index(..))))
+                || values.iter().any(expr_may_mutate_map)
+        }
+        StmtKind::Step { target, value, .. } => {
+            matches!(target.kind, ExprKind::Index(..))
+                || expr_may_mutate_map(target)
+                || expr_may_mutate_map(value)
+        }
+        StmtKind::Expr(e) => expr_may_mutate_map(e),
+        StmtKind::Send(values) | StmtKind::SetResults(_, values) => {
+            values.iter().any(expr_may_mutate_map)
+        }
+        StmtKind::Binding { init, .. } => init.iter().any(expr_may_mutate_map),
+        StmtKind::Block(body) => map_iter_may_mutate(body),
+        StmtKind::When(arms, else_b) => {
+            arms.iter().any(|arm| {
+                expr_may_mutate_map(&arm.cond.value) || map_iter_may_mutate(&arm.body)
+            }) || else_b.as_deref().is_some_and(map_iter_may_mutate)
+        }
+        StmtKind::Match(subj, cases) => {
+            expr_may_mutate_map(subj)
+                || cases.iter().any(|c| map_iter_may_mutate(&c.body))
+        }
+        StmtKind::Select(_) => true,
+        StmtKind::Loop(cond, body, finally) => {
+            cond.parts().any(|c| expr_may_mutate_map(&c.value))
+                || map_iter_may_mutate(body)
+                || finally.as_deref().is_some_and(map_iter_may_mutate)
+        }
+        StmtKind::Parted(parted) => {
+            map_iter_may_mutate(&parted.start)
+                || parted
+                    .cond
+                    .as_ref()
+                    .is_some_and(|c| c.parts().any(|p| expr_may_mutate_map(&p.value)))
+                || map_iter_may_mutate(&parted.step)
+                || map_iter_may_mutate(&parted.body)
+                || parted.finally.as_deref().is_some_and(map_iter_may_mutate)
+        }
+        StmtKind::Each(_, _, src, body, finally) => {
+            expr_may_mutate_map(src)
+                || map_iter_may_mutate(body)
+                || finally.as_deref().is_some_and(map_iter_may_mutate)
+        }
+        StmtKind::Named(_, inner) => stmt_may_mutate_map(inner),
+        StmtKind::Assert { condition, message, .. } => {
+            expr_may_mutate_map(condition) || message.as_ref().is_some_and(expr_may_mutate_map)
+        }
+        _ => false,
+    }
+}
+
+fn expr_may_mutate_map(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Call { .. }
+        | ExprKind::Invoke { .. }
+        | ExprKind::MethodCall { .. }
+        | ExprKind::Edit { .. }
+        | ExprKind::Choice(_)
+        | ExprKind::LoopValue(_)
+        | ExprKind::SafeBlock(_) => true,
+        ExprKind::Field(a, _)
+        | ExprKind::Deref(a)
+        | ExprKind::Ref(a)
+        | ExprKind::Unary(_, a)
+        | ExprKind::Wrap(a)
+        | ExprKind::Widen(a)
+        | ExprKind::Try(a) => expr_may_mutate_map(a),
+        ExprKind::Index(a, b)
+        | ExprKind::Lookup(a, b)
+        | ExprKind::Binary(_, a, b) => expr_may_mutate_map(a) || expr_may_mutate_map(b),
+        ExprKind::PlanB { value, body, .. } => {
+            expr_may_mutate_map(value) || map_iter_may_mutate(body)
+        }
+        ExprKind::Array(xs) | ExprKind::Tuple(xs) => xs.iter().any(expr_may_mutate_map),
+        _ => false,
+    }
 }
 
 fn item_type(ty: &Type) -> &Type {
