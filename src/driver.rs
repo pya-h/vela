@@ -540,6 +540,18 @@ fn same_file(a: &Path, b: &Path) -> bool {
     }
 }
 
+fn compiler_supports_gc_sections(program: &str) -> bool {
+    if !cfg!(any(target_os = "linux", target_os = "macos")) {
+        return false;
+    }
+    let name = Path::new(program)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or(program)
+        .to_ascii_lowercase();
+    !matches!(name.as_str(), "tcc" | "cl" | "cl.exe")
+}
+
 fn compile_c(
     c_code: &str,
     input: &Path,
@@ -569,10 +581,18 @@ fn compile_c(
     } else {
         output.to_path_buf()
     };
-    let result = Command::new(program)
-        .arg("-std=c11")
-        .arg("-O2")
-        // After `-O2` so user flags in `CC` override defaults.
+    let mut cmd = Command::new(program);
+    cmd.arg("-std=c11").arg("-O2");
+    if compiler_supports_gc_sections(program) {
+        cmd.arg("-ffunction-sections").arg("-fdata-sections");
+        if cfg!(target_os = "macos") {
+            cmd.arg("-Wl,-dead_strip");
+        } else if cfg!(target_os = "linux") {
+            cmd.arg("-Wl,--gc-sections");
+        }
+    }
+    let result = cmd
+        // After defaults so user flags in `CC` override them.
         .args(words)
         .arg("-I")
         .arg(&build_dir.path)

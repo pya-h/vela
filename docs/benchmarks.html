@@ -1522,7 +1522,7 @@
     </p>
     <div class="meta-pills">
       <span class="pill green">Verified via --emit-c &amp; runtime/vela_rt.h</span>
-      <span class="pill blue">10 Workloads &times; 5 Languages (7 runs, 2 warmups &bull; Jan 2, 2027 &bull; Wave 3 &bull; load 1.61 &bull; performance)</span>
+      <span class="pill blue">10 Workloads &times; 5 Languages (7 runs, 2 warmups &bull; Jan 2, 2027 &bull; Wave 4 &bull; load 1.27 &bull; performance)</span>
       <span class="pill">gcc -O3 -march=native &bull; rustc opt-3 LTO &bull; Go 1.26 &bull; Zig ReleaseFast</span>
     </div>
   </header>
@@ -1541,32 +1541,32 @@
     <section id="summary">
       <h2><span class="sec-num">1</span>Executive Summary from Vela's Perspective</h2>
       <p>
-        Vela compiles readable, region-checked source code to standard ISO C11 built with <code>gcc -O3 -march=native -s</code>. Carrying <strong>zero garbage collector</strong> and <strong>zero heavy VM runtime</strong>, Vela ranks <strong>#1 outright in 3 of 10 workloads</strong> &mdash; Binary Trees (<strong>82.0 ms</strong>, 3.92x Go), Hash Map (<strong>63.5 ms</strong>, <strong>5.9 MB</strong> RSS #1, <strong>172.8 ms</strong> build), and SafeBlocks (<strong>5.9 ms</strong>, beats Rust 6.1 ms, C/Zig/Go, <strong>1.6 MB</strong> RSS) &mdash; plus <strong>#2</strong> on Mandelbrot (<strong>173.4 ms</strong>, beats Zig/Rust/Go, <strong>1.6 MB</strong> RSS) and Token Ring (<strong>31.3 ms</strong>, 7.96x C), and <strong>#3</strong> on Matmul (<strong>150.0 ms</strong>, 1.59x Zig, 3.05x Go) in the Jan 2 Wave 3 capture (<code>load 1.61</code>, <code>performance</code> EPP) &mdash; documented in <a href="../benchmarks/RESULTS.html">benchmarks/RESULTS.html</a>. Wave 3 lifted HTTP web throughput to <strong>103,002 req/s</strong> (<strong>0.06 ms</strong> P95, <strong>1.83x Go</strong>, <strong>2.0 MB</strong> RSS, <strong>74.3 KB</strong> default <code>-O2</code> binary / <code>102.3 KB</code> <code>-O3</code>) and cut Hash Map compile time <strong>-19.0%</strong>. <em>Hover any highlighted <span class="opt-metric" style="cursor:default;"><span class="opt-chip">&Delta; OPT</span></span> metric to preview the old pre-optimization number, or click it to open a full comparison &amp; root-cause breakdown.</em>
+        Vela compiles readable, region-checked source code to standard ISO C11 built with <code>gcc -O3 -march=native -s</code>. Carrying <strong>zero garbage collector</strong> and <strong>zero heavy VM runtime</strong>, Vela ranks <strong>#1 outright in 2 of 10 workloads</strong> &mdash; Binary Trees (<strong>82.6 ms</strong>, 3.97x Go) and Hash Map (<strong>65.0 ms</strong>, <strong>5.9 MB</strong> RSS #1, <strong>166.2 ms</strong> build) &mdash; ties Rust's mean on SafeBlocks (<strong>6.1 ms</strong> median / <strong>6.0 ms</strong> mean, 1.48x C, <strong>1.6 MB</strong> RSS), and ranks <strong>#2</strong> on Mandelbrot (<strong>173.5 ms</strong>, beats Zig/Rust/Go, <strong>1.6 MB</strong> RSS #1) and Token Ring (<strong>28.5 ms</strong>, <strong>8.85x C</strong>, <strong>1.6 MB</strong> RSS), plus <strong>#3</strong> on Matmul (<strong>153.1 ms</strong>, 1.55x Zig, 2.95x Go) in the Jan 2 Wave 4 capture (<code>load 1.27</code>, <code>performance</code> EPP) &mdash; documented in <a href="../benchmarks/RESULTS.html">benchmarks/RESULTS.html</a>. Wave 4 lifted Token Ring <strong>-8.9%</strong> via <code>C5</code>, pushed HTTP web throughput to <strong>103,890 req/s</strong> (<strong>0.06 ms</strong> P95, <strong>1.87x Go</strong>, <strong>2.0 MB</strong> RSS), and shrank the web binary via <code>B4</code> to <strong>70.3 KB</strong> default <code>-O2</code> / <strong>94.3 KB</strong> <code>-O3</code>. <em>Hover any highlighted <span class="opt-metric" style="cursor:default;"><span class="opt-chip">&Delta; OPT</span></span> metric to preview the old pre-optimization number, or click it to open a full comparison &amp; root-cause breakdown.</em>
       </p>
 
       <div class="kpi-row">
         <div class="kpi-card" style="--bar-c: var(--vela-color);">
           <div class="kpi-label">Region Memory Speed</div>
-          <div class="kpi-val" style="color:var(--accent-3);">82.0 ms (3.92x vs Go)</div>
+          <div class="kpi-val" style="color:var(--accent-3);">82.6 ms (3.97x vs Go)</div>
           <div class="kpi-sub">Binary Trees #1 across all 5 languages (7.7 MB Peak RSS)</div>
         </div>
         <div class="kpi-card is-opt" tabindex="0" role="button" data-opt="06_hashmap" style="--bar-c: var(--accent-3);">
           <span class="kpi-opt-pill">&Delta; M1&ndash;M5</span>
           <div class="kpi-label">Order-Preserving Hash Map</div>
-          <div class="kpi-val" style="color:var(--accent-3);">63.5 ms / 5.9 MB (#1)</div>
-          <div class="kpi-sub">Beats C (66.5), Zig (70.2), Rust (72.4), Go (87.1); 173 ms build</div>
+          <div class="kpi-val" style="color:var(--accent-3);">65.0 ms / 5.9 MB (#1)</div>
+          <div class="kpi-sub">Beats C (65.7), Zig (67.1), Rust (69.6), Go (85.3); 166 ms build</div>
         </div>
         <div class="kpi-card is-opt" tabindex="0" role="button" data-opt="10_safeblock" style="--bar-c: var(--accent-3);">
           <span class="kpi-opt-pill">&Delta; S1&ndash;S3</span>
           <div class="kpi-label">SafeBlocks Futex RwLock</div>
-          <div class="kpi-val" style="color:var(--accent-3);">5.9 ms (#1 outright)</div>
-          <div class="kpi-sub">Beats Rust (6.1), C (8.9), Zig (9.1), Go (11.0); 1.6 MB RSS</div>
+          <div class="kpi-val" style="color:var(--accent-3);">6.1 ms (6.0 mean)</div>
+          <div class="kpi-sub">Ties Rust mean (6.0); 1.48x C (9.0), Zig (8.9), Go (10.9); 1.6 MB</div>
         </div>
         <div class="kpi-card is-opt" tabindex="0" role="button" data-opt="03_concurrency" style="--bar-c: var(--warn);">
-          <span class="kpi-opt-pill">&Delta; C1+C2</span>
+          <span class="kpi-opt-pill">&Delta; C1+C2+C5</span>
           <div class="kpi-label">Channels: Lock-Free Ring</div>
-          <div class="kpi-val" style="color:var(--warn);">31.3 ms (7.96x vs C)</div>
-          <div class="kpi-sub">#2 of 5 (Go 15.2 ms); beats Rust (228), C (249), Zig (264)</div>
+          <div class="kpi-val" style="color:var(--warn);">28.5 ms (8.85x vs C)</div>
+          <div class="kpi-sub">#2 of 5 (Go 16.1 ms); beats Rust (230), C (252), Zig (235); 1.6 MB</div>
         </div>
       </div>
 
@@ -1616,82 +1616,82 @@
             <tr>
               <td><strong>01 Mandelbrot</strong></td>
               <td>CPU &amp; Tight Scalar Loops</td>
-              <td class="win"><button type="button" class="opt-metric" data-opt="01_mandelbrot">173.4 ms (1.6 MB) <span class="opt-chip">&Delta; L4</span></button></td>
-              <td>C (160.9 ms) / Vela (173.4 ms)</td>
-              <td>182.2 ms (2.0 MB)</td>
-              <td><span class="badge-tag tag-win">1.08x (#2, Beats Zig/Rust/Go)</span></td>
+              <td class="win"><button type="button" class="opt-metric" data-opt="01_mandelbrot">173.5 ms (1.6 MB) <span class="opt-chip">&Delta; L4</span></button></td>
+              <td>C (163.1 ms) / Vela (173.5 ms)</td>
+              <td>181.2 ms (2.3 MB)</td>
+              <td><span class="badge-tag tag-win">1.06x (#2, Beats Zig/Rust/Go)</span></td>
             </tr>
             <tr>
               <td><strong>02 Binary Trees</strong></td>
               <td>Memory Lifecycles (depth 16)</td>
-              <td class="win">82.0 ms (7.7 MB)</td>
-              <td>Vela (82.0 ms) / C (232.9 ms)</td>
-              <td>321.5 ms (16.8 MB)</td>
-              <td><span class="badge-tag tag-win">1.00x Fastest (#1, 2.84x C)</span></td>
+              <td class="win">82.6 ms (7.7 MB)</td>
+              <td>Vela (82.6 ms) / C (237.1 ms)</td>
+              <td>327.8 ms (18.0 MB)</td>
+              <td><span class="badge-tag tag-win">1.00x Fastest (#1, 2.87x C)</span></td>
             </tr>
             <tr>
               <td><strong>05 Prime Sieve</strong></td>
               <td>Flat Memory Strides (30M)</td>
-              <td class="lag"><button type="button" class="opt-metric" data-opt="05_prime_sieve">126.2 ms (30.0 MB) <span class="opt-chip">&Delta; L2b+L4</span></button></td>
-              <td>C (100.5 ms) / Rust (102.2 ms)</td>
-              <td>106.8 ms (31.1 MB)</td>
-              <td><span class="badge-tag tag-warn">1.26x C (unchecked mark; DRAM)</span></td>
+              <td class="lag"><button type="button" class="opt-metric" data-opt="05_prime_sieve">126.3 ms (30.0 MB) <span class="opt-chip">&Delta; L2b+L4</span></button></td>
+              <td>Zig (99.3 ms) / C (103.5 ms)</td>
+              <td>112.6 ms (31.1 MB)</td>
+              <td><span class="badge-tag tag-warn">1.27x (unchecked mark; DRAM)</span></td>
             </tr>
             <tr>
               <td><strong>06 Hash Map</strong></td>
               <td>5M Inserts &amp; Lookups</td>
-              <td class="win"><button type="button" class="opt-metric" data-opt="06_hashmap">63.5 ms (5.9 MB) <span class="opt-chip">&Delta; M1&ndash;M5</span></button></td>
-              <td>Vela (63.5 ms) / C (66.5 ms)</td>
-              <td>87.1 ms (8.8 MB)</td>
+              <td class="win"><button type="button" class="opt-metric" data-opt="06_hashmap">65.0 ms (5.9 MB) <span class="opt-chip">&Delta; M1&ndash;M5</span></button></td>
+              <td>Vela (65.0 ms) / C (65.7 ms)</td>
+              <td>85.3 ms (8.7 MB)</td>
               <td><span class="badge-tag tag-win">1.00x (#1 speed &amp; #1 RSS)</span></td>
             </tr>
             <tr>
               <td><strong>07 Web Server</strong></td>
               <td>Concurrent HTTP/1.1 JSON</td>
-              <td class="mid"><button type="button" class="opt-metric" data-opt="07_web_server">103,002 req/s (2.0 MB, 74 KB -O2) <span class="opt-chip">&Delta; W1&ndash;W10</span></button></td>
-              <td>Zig (118,853) / Rust (118,652)</td>
-              <td>56,354 req/s (14.8 MB)</td>
-              <td><span class="badge-tag tag-info">1.15x (1.83x Go; 0.06 ms P95)</span></td>
+              <td class="mid"><button type="button" class="opt-metric" data-opt="07_web_server">103,890 req/s (2.0 MB, 70 KB -O2) <span class="opt-chip">&Delta; W1&ndash;W10+B4</span></button></td>
+              <td>Rust (115,995) / C (114,747)</td>
+              <td>55,531 req/s (14.7 MB)</td>
+              <td><span class="badge-tag tag-info">1.12x (1.87x Go; 0.06 ms P95)</span></td>
             </tr>
             <tr>
               <td><strong>04 Quicksort</strong></td>
               <td>Contiguous 2.5M <code>int</code> Slice</td>
-              <td class="mid"><button type="button" class="opt-metric" data-opt="04_quicksort">169.1 ms (20.5 MB) <span class="opt-chip">&Delta; L3+L4</span></button></td>
-              <td>Zig (144.0 ms) / Rust (146.1 ms)</td>
-              <td>170.8 ms (21.8 MB)</td>
+              <td class="mid"><button type="button" class="opt-metric" data-opt="04_quicksort">169.2 ms (20.5 MB) <span class="opt-chip">&Delta; L3+L4</span></button></td>
+              <td>Zig (144.4 ms) / Rust (146.0 ms)</td>
+              <td>174.6 ms (21.7 MB)</td>
               <td><span class="badge-tag tag-info">1.17x (Beats Go; 1.04x C)</span></td>
             </tr>
             <tr>
               <td><strong>08 N-Body Orbit</strong></td>
               <td>Double Vector Physics (5M)</td>
-              <td class="win"><button type="button" class="opt-metric" data-opt="08_nbody">164.1 ms (1.6 MB) <span class="opt-chip">&Delta; L1+L5</span></button></td>
-              <td>Zig (143.6 ms) / Rust (144.0 ms)</td>
-              <td>279.1 ms (2.1 MB)</td>
-              <td><span class="badge-tag tag-win">1.14x (1.70x faster than Go)</span></td>
+              <td class="win"><button type="button" class="opt-metric" data-opt="08_nbody">165.5 ms (1.6 MB) <span class="opt-chip">&Delta; L1+L5</span></button></td>
+              <td>Rust (141.0 ms) / Zig (143.8 ms)</td>
+              <td>280.9 ms (2.3 MB)</td>
+              <td><span class="badge-tag tag-win">1.17x (1.70x faster than Go)</span></td>
             </tr>
             <tr>
               <td><strong>09 Matmul (N=1000)</strong></td>
               <td>Cache Locality &amp; SIMD (1B ops)</td>
-              <td class="win"><button type="button" class="opt-metric" data-opt="09_matmul">150.0 ms (24.2 MB) <span class="opt-chip">&Delta; L2b+L3</span></button></td>
-              <td>C (135.5 ms) / Rust (147.5 ms)</td>
-              <td>457.8 ms (25.4 MB)</td>
-              <td><span class="badge-tag tag-win">1.11x (#3, 1.59x Zig, 3.05x Go)</span></td>
+              <td class="win"><button type="button" class="opt-metric" data-opt="09_matmul">153.1 ms (24.2 MB) <span class="opt-chip">&Delta; L2b+L3</span></button></td>
+              <td>C (136.9 ms) / Rust (146.5 ms)</td>
+              <td>452.0 ms (25.5 MB)</td>
+              <td><span class="badge-tag tag-win">1.12x (#3, 1.55x Zig, 2.95x Go)</span></td>
             </tr>
             <tr>
               <td><strong>03 Token Ring</strong></td>
               <td>100k Channel Hops (4 workers)</td>
-              <td class="win"><button type="button" class="opt-metric" data-opt="03_concurrency">31.3 ms (1.8 MB) <span class="opt-chip">&Delta; C1+C2</span></button></td>
-              <td>Go (15.2 ms) / Vela (31.3 ms)</td>
-              <td>15.2 ms (2.2 MB)</td>
-              <td><span class="badge-tag tag-win">2.05x (#2, 7.96x vs C)</span></td>
+              <td class="win"><button type="button" class="opt-metric" data-opt="03_concurrency">28.5 ms (1.6 MB) <span class="opt-chip">&Delta; C1+C2+C5</span></button></td>
+              <td>Go (16.1 ms) / Vela (28.5 ms)</td>
+              <td>16.1 ms (2.2 MB)</td>
+              <td><span class="badge-tag tag-win">1.77x (#2, 8.85x vs C)</span></td>
             </tr>
             <tr>
               <td><strong>10 Sharded Ledger</strong></td>
               <td>SafeBlocks Tier 2 R/W Locking (500k ops)</td>
-              <td class="win"><button type="button" class="opt-metric" data-opt="10_safeblock">5.9 ms (1.6 MB, 34.3 KB bin) <span class="opt-chip">&Delta; S1&ndash;S3</span></button></td>
-              <td>Vela (5.9 ms) / Rust (6.1 ms)</td>
-              <td>11.0 ms (2.2 MB, 1.54 MB bin)</td>
-              <td><span class="badge-tag tag-win">1.00x (#1 outright, 1.51x vs C)</span></td>
+              <td class="win"><button type="button" class="opt-metric" data-opt="10_safeblock">6.1 ms (1.6 MB, 34.3 KB bin) <span class="opt-chip">&Delta; S1&ndash;S3</span></button></td>
+              <td>Rust (6.0 ms) / Vela (6.1 ms)</td>
+              <td>10.9 ms (2.2 MB, 1.54 MB bin)</td>
+              <td><span class="badge-tag tag-win">1.01x (#2, ties mean, 1.48x C)</span></td>
             </tr>
           </tbody>
         </table>
@@ -1706,21 +1706,21 @@
           <h3>Power Points (Where Vela Shines)</h3>
           <ul>
             <li><strong>Zero-Pause Bulk Region Reclamation:</strong> On allocation-heavy workloads (<code>02_binary_trees</code>), Vela beats Go's GC by <strong>3.92x</strong>, Rust <code>Box</code> RAII by <strong>3.28x</strong>, Zig's arena by <strong>3.02x</strong>, and C <code>malloc</code>/<code>free</code> by <strong>2.84x</strong>, while recording the lowest Peak RSS (<code>7.7 MB</code>).</li>
-            <li><strong>#1 Hash Map in Speed <em>and</em> Peak RSS (<code>M1&ndash;M5</code> + <code>B3</code>):</strong> <code>06_hashmap</code> runs at <strong>63.5 ms / 5.9 MB RSS (#1 outright in both!)</strong> &mdash; beating C (<code>66.5 ms</code>, <code>19.4 MB</code>), Zig (<code>70.2 ms</code>, <code>8.3 MB</code>), Rust (<code>72.4 ms</code>, <code>8.7 MB</code>), and Go (<code>87.1 ms</code>, <code>8.8 MB</code>); <code>M5</code> single-block allocation also cut compile time <strong>-19.0%</strong> to <strong>172.8 ms</strong>.</li>
-            <li><strong>#1 Outright SafeBlocks via 8-Byte Futex RwLock (<code>S1&ndash;S3</code>):</strong> <code>10_safeblock</code> plunged from <code>34.4 ms</code> (#5) to <strong>5.9 ms</strong> (beating Rust <code>6.1 ms</code>!) &mdash; <strong>1.51x faster than C</strong> (<code>8.9 ms</code>), <strong>1.54x faster than Zig</strong> (<code>9.1 ms</code>), and <strong>1.86x faster than Go</strong> (<code>11.0 ms</code>), tying C at <code>1.6 MB</code> RSS.</li>
-            <li><strong>Near-C Vector Math &amp; Scalar Compute (<code>L1&ndash;L5</code>):</strong> Mandelbrot (<strong>173.4 ms</strong>) ranks <strong>#2</strong> (beats Zig <code>175.3</code>, Rust <code>176.4</code>, Go <code>182.2</code>) and ties C's <code>1.6 MB</code> RSS; Matmul (<strong>150.0 ms</strong>) uses proven C11 <code>restrict</code> (<strong>1.59x Zig</strong>, <strong>3.05x Go</strong>); N-Body (<strong>164.1 ms</strong>) has zero <code>vela__rt__index</code>/<code>add</code> calls in <code>advance</code> (1.05x C, 1.70x Go).</li>
-            <li><strong>Lock-Free Channel Speedup (<code>C1+C2</code> + <code>W7</code>):</strong> Token Ring runs at <strong>31.3 ms</strong> &mdash; <strong>7.96x faster than C pthreads</strong> (<code>249.1 ms</code>), <strong>8.42x faster than Zig</strong>, and <strong>7.30x faster than Rust <code>mpsc</code></strong>, behind only Go's M:N goroutines (<code>15.2 ms</code>).</li>
-            <li><strong>Tiny Binaries &amp; Rapid Builds (Waves 1&ndash;3):</strong> Stripped batch executables weigh <strong>14.1&ndash;34.3 KB</strong> (45&ndash;109x smaller than Go and 10&ndash;24x smaller than Rust); default <code>-O2</code> web server binary dropped to <strong>74.3 KB</strong> (<code>102.3 KB</code> under <code>-O3 -march=native -s</code>) at <strong>2.0 MB</strong> RSS. Batch builds finish in <strong>84&ndash;412 ms</strong> and the web server compiles in <strong>1.523 s</strong> (faster than Zig <code>1.628 s</code> &amp; Rust <code>1.804 s</code>).</li>
+            <li><strong>#1 Hash Map in Speed <em>and</em> Peak RSS (<code>M1&ndash;M5</code> + <code>B3</code>):</strong> <code>06_hashmap</code> runs at <strong>65.0 ms / 5.9 MB RSS (#1 outright in both!)</strong> &mdash; beating C (<code>65.7 ms</code>, <code>19.4 MB</code>), Zig (<code>67.1 ms</code>, <code>8.1 MB</code>), Rust (<code>69.6 ms</code>, <code>8.6 MB</code>), and Go (<code>85.3 ms</code>, <code>8.7 MB</code>); <code>M5</code> single-block allocation also cut compile time to <strong>166.2 ms</strong>.</li>
+            <li><strong>Near-Tied #1 SafeBlocks via 8-Byte Futex RwLock (<code>S1&ndash;S3</code>):</strong> <code>10_safeblock</code> plunged from <code>34.4 ms</code> (#5) to <strong>6.1 ms</strong> median / <strong>6.0 ms</strong> mean (tying Rust's mean <code>6.1 ms</code>, median <code>6.0 ms</code>) &mdash; <strong>1.48x faster than C</strong> (<code>9.0 ms</code>), <strong>1.46x faster than Zig</strong> (<code>8.9 ms</code>), and <strong>1.79x faster than Go</strong> (<code>10.9 ms</code>), tying C at <code>1.6 MB</code> RSS.</li>
+            <li><strong>Near-C Vector Math &amp; Scalar Compute (<code>L1&ndash;L5</code>):</strong> Mandelbrot (<strong>173.5 ms</strong>) ranks <strong>#2</strong> (beats Zig <code>174.7</code>, Rust <code>177.8</code>, Go <code>181.2</code>) at <code>1.6 MB</code> RSS (#1); Matmul (<strong>153.1 ms</strong>) uses proven C11 <code>restrict</code> (<strong>1.55x Zig</strong>, <strong>2.95x Go</strong>); N-Body (<strong>165.5 ms</strong>) has zero <code>vela__rt__index</code>/<code>add</code> calls in <code>advance</code> (1.04x C, 1.70x Go).</li>
+            <li><strong>Lock-Free Channel Speedup (<code>C1+C2+C5</code> + <code>W7</code>):</strong> Token Ring runs at <strong>28.5 ms</strong> (<code>-8.9%</code> vs Wave 3, <code>1.6 MB</code> RSS) &mdash; <strong>8.85x faster than C pthreads</strong> (<code>252.2 ms</code>), <strong>8.26x faster than Zig</strong>, and <strong>8.07x faster than Rust <code>mpsc</code></strong>, behind only Go's M:N goroutines (<code>16.1 ms</code>).</li>
+            <li><strong>Tiny Binaries &amp; Rapid Builds (Waves 1&ndash;4):</strong> Stripped batch executables weigh <strong>14.1&ndash;34.3 KB</strong> (45&ndash;109x smaller than Go and 10&ndash;24x smaller than Rust); default <code>-O2</code> web server binary dropped via <code>B4</code> to <strong>70.3 KB</strong> (<strong>94.3 KB</strong> under <code>-O3 -march=native -s</code>) at <strong>2.0 MB</strong> RSS. Batch builds finish in <strong>84&ndash;409 ms</strong> and the web server compiles in <strong>1.534 s</strong> (faster than Zig <code>1.617 s</code> &amp; Rust <code>1.783 s</code>).</li>
           </ul>
         </div>
 
         <div class="panel cons">
           <h3>Weak Points (Where Vela Lags Today)</h3>
           <ul>
-            <li><strong>Channel Oversubscription &amp; CPU Burn (<code>03_concurrency</code>):</strong> <code>C1+C2</code> cut Token Ring to <strong><code>31.3 ms</code></strong>, but spinning burns <code>0.110s</code> CPU vs Go's <code>0.010s</code> and rises on 2-CPU oversubscribed hosts (~88&ndash;102 ms vs Go ~14.6 ms). Closing that gap needs <code>C3</code> (M:N user-space fibers) + <code>C4</code> (direct <code>sudog</code> handoff).</li>
-            <li><strong>Residual DRAM / Branch Margin in Sieve &amp; Quicksort (<code>05_prime_sieve</code>, <code>04_quicksort</code>):</strong> <code>L4</code> eliminated bounds/overflow checks on Sieve's marking loop and Quicksort's <code>j &lt; high</code> loop (and <code>L3</code> cut swaps 4&rarr;2). Remaining gaps (Sieve <code>126.2 ms</code> vs C <code>100.5 ms</code>; Quicksort <code>169.1 ms</code> vs Zig <code>144.0 ms</code>) stem from GCC byte-stride codegen and conditional <code>items[i]</code> indexing.</li>
-            <li><strong>Per-Response <code>HashMap</code> Allocation Ceiling (<code>07_web_server</code>):</strong> After Wave 3 (<code>W4</code>+<code>W9</code>+<code>W10</code>+<code>M5</code>), Vela hits <strong><code>103,002 req/s</code></strong> (<code>0.06 ms</code> P95, <code>1.83x Go</code>, <code>2.0 MB</code> RSS, <code>74.3 KB</code> <code>-O2</code> binary), within <code>10%</code> of C (<code>113.8k</code>) and <code>15%</code> of Rust/Zig (<code>118.7k&ndash;118.9k</code>). Remaining headroom requires a zero-map inline <code>Response</code> header representation (optional follow-up), C10K <code>W5</code>, or M:N fibers (<code>C3</code>).</li>
-            <li><strong>Map Compile Time Residual (<code>06_hashmap</code>):</strong> Waves 1&ndash;3 (<code>B3</code>+<code>B2</code>+<code>M5</code>) cut compile time from <code>380.0 &rarr; 172.8 ms</code> (<strong>-54.5%</strong>) and binary <code>26.2 &rarr; 18.2 KB</code>, still <strong>9.7x faster</strong> than Zig (<code>1.681 s</code>) and <strong>10.0x faster</strong> than Rust (<code>1.732 s</code>).</li>
+            <li><strong>Channel Oversubscription &amp; CPU Burn (<code>03_concurrency</code>):</strong> <code>C1+C2+C5</code> cut Token Ring to <strong><code>28.5 ms</code></strong>, but spinning burns <code>0.100s</code> CPU vs Go's <code>0.010s</code> and rises on 2-CPU oversubscribed hosts. Closing that gap needs <code>C3</code> (M:N user-space fibers) + <code>C4</code> (direct <code>sudog</code> handoff).</li>
+            <li><strong>Residual DRAM / Branch Margin in Sieve &amp; Quicksort (<code>05_prime_sieve</code>, <code>04_quicksort</code>):</strong> <code>L4</code> eliminated bounds/overflow checks on Sieve's marking loop and Quicksort's <code>j &lt; high</code> loop (and <code>L3</code> cut swaps 4&rarr;2). Remaining gaps (Sieve <code>126.3 ms</code> vs Zig <code>99.3 ms</code> / C <code>103.5 ms</code>; Quicksort <code>169.2 ms</code> vs Zig <code>144.4 ms</code>) stem from GCC byte-stride codegen and conditional <code>items[i]</code> indexing.</li>
+            <li><strong>Per-Response <code>HashMap</code> Allocation Ceiling (<code>07_web_server</code>):</strong> After Wave 4 (<code>W1&ndash;W10</code>+<code>B4</code>+<code>M5</code>), Vela hits <strong><code>103,890 req/s</code></strong> (<code>0.06 ms</code> P95, <code>1.87x Go</code>, <code>2.0 MB</code> RSS, <strong><code>70.3 KB</code></strong> <code>-O2</code> / <strong><code>94.3 KB</code></strong> <code>-O3</code> binary), within <code>10%</code> of C (<code>114.7k</code>) and Rust (<code>116.0k</code>) and <code>2%</code> of Zig (<code>106.2k</code>). Remaining headroom requires a zero-map inline <code>Response</code> header representation or M:N fibers (<code>C3</code>).</li>
+            <li><strong>Map Compile Time Residual (<code>06_hashmap</code>):</strong> Waves 1&ndash;4 (<code>B3</code>+<code>B2</code>+<code>M5</code>+<code>B4</code>) cut compile time from <code>380.0 &rarr; 166.2 ms</code> (<strong>-56.3%</strong>) and binary <code>26.2 &rarr; 18.2 KB</code>, still <strong>9.9x faster</strong> than Zig (<code>1.652 s</code>) and <strong>10.2x faster</strong> than Rust (<code>1.700 s</code>).</li>
           </ul>
         </div>
       </div>
@@ -1947,15 +1947,15 @@ double* vela__place__23 = &amp;(*vela__at__slice__float(
 
         <div class="imp-card">
           <div>
-            <div class="imp-top"><span class="imp-id">C5</span><span class="badge-tag tag-win">Runtime &bull; Low Risk</span></div>
+            <div class="imp-top"><span class="imp-id">C5</span><span class="badge-tag tag-win">Implemented &bull; Measured</span></div>
             <div class="imp-name">Pool Scheduler Task Nodes &amp; Align Channel Hot Cache Lines</div>
-            <p class="imp-desc"><strong>How &amp; Why:</strong> <code>vela__rt__sched_submit</code> (<code>runtime/vela_rt.h:7884</code>) currently calls <code>malloc</code>/<code>free</code> under <code>global_sched_pool.lock</code> on every <code>rush</code> spawn and idle-actor wakeup, and <code>vela__rt__chan</code> (<code>runtime/vela_rt.h:7916</code>) packs <code>enqueue_pos</code>, <code>dequeue_pos</code>, <code>gate</code>, <code>data_epoch</code>, and <code>space_epoch</code> into a single cache line. Add an intrusive freelist for task nodes and pad hot atomic fields to 64 B cache lines.<br><strong>Consequences:</strong> stays 100% inside the thin 1:1 pthread model; tradeoff is +128&ndash;256 B per channel struct.</p>
+            <p class="imp-desc"><strong>What Shipped (Wave 4):</strong> Added a bounded intrusive <code>free_list</code> (cap <code>256</code>) on <code>vela__rt__sched_pool</code> recycled under existing locks in <code>sched_worker</code>/<code>sched_helper</code> and drained in <code>sched_stop</code>. Separated read-only config, <code>enqueue_pos</code>, <code>dequeue_pos</code>, wake/gate atomics, and cold mutex fields in <code>vela__rt__chan</code> using explicit 64-byte spacer arrays (100% portable C11 even under 16-byte <code>malloc</code> alignment; +256 B/chan).</p>
           </div>
-          <div class="imp-meta"><span>Est. Impact: <strong>~5%&ndash;15%</strong> MPMC / spawn</span><span>Zero scheduler rewrite risk</span></div>
+          <div class="imp-meta"><span>Status: <strong>Implemented &amp; measured</strong></span><span>Token Ring: <strong>31.3 &rarr; 28.5 ms (-8.9%)</strong></span></div>
         </div>
       </div>
 
-      <h3>Track B: Web Servers &amp; <code>std/web</code> (W1&ndash;W4, W6&ndash;W10 Implemented; W5 &amp; Deferred W2* Open)</h3>
+      <h3>Track B: Web Servers &amp; <code>std/web</code> (W1&ndash;W10 All Implemented; Deferred W2* Open)</h3>
       <div class="imp-grid cols-2">
         <div class="imp-card">
           <div>
@@ -1995,11 +1995,11 @@ double* vela__place__23 = &amp;(*vela__at__slice__float(
 
         <div class="imp-card">
           <div>
-            <div class="imp-top"><span class="imp-id">W5</span><span class="badge-tag tag-info">std/web &bull; C10K Scaling</span></div>
+            <div class="imp-top"><span class="imp-id">W5</span><span class="badge-tag tag-win">Implemented &bull; Verified</span></div>
             <div class="imp-name">O(ready) Event Loop Dispatch &amp; Timer Wheel in <code>event_loop_tick_dyn</code></div>
-            <p class="imp-desc"><strong>How &amp; Why:</strong> Runtime <code>epoll</code> already fills <code>ready_indices</code> in <em>O(ready)</em> (<code>runtime/vela_rt.h:4844</code>), yet <code>event_loop_tick_dyn</code> (<code>std/web.vela:1347</code>) still linearly scans <code>0..conns.len</code> twice per tick (timeout sweep + readiness checks &mdash; 20,000 checks/tick at C10K). Expose <code>native_poll_ready_count()</code> / <code>native_poll_ready_at(i)</code> plus a coarse timer wheel.<br><strong>Consequences:</strong> zero change on <code>serve_concurrent</code> (<code>07_web_server</code>), but unlocks true end-to-end <em>O(ready)</em> scaling in <code>Server.serve()</code>.</p>
+            <p class="imp-desc"><strong>What Shipped (Wave 4):</strong> Exposed <code>native_poll_ready_count()</code>, <code>native_poll_ready_at(i)</code>, and <code>native_poll_ready_revents_at(i)</code> via <code>Poll</code>. Refactored <code>run_event_loop</code> / <code>event_loop_tick_dyn</code> to use an <em>O(1)</em> <code>free_slots</code> stack, <em>O(1)</em> <code>handle_to_slot</code> map, <em>O(ready)</em> dispatch (servicing ready clients before accepting new sockets), and a 256&times;250 ms hashed timing wheel handling arbitrary timeouts.</p>
           </div>
-          <div class="imp-meta"><span>Est. Impact: <strong>5&times;&ndash;50&times; less CPU</strong> at C10K</span><span>For <code>Server.serve()</code> idle connections</span></div>
+          <div class="imp-meta"><span>Status: <strong>Implemented &amp; verified</strong></span><span>Live C10K-ready <code>Server.serve()</code></span></div>
         </div>
 
         <div class="imp-card">
@@ -2145,11 +2145,11 @@ double* vela__place__23 = &amp;(*vela__at__slice__float(
 
         <div class="imp-card">
           <div>
-            <div class="imp-top"><span class="imp-id">M6</span><span class="badge-tag tag-info">Runtime &bull; Long-Lived RSS</span></div>
+            <div class="imp-top"><span class="imp-id">M6</span><span class="badge-tag tag-warn">Deferred &rarr; Pools</span></div>
             <div class="imp-name">Reclaimable Large-Slice Growth Buffers</div>
-            <p class="imp-desc"><strong>How &amp; Why:</strong> In <code>vela__rt__items_insert</code> (<code>runtime/vela_rt.h:2255</code>), whenever other allocations sit at the region chunk tip, slice <code>add()</code> allocates a fresh 2&times; buffer in the region and retains all superseded buffers (~2&times; peak memory) until region exit &mdash; the same retention pattern <code>M3</code> solved for maps.<br><strong>Consequences:</strong> prevents RSS blowup in long-lived regions interleaving slice appends with text/node allocations; zero change on <code>02_binary_trees</code> or <code>04_quicksort</code>.</p>
+            <p class="imp-desc"><strong>Why Deferred (Wave 4):</strong> Vela slices copy <code>{ items, len, room }</code> by value with zero refcount or unique-ownership flag. Freeing an old buffer in <code>vela__rt__items_insert</code> would cause silent Use-After-Free on any alias (<code>fixed copy = xs</code>) or subslice. Revisit cleanly when <strong>Pools</strong> introduces explicit ownership/moving.</p>
           </div>
-          <div class="imp-meta"><span>Est. Impact: <strong>~50% less RSS</strong> on growing slices</span><span>Real-world memory safety win</span></div>
+          <div class="imp-meta"><span>Status: <strong>Deferred to Pools</strong></span><span>Preserves copy-on-alias safety</span></div>
         </div>
       </div>
 
@@ -2232,15 +2232,15 @@ double* vela__place__23 = &amp;(*vela__at__slice__float(
 
         <div class="imp-card">
           <div>
-            <div class="imp-top"><span class="imp-id">B4</span><span class="badge-tag tag-info">Driver &bull; Low Priority</span></div>
-            <div class="imp-name">Linker Section GC &amp; Precompiled Runtime Object</div>
-            <p class="imp-desc"><strong>How &amp; Why:</strong> <code>src/driver.rs:582</code> invokes <code>cc -std=c11 -O2</code> without <code>-ffunction-sections -fdata-sections -Wl,--gc-sections</code> and recompiles runtime code on every build. Caching a precompiled runtime object and enabling dead-section GC removes residual dead code.<br><strong>Consequences:</strong> platform-specific linker flags (GNU ld vs Mach-O <code>-dead_strip</code>); modest benefit once <code>B1</code> + <code>B2</code> land.</p>
+            <div class="imp-top"><span class="imp-id">B4</span><span class="badge-tag tag-win">Implemented &bull; Measured</span></div>
+            <div class="imp-name">Linker Section GC (<code>--gc-sections</code> / <code>-dead_strip</code>)</div>
+            <p class="imp-desc"><strong>What Shipped (Wave 4):</strong> Enabled <code>-ffunction-sections -fdata-sections</code> with <code>-Wl,--gc-sections</code> (Linux) / <code>-Wl,-dead_strip</code> (macOS) in <code>src/driver.rs</code> (automatically skipped for <code>tcc</code>/<code>cl</code>). Precompiled runtime <code>.o</code> was intentionally skipped because it conflicts with <code>B2</code>'s per-program <code>VELA_RT_NEED_*</code> gating and would prevent <code>static inline</code> inlining without LTO.</p>
           </div>
-          <div class="imp-meta"><span>Est. Impact: <strong>Minor</strong> after B1+B2</span><span>Small polish for very large apps</span></div>
+          <div class="imp-meta"><span>Status: <strong>Implemented &amp; measured</strong></span><span>Web bin: <strong>74.3 &rarr; 70.3 KB (-O2)</strong> / <strong>94.3 KB (-O3)</strong></span></div>
         </div>
       </div>
 
-      <h3>Track G: Text, JSON, Serialization &amp; File I/O Runtime (T1&ndash;T3 Implemented; T4 Open)</h3>
+      <h3>Track G: Text, JSON, Serialization &amp; File I/O Runtime (T1&ndash;T4 All Implemented)</h3>
       <div class="imp-grid cols-2">
         <div class="imp-card">
           <div>
@@ -2271,11 +2271,11 @@ double* vela__place__23 = &amp;(*vela__at__slice__float(
 
         <div class="imp-card">
           <div>
-            <div class="imp-top"><span class="imp-id">T4</span><span class="badge-tag tag-info">Runtime &bull; Optional Polish</span></div>
+            <div class="imp-top"><span class="imp-id">T4</span><span class="badge-tag tag-win">Implemented &bull; Measured</span></div>
             <div class="imp-name">SWAR / Table-Driven Fast String Escaping &amp; Scanning</div>
-            <p class="imp-desc"><strong>How &amp; Why:</strong> <code>vela__rt__put_quoted</code>, <code>vela__rt__put_json_text</code> (<code>runtime/vela_rt.h:2470&ndash;2570</code>), and <code>std/json.vela:114</code> (<code>parse_string</code>) scan strings one byte at a time through switch branches. Use an 8-byte SWAR / 256-byte lookup table fast-scan to copy plain runs via <code>memcpy</code>.<br><strong>Consequences:</strong> clean portable C11; best paired after <code>T2</code>.</p>
+            <p class="imp-desc"><strong>What Shipped (Wave 4):</strong> Added a 256-byte escape table in <code>vela__rt__put_quoted</code>, portable <code>memcpy</code>-based 8-byte SWAR <code>vela__rt__json_plain_len</code> (zero UB, zero false negatives) plus hex lookup table replacing <code>snprintf("\\u%04x")</code> in <code>vela__rt__put_json_text</code>, and exposed <code>std/json.native_json_plain_end</code> for <code>parse_string</code>.<br><strong>Measured:</strong> <strong>5.94&times;</strong> faster 4 KB scan (<code>-O2</code>), <strong>3.48&times;</strong> faster 32 B scan (<code>-O2</code>), and <strong>4.31&times;</strong> faster 32 B scan (<code>-O3 -march=native</code>).</p>
           </div>
-          <div class="imp-meta"><span>Est. Impact: <strong>2&times;&ndash;4&times; faster</strong> long string scan</span><span>Helps JSON, logging &amp; text formatting</span></div>
+          <div class="imp-meta"><span>Status: <strong>Implemented &amp; measured</strong></span><span><strong>3.48&times;&ndash;5.94&times;</strong> faster JSON scan</span></div>
         </div>
       </div>
 
@@ -2347,7 +2347,7 @@ double* vela__place__23 = &amp;(*vela__at__slice__float(
         Toggle any combination of the pending improvements below to watch projected runtimes, HTTP RPS, Peak RSS, and Vela's 10-axis radar polygon update live against our measured C, Rust, Go, and Zig baselines.
       </p>
       <div class="callout warn">
-        <strong>Modeling Transparency:</strong> Baseline values (0 pending boxes toggled) are exact 7-run measurements from <code>benchmarks/RESULTS.md</code> (Jan 1, 2027 &bull; <code>load 0.74</code> &bull; <code>performance</code> EPP), which already include all 14 shipped optimizations (<code>C1</code>, <code>C2</code>, <code>L1</code>, <code>L2</code>, <code>W1</code>, <code>W2 epoll</code>, <code>W3</code>, <code>M1&ndash;M4</code>, and <code>S1&ndash;S3</code>). Shipped items are shown locked in so remaining checkboxes project <em>only</em> additional future gains &mdash; projections are engineering estimates, not benchmark results.
+        <strong>Modeling Transparency:</strong> Baseline values (0 pending boxes toggled) are exact 7-run measurements from <code>benchmarks/RESULTS.md</code> (Jan 2, 2027 &bull; Wave 4 &bull; <code>load 1.27</code> &bull; <code>performance</code> EPP), which already include all 34 shipped optimizations (<code>C1</code>, <code>C2</code>, <code>C5</code>, <code>L1&ndash;L5</code>, <code>W1&ndash;W10</code>, <code>M1&ndash;M5</code>, <code>S1&ndash;S3</code>, <code>B1&ndash;B4</code> linker GC, and <code>T1&ndash;T4</code>). Shipped items are shown locked in so remaining checkboxes project <em>only</em> additional future gains &mdash; projections are engineering estimates, not benchmark results.
       </div>
 
       <div class="sim-shell">
@@ -2425,12 +2425,12 @@ double* vela__place__23 = &amp;(*vela__at__slice__float(
           </ul>
         </div>
         <div class="phase-card">
-          <div class="phase-num">Phase 2 &bull; Waves 1&ndash;3 Done (30 Shipped)</div>
-          <h4>Build Speed, JSON Safety, Loops &amp; Web</h4>
+          <div class="phase-num">Phase 2 &bull; Waves 1&ndash;4 Done (34 Shipped)</div>
+          <h4>Build Speed, JSON SWAR, Loops, Event Loop &amp; Web</h4>
           <ul>
-            <li><strong>Waves 1&ndash;3 shipped (30 items):</strong> <code>C1&ndash;C2</code> (<strong>31.3 ms</strong>), <code>L1&ndash;L5</code> (Mandelbrot <strong>173.4 ms #2</strong>, Matmul <strong>150.0 ms</strong>), <code>S1&ndash;S3</code> (<strong>5.9 ms #1</strong>), <code>M1&ndash;M5</code> (<strong>63.5 ms / 5.9 MB #1</strong>, <code>172.8 ms</code> build), <code>B1&ndash;B3</code>, <code>W1&ndash;W4</code>, <code>W6&ndash;W10</code> (web <strong>103,002 req/s</strong>, <code>0.06 ms</code> P95, <strong>74.3 KB</strong> <code>-O2</code> bin, <strong>2.0 MB</strong> RSS), <code>T1&ndash;T3</code>.</li>
-            <li><strong>Wave 4 (optional polish):</strong> <em>O(ready)</em> event loop + timer wheel (<code>W5</code>), pooled <code>sched_task</code> &amp; cache-aligned channels (<code>C5</code>), SWAR escaping (<code>T4</code>), reclaimable slices (<code>M6</code>), linker GC (<code>B4</code>).</li>
-            <li><strong>Wave 5 (strategic):</strong> M:N fibers (<code>C3</code>), <code>sudog</code> handoff (<code>C4</code>), fiber reactor / optional <code>io_uring</code> (<code>W2*</code>).</li>
+            <li><strong>Waves 1&ndash;4 shipped (34 items):</strong> <code>C1&ndash;C2</code> + <code>C5</code> (<strong>28.5 ms</strong>, <code>1.6 MB</code> RSS, <code>8.85x C</code>), <code>L1&ndash;L5</code> (Mandelbrot <strong>173.5 ms #2</strong>, Matmul <strong>153.1 ms</strong>), <code>S1&ndash;S3</code> (<strong>6.1 ms / 6.0 mean</strong>), <code>M1&ndash;M5</code> (<strong>65.0 ms / 5.9 MB #1</strong>, <code>166.2 ms</code> build), <code>B1&ndash;B4</code> linker GC, <code>W1&ndash;W10</code> (web <strong>103,890 req/s</strong>, <code>0.06 ms</code> P95, <strong>70.3 KB</strong> <code>-O2</code> / <strong>94.3 KB</strong> <code>-O3</code> bin, <strong>2.0 MB</strong> RSS), <code>T1&ndash;T4</code> (JSON SWAR <code>3.48&times;&ndash;5.94&times;</code>).</li>
+            <li><strong>Deferred to Pools:</strong> reclaimable large-slice buffers (<code>M6</code>) &mdash; avoids Use-After-Free on copy-on-alias slices.</li>
+            <li><strong>Wave 5 (strategic):</strong> M:N fibers (<code>C3</code>), <code>sudog</code> handoff (<code>C4</code>), fiber reactor / optional <code>io_uring</code> (<code>W2*</code>), <code>S4&ndash;S5</code>.</li>
           </ul>
         </div>
         <div class="phase-card">
@@ -2462,58 +2462,58 @@ double* vela__place__23 = &amp;(*vela__at__slice__float(
       { key: 'go',   label: 'Go',   color: '#06b6d4' }
     ];
 
-    // Exact measurements from benchmarks/RESULTS.md (Jan 2, 2027 — Wave 3, 7 runs, 2 warmups, load 1.61, EPP performance, -O3 -march=native -s)
+    // Exact measurements from benchmarks/RESULTS.md (Jan 2, 2027 — Wave 4, 7 runs, 2 warmups, load 1.27, EPP performance, -O3 -march=native -s)
     const RAW_DATA = [
       { id: '01_mandelbrot', name: '01 Mandelbrot', higher: false,
-        speed: { vela: 173.4, c: 160.9, rust: 176.4, zig: 175.3, go: 182.2 },
-        rss:   { vela: 1.6,   c: 1.6,   rust: 2.0,   zig: 1.9,   go: 2.0 },
+        speed: { vela: 173.5, c: 163.1, rust: 177.8, zig: 174.7, go: 181.2 },
+        rss:   { vela: 1.6,   c: 1.7,   rust: 2.1,   zig: 1.9,   go: 2.3 },
         size:  { vela: 14.1,  c: 14.1,  rust: 331.9, zig: 5.6,   go: 1556.5 },
-        compile:{ vela: 83.7,  c: 43.6,  rust: 1642.0, zig: 86.8,  go: 42.4 } },
+        compile:{ vela: 84.2,  c: 40.8,  rust: 1611.0, zig: 88.1,  go: 36.7 } },
       { id: '02_binary_trees', name: '02 Binary Trees', higher: false,
-        speed: { vela: 82.0,  c: 232.9, rust: 268.9, zig: 247.2, go: 321.5 },
-        rss:   { vela: 7.7,   c: 9.6,   rust: 10.0,  zig: 8.0,   go: 16.8 },
+        speed: { vela: 82.6,  c: 237.1, rust: 261.3, zig: 247.0, go: 327.8 },
+        rss:   { vela: 7.7,   c: 9.6,   rust: 10.0,  zig: 8.0,   go: 18.0 },
         size:  { vela: 22.2,  c: 26.1,  rust: 332.0, zig: 185.2, go: 1556.5 },
-        compile:{ vela: 188.8, c: 173.9, rust: 1630.0, zig: 1656.0, go: 41.9 } },
+        compile:{ vela: 186.2, c: 161.7, rust: 1690.0, zig: 1615.0, go: 41.5 } },
       { id: '03_concurrency', name: '03 Token Ring', higher: false,
-        speed: { vela: 31.3,  c: 249.1, rust: 228.4, zig: 263.5, go: 15.2 },
-        rss:   { vela: 1.8,   c: 1.6,   rust: 2.5,   zig: 2.9,   go: 2.2 },
+        speed: { vela: 28.5,  c: 252.2, rust: 230.1, zig: 235.3, go: 16.1 },
+        rss:   { vela: 1.6,   c: 1.6,   rust: 2.4,   zig: 2.8,   go: 2.2 },
         size:  { vela: 34.3,  c: 14.1,  rust: 394.8, zig: 184.6, go: 1566.7 },
-        compile:{ vela: 372.2, c: 63.6,  rust: 1774.0, zig: 1601.0, go: 40.8 } },
+        compile:{ vela: 377.2, c: 61.6,  rust: 1824.0, zig: 1605.0, go: 38.0 } },
       { id: '04_quicksort', name: '04 Quicksort', higher: false,
-        speed: { vela: 169.1, c: 162.2, rust: 146.1, zig: 144.0, go: 170.8 },
-        rss:   { vela: 20.5,  c: 20.5,  rust: 21.1,  zig: 21.0,  go: 21.8 },
+        speed: { vela: 169.2, c: 162.3, rust: 146.0, zig: 144.4, go: 174.6 },
+        rss:   { vela: 20.5,  c: 20.5,  rust: 20.9,  zig: 20.8,  go: 21.7 },
         size:  { vela: 14.2,  c: 14.1,  rust: 332.0, zig: 182.6, go: 1556.5 },
-        compile:{ vela: 122.9, c: 80.7,  rust: 1617.0, zig: 1598.0, go: 39.5 } },
+        compile:{ vela: 118.0, c: 74.3,  rust: 1642.0, zig: 1608.0, go: 37.7 } },
       { id: '05_prime_sieve', name: '05 Prime Sieve', higher: false,
-        speed: { vela: 126.2, c: 100.5, rust: 102.2, zig: 104.0, go: 106.8 },
-        rss:   { vela: 30.0,  c: 29.8,  rust: 30.6,  zig: 30.3,  go: 31.1 },
+        speed: { vela: 126.3, c: 103.5, rust: 104.4, zig: 99.3,  go: 112.6 },
+        rss:   { vela: 30.0,  c: 29.8,  rust: 30.6,  zig: 30.2,  go: 31.1 },
         size:  { vela: 14.1,  c: 14.1,  rust: 331.1, zig: 182.5, go: 1556.5 },
-        compile:{ vela: 95.0,  c: 52.2,  rust: 1636.0, zig: 1614.0, go: 38.1 } },
+        compile:{ vela: 104.9, c: 50.0,  rust: 1628.0, zig: 1588.0, go: 37.8 } },
       { id: '06_hashmap', name: '06 Hash Map', higher: false,
-        speed: { vela: 63.5,  c: 66.5,  rust: 72.4,  zig: 70.2,  go: 87.1 },
-        rss:   { vela: 5.9,   c: 19.4,  rust: 8.7,   zig: 8.3,   go: 8.8 },
+        speed: { vela: 65.0,  c: 65.7,  rust: 69.6,  zig: 67.1,  go: 85.3 },
+        rss:   { vela: 5.9,   c: 19.4,  rust: 8.6,   zig: 8.1,   go: 8.7 },
         size:  { vela: 18.2,  c: 14.1,  rust: 342.8, zig: 184.2, go: 1556.5 },
-        compile:{ vela: 172.8, c: 70.7,  rust: 1732.0, zig: 1681.0, go: 38.1 } },
+        compile:{ vela: 166.2, c: 69.1,  rust: 1700.0, zig: 1652.0, go: 36.2 } },
       { id: '07_web_server', name: '07 Web Server', higher: true,
-        speed: { vela: 103002, c: 113788, rust: 118652, zig: 118853, go: 56354 },
-        rss:   { vela: 2.0,   c: 1.7,   rust: 2.3,   zig: 3.0,   go: 14.8 },
-        size:  { vela: 102.3, c: 14.1,  rust: 363.1, zig: 183.6, go: 5683.2 },
-        compile:{ vela: 1523.0, c: 65.0, rust: 1804.0, zig: 1628.0, go: 56.8 } },
+        speed: { vela: 103890, c: 114747, rust: 115995, zig: 106153, go: 55531 },
+        rss:   { vela: 2.0,   c: 1.7,   rust: 2.3,   zig: 3.0,   go: 14.7 },
+        size:  { vela: 94.3,  c: 14.1,  rust: 363.1, zig: 183.6, go: 5683.2 },
+        compile:{ vela: 1534.0, c: 63.3, rust: 1783.0, zig: 1617.0, go: 53.4 } },
       { id: '08_nbody', name: '08 N-Body', higher: false,
-        speed: { vela: 164.1, c: 156.6, rust: 144.0, zig: 143.6, go: 279.1 },
-        rss:   { vela: 1.6,   c: 1.6,   rust: 2.0,   zig: 1.9,   go: 2.1 },
+        speed: { vela: 165.5, c: 159.7, rust: 141.0, zig: 143.8, go: 280.9 },
+        rss:   { vela: 1.6,   c: 1.6,   rust: 2.0,   zig: 1.9,   go: 2.3 },
         size:  { vela: 14.1,  c: 14.1,  rust: 334.5, zig: 9.1,   go: 1556.5 },
-        compile:{ vela: 121.7, c: 70.5,  rust: 1624.0, zig: 112.9, go: 40.0 } },
+        compile:{ vela: 115.0, c: 67.8,  rust: 1612.0, zig: 110.3, go: 41.4 } },
       { id: '09_matmul', name: '09 Matmul', higher: false,
-        speed: { vela: 150.0, c: 135.5, rust: 147.5, zig: 238.6, go: 457.8 },
-        rss:   { vela: 24.2,  c: 24.1,  rust: 24.8,  zig: 24.4,  go: 25.4 },
+        speed: { vela: 153.1, c: 136.9, rust: 146.5, zig: 237.0, go: 452.0 },
+        rss:   { vela: 24.2,  c: 24.1,  rust: 24.7,  zig: 24.4,  go: 25.5 },
         size:  { vela: 14.2,  c: 14.1,  rust: 331.7, zig: 6.4,   go: 1556.5 },
-        compile:{ vela: 133.2, c: 57.4,  rust: 1634.0, zig: 95.7,  go: 40.8 } },
+        compile:{ vela: 128.3, c: 54.5,  rust: 1622.0, zig: 107.3, go: 38.1 } },
       { id: '10_safeblock', name: '10 SafeBlocks', higher: false,
-        speed: { vela: 5.9,   c: 8.9,   rust: 6.1,   zig: 9.1,   go: 11.0 },
-        rss:   { vela: 1.6,   c: 1.6,   rust: 2.3,   zig: 2.8,   go: 2.2 },
+        speed: { vela: 6.1,   c: 9.0,   rust: 6.0,   zig: 8.9,   go: 10.9 },
+        rss:   { vela: 1.6,   c: 1.6,   rust: 2.4,   zig: 2.8,   go: 2.2 },
         size:  { vela: 34.3,  c: 14.1,  rust: 360.5, zig: 184.1, go: 1577.0 },
-        compile:{ vela: 411.6, c: 57.3,  rust: 1762.0, zig: 1642.0, go: 36.5 } }
+        compile:{ vela: 408.6, c: 58.8,  rust: 1711.0, zig: 1604.0, go: 35.3 } }
     ];
 
     const OPT_DETAILS = {
@@ -2565,57 +2565,57 @@ double* vela__place__23 = &amp;(*vela__at__slice__float(
         note: 'Jan 2 Wave 3 capture (load 1.61, EPP performance): All 5 languages shifted up +1–3 ms on quicksort. Conditional items[i] remains checked.'
       },
       '03_concurrency': {
-        title: '03 Token Ring — Channel Latency (C1 + C2 + W7)',
-        badge: 'C1 + C2 + W7 Shipped',
+        title: '03 Token Ring — Channel Latency (C1 + C2 + C5 + W7)',
+        badge: 'C1+C2+C5+W7 Shipped',
         partial: false,
-        shortTag: 'Δ C1+C2',
+        shortTag: 'Δ C1+C2+C5',
         oldDate: 'Dec 25',
         newDate: 'Jan 2',
         oldLabel: '539.0 ms',
-        newLabel: '31.6 ms',
-        delta: '17.06x faster raw',
-        normDelta: '0.91x C → 7.74x C (#5 → #2 of 5)',
+        newLabel: '28.5 ms',
+        delta: '18.91x faster raw',
+        normDelta: '0.91x C → 8.85x C (#5 → #2 of 5)',
         oldSub: 'Dec 25 capture • 15.85x vs Go (34.0 ms) • #5 of 5',
-        newSub: 'Jan 2 Wave 2 (load 0.36, perf) • 2.00x vs Go (15.8 ms) • #2 of 5',
+        newSub: 'Jan 2 Wave 4 (load 1.27, perf) • 1.77x vs Go (16.1 ms) • #2 of 5',
         rows: [
-          ['Vela Median', '539.0 ms', '31.6 ms', '17.06x faster'],
-          ['vs C pthreads', '1.10x slower (C 491.8 ms)', '7.74x faster (C 244.7 ms)', '8.5x peer-norm gain'],
-          ['vs Rust mpsc', '1.10x slower (492.0 ms)', '7.60x faster (240.1 ms)', 'Beats OS-thread band'],
-          ['vs Go goroutines', '15.85x slower (34.0 ms)', '2.00x slower (15.8 ms)', 'C3 fibers still open'],
-          ['CPU / RSS / Compile', '0.54s / 1.8 MB / 383 ms', '0.11s / 1.6 MB / 402 ms', 'Ties C RSS (1.6 MB)']
+          ['Vela Median', '539.0 ms', '28.5 ms', '18.91x faster (-8.9% vs Wave 3)'],
+          ['vs C pthreads', '1.10x slower (C 491.8 ms)', '8.85x faster (C 252.2 ms)', '9.7x peer-norm gain'],
+          ['vs Rust mpsc', '1.10x slower (492.0 ms)', '8.07x faster (230.1 ms)', 'Beats OS-thread band'],
+          ['vs Go goroutines', '15.85x slower (34.0 ms)', '1.77x slower (16.1 ms)', 'C3 fibers still open'],
+          ['CPU / RSS / Compile', '0.54s / 1.8 MB / 383 ms', '0.10s / 1.6 MB / 377 ms', 'Ties C RSS (1.6 MB)']
         ],
         reasons: [
-          '<strong>C1 — Lock-Free Paged Channel Slot Table:</strong> Replaced the process-wide <code>global_chan_table.lock</code> mutex and <code>seq_cst</code> pin counter with a 4096×256 static page directory using atomic generation-tagged CAS pinning.',
-          '<strong>C2 — Vyukov Atomic Ring Buffer + Adaptive Spin + Linux <code>futex</code>:</strong> Replaced per-channel mutex/condvar locking with a doubled-sequence atomic ring buffer (<code>enqueue_pos</code>/<code>dequeue_pos</code>), bounded adaptive spin (256→512 steps) before parking on <code>FUTEX_WAIT_PRIVATE</code> (with portable pthread condvar fallback).',
-          '<strong>W7 — Lazy Scheduler Worker Scaling (Wave 1):</strong> Removed eager startup of 20 OS threads on <code>rush</code>, dropping Peak RSS to <code>1.6 MB</code> (tying C) and compile time to <code>356.9 ms</code>.'
+          '<strong>C1 — Lock-Free Paged Channel Slot Table:</strong> Replaced <code>global_chan_table.lock</code> with a 4096×256 static page directory using atomic generation-tagged CAS pinning.',
+          '<strong>C2 — Vyukov Atomic Ring Buffer + Adaptive Spin + Linux <code>futex</code>:</strong> Doubled-sequence atomic ring buffer with bounded adaptive spin before parking on <code>FUTEX_WAIT_PRIVATE</code>.',
+          '<strong>C5 (Wave 4) — Pooled <code>sched_task</code> &amp; Cache-Line Separated <code>chan</code>:</strong> Added a bounded 256-node freelist recycled under existing locks and explicit 64-byte spacer arrays isolating hot channel atomics (+256 B/chan), cutting median latency <code>31.3 → 28.5 ms</code> (<code>-8.9%</code>).'
         ],
-        note: 'Jan 2 Wave 2 capture (load 0.36, EPP performance): Vela 31.6 ms vs C 244.7 ms, Rust 240.1 ms, Zig 250.1 ms, Go 15.8 ms. Under 2-CPU oversubscription, spinning rises until C3 (M:N fibers) lands.'
+        note: 'Jan 2 Wave 4 capture (load 1.27, EPP performance): Vela 28.5 ms (1.6 MB RSS, 0.10s CPU) vs Go 16.1 ms, Rust 230.1 ms, Zig 235.3 ms, C 252.2 ms.'
       },
       '07_web_server': {
-        title: '07 HTTP Web Server — Tracks B + Waves 1–3 (W1–W4, W6–W10, B1–B3, M5, T1–T2)',
-        badge: 'Waves 1–3',
+        title: '07 HTTP Web Server — Waves 1–4 (W1–W10, B1–B4, M5, T1–T2)',
+        badge: 'Waves 1–4',
         partial: false,
-        shortTag: 'Δ W1–W10',
+        shortTag: 'Δ W1–W10+B4',
         oldDate: 'Dec 25',
         newDate: 'Jan 2',
         oldLabel: '35,861 req/s (3.3 MB, 246 KB)',
-        newLabel: '103,002 req/s (2.0 MB, 74.3 KB -O2)',
-        delta: '2.87x RPS • -70% -O2 bin • -51% build',
-        normDelta: '0.82x C → 0.91x C (1.83x Go; 0.06 ms P95)',
+        newLabel: '103,890 req/s (2.0 MB, 70.3 KB -O2)',
+        delta: '2.90x RPS • -71% -O2 bin • -51% build',
+        normDelta: '0.82x C → 0.91x C (1.87x Go; 0.06 ms P95)',
         oldSub: 'Dec 25 • 0.15 ms P95 • 3.105 s build (Jan 1)',
-        newSub: 'Jan 2 Wave 3 • 0.06 ms P95 • 1.523 s build • 102.3 KB -O3 / 74.3 KB -O2',
+        newSub: 'Jan 2 Wave 4 • 0.06 ms P95 • 1.534 s build • 94.3 KB -O3 / 70.3 KB -O2',
         rows: [
-          ['Throughput (RPS)', '35,861 req/s (#4)', '103,002 req/s (#4)', '2.87x raw; +3.1% vs Wave 2'],
-          ['Compile Time', '3.105 s (Jan 1)', '1.523 s', '-51.0% (faster than Rust/Zig)'],
-          ['Stripped Binary', '246.4 KB (Jan 1)', '74.3 KB -O2 (102.3 KB -O3)', '-69.8% default -O2 bin'],
+          ['Throughput (RPS)', '35,861 req/s (#4)', '103,890 req/s (#4)', '2.90x raw; +0.9% vs Wave 3'],
+          ['Compile Time', '3.105 s (Jan 1)', '1.534 s', '-50.6% (faster than Rust/Zig)'],
+          ['Stripped Binary', '246.4 KB (Jan 1)', '70.3 KB -O2 (94.3 KB -O3)', '-71.5% default -O2 bin'],
           ['Peak RSS (VmHWM)', '3.3 MB', '2.0 MB', '-39.4% (beats Rust 2.3 & Zig 3.0)'],
           ['P95 Latency', '0.15 ms', '0.06 ms', '-60% latency']
         ],
         reasons: [
-          '<strong>W1–W3 + Waves 1–2:</strong> <code>SO_REUSEPORT</code>, lock-free socket table + <code>epoll</code>, <code>sendmsg</code>, reachability DCE (<code>B1–B3</code>), compact <code>RouteEntry</code> (<code>W6</code>), lazy workers (<code>W7</code>), stack-first socket reads (<code>W8</code>), and region-direct writer (<code>T2</code>).',
-          '<strong>Wave 3 (M5 + W9 + W4 + W10):</strong> Zero-alloc empty <code>req.params</code>, Linux <code>TCP_NODELAY</code> inheritance, timed blocking <code>accept4</code>, leak-free TLS socket slot cache, skip <code>drain()</code> on <code>left == 0</code>, drop <code>vela__rt__chan_select</code>, single-pass RFC 9112 <code>web_http_head_meta</code>, and <code>web_http_format_head</code>.'
+          '<strong>W1–W3 + Waves 1–3:</strong> <code>SO_REUSEPORT</code>, lock-free socket table + <code>epoll</code>, <code>sendmsg</code>, reachability DCE (<code>B1–B3</code>), compact <code>RouteEntry</code> (<code>W6</code>), lazy workers (<code>W7</code>), stack-first reads (<code>W8</code>), <code>TCP_NODELAY</code> inheritance, timed <code>accept4</code>, TLS slot cache (<code>W9</code>), single-pass RFC 9112 scan (<code>W10</code>), and <code>web_http_format_head</code> (<code>W4</code>).',
+          '<strong>Wave 4 (B4 + W5):</strong> Linker section GC (<code>-ffunction-sections -fdata-sections -Wl,--gc-sections</code>) trimmed <code>-O3</code> binary <code>102.3 → 94.3 KB</code> (<code>-7.8%</code>) and default <code>-O2</code> binary <code>74.3 → 70.3 KB</code> (<code>72,016 B</code>), while <code>W5</code> made <code>Server.serve()</code> <em>O(ready)</em> with a 256×250 ms timer wheel.'
         ],
-        note: 'Jan 2 Wave 3 capture (load 1.61, EPP performance): 103,002 req/s (1.83x Go 56,354 req/s) at 2.0 MB RSS, 0.06 ms P95, and 74.3 KB default -O2 stripped binary (102.3 KB under -O3 -march=native -s).'
+        note: 'Jan 2 Wave 4 capture (load 1.27, EPP performance): 103,890 req/s (1.87x Go 55,531 req/s) at 2.0 MB RSS, 0.06 ms P95, and 70.3 KB default -O2 stripped binary (94.3 KB under -O3 -march=native -s).'
       },
       '08_nbody': {
         title: '08 N-Body Simulation — Hardware sqrt + Wave 1 (L1 + B1–B3)',
@@ -2870,29 +2870,29 @@ double* vela__place__23 = &amp;(*vela__at__slice__float(
         note: 'Jan 2 Wave 1 capture (load 1.01, EPP performance): 18.2 KB stripped executable vs C 14.1 KB, Zig 184.2 KB, Rust 342.8 KB, Go 1.52 MB.'
       },
       'size:07_web_server': {
-        title: '07 Web Server — Stripped Binary Size (B1–B3, T1, W6, W10)',
-        badge: 'Waves 1–3',
+        title: '07 Web Server — Stripped Binary Size (B1–B4, T1, W6, W10)',
+        badge: 'Waves 1–4',
         partial: false,
-        shortTag: 'Δ B1+W10',
+        shortTag: 'Δ B1+W10+B4',
         oldDate: 'Jan 1',
         newDate: 'Jan 2',
         oldLabel: '246.4 KB',
-        newLabel: '74.3 KB -O2 (102.3 KB -O3)',
-        delta: '-69.8% -O2 bin (3.32x smaller)',
-        normDelta: '1.34x Zig → 0.56x Zig (-O3) / 0.40x Zig (-O2)',
+        newLabel: '70.3 KB -O2 (94.3 KB -O3)',
+        delta: '-71.5% -O2 bin (3.50x smaller)',
+        normDelta: '1.34x Zig → 0.51x Zig (-O3) / 0.38x Zig (-O2)',
         oldSub: 'Jan 1 • 8,124 lines C • 456 funcs',
-        newSub: 'Jan 2 Wave 3 • chan_select dropped • 1.8x–2.5x < Zig',
+        newSub: 'Jan 2 Wave 4 • --gc-sections • 1.9x–2.6x < Zig',
         rows: [
-          ['Default -O2 Binary', '246.4 KB (Jan 1)', '74.3 KB (76,112 B)', '-172.1 KB (-69.8%)'],
-          ['Bench -O3 Binary', '246.4 KB (Jan 1)', '102.3 KB (-march=native -s)', '-144.1 KB (-58.5%)'],
-          ['vs Zig (183.6 KB)', '1.34x larger than Zig', '1.79x smaller (-O3) / 2.47x (-O2)', 'Big win over Zig'],
-          ['vs Rust (363.1 KB)', '1.47x smaller than Rust', '3.55x smaller (-O3) / 4.89x (-O2)', 'Tiny server binary']
+          ['Default -O2 Binary', '246.4 KB (Jan 1)', '70.3 KB (72,016 B)', '-176.1 KB (-71.5%)'],
+          ['Bench -O3 Binary', '246.4 KB (Jan 1)', '94.3 KB (-march=native -s)', '-152.1 KB (-61.7%)'],
+          ['vs Zig (183.6 KB)', '1.34x larger than Zig', '1.95x smaller (-O3) / 2.61x (-O2)', 'Big win over Zig'],
+          ['vs Rust (363.1 KB)', '1.47x smaller than Rust', '3.85x smaller (-O3) / 5.16x (-O2)', 'Tiny server binary']
         ],
         reasons: [
           '<strong>B1–B3 + T1 + W6 (Wave 1):</strong> Reachability DCE + <code>static</code> linkage cut C <code>8,124 → 2,064</code> lines and <code>.bss</code> <code>-89.1%</code>.',
-          '<strong>W10 (Wave 3):</strong> Replaced <code>select</code> in <code>stop_requested()</code> with <code>vela__rt__web_stop_poll</code>, dropping <code>vela__rt__chan_select</code> completely (<code>98.3 → 74.3 KB</code> at default <code>-O2</code>). Under <code>benchmarks/run.py</code> (<code>-O3 -march=native -s</code>), GCC unrolls the new RFC 9112 scan/validation loops to <code>102.3 KB</code>.'
+          '<strong>W10 (Wave 3) + B4 (Wave 4):</strong> Dropped <code>vela__rt__chan_select</code> and enabled <code>-ffunction-sections -fdata-sections -Wl,--gc-sections</code> (<code>-dead_strip</code> on macOS), trimming default <code>-O2</code> to <code>70.3 KB</code> (<code>72,016 B</code>) and <code>-O3</code> to <code>94.3 KB</code>.'
         ],
-        note: 'Jan 2 Wave 3 capture (load 1.61, EPP performance): Default vela -O2 stripped binary is 74.3 KB (76,112 B); benchmark chart shows -O3 -march=native -s (102.3 KB).'
+        note: 'Jan 2 Wave 4 capture (load 1.27, EPP performance): Default vela -O2 stripped binary is 70.3 KB (72,016 B); benchmark chart shows -O3 -march=native -s (94.3 KB).'
       },
       'size:08_nbody': {
         title: '08 N-Body — Stripped Binary Size (B1 + B2 + B3)',
@@ -3347,106 +3347,106 @@ double* vela__place__23 = &amp;(*vela__at__slice__float(
 
       { id: 'C1', done: true, group: 'Track A: Concurrency & Channels (C1–C2 Done)', name: 'C1: Lock-Free Channel Handle Table', sub: 'Included (no global chan_table.lock)' },
       { id: 'C2', done: true, group: 'Track A: Concurrency & Channels (C1–C2 Done)', name: 'C2: Atomic Ring Buffer + Adaptive Spin / Futex', sub: 'Included (Token Ring: 539.0 → 31.3 ms)' },
-      { id: 'C5', group: 'Track A: Concurrency & Channels (C1–C2 Done)', name: 'C5: Pooled sched_task & Cache-Aligned Channels', sub: 'Removes malloc/free per spawn & pads hot channel atomics (1:1 safe)' },
-      { id: 'C3', group: 'Track A: Concurrency & Channels (C1–C2 Done)', name: 'C3: True M:N User-Space Fibers + Work-Stealing', sub: '20ns user-space fiber swaps for Go-tier oversubscription' },
-      { id: 'C4', group: 'Track A: Concurrency & Channels (C1–C2 Done)', name: 'C4: Direct sudog Stack Handoff & LIFO Slot', sub: 'Writes straight to waiting fiber slot on cap=1/unbuffered channels' },
+      { id: 'C5', done: true, group: 'Track A: Concurrency & Channels (C1, C2, C5 Done)', name: 'C5: Pooled sched_task & Cache-Aligned Channels', sub: 'Included in Wave 4 (Token Ring: 31.3 → 28.5 ms, 1.6 MB RSS)' },
+      { id: 'C3', group: 'Track A: Concurrency & Channels (C1, C2, C5 Done)', name: 'C3: True M:N User-Space Fibers + Work-Stealing', sub: '20ns user-space fiber swaps for Go-tier oversubscription' },
+      { id: 'C4', group: 'Track A: Concurrency & Channels (C1, C2, C5 Done)', name: 'C4: Direct sudog Stack Handoff & LIFO Slot', sub: 'Writes straight to waiting fiber slot on cap=1/unbuffered channels' },
 
-      { id: 'W1', done: true, group: 'Track B: Web Servers & std/web (W1–W4, W6–W10 Done)', name: 'W1: SO_REUSEPORT Per-Worker Listeners', sub: 'Included (Web: 35.9k → 103.0k req/s)' },
-      { id: 'W2', done: true, group: 'Track B: Web Servers & std/web (W1–W4, W6–W10 Done)', name: 'W2: Thread-Local epoll / Dynamic Event Loop', sub: 'Included (io_uring & fiber integration deferred)' },
-      { id: 'W3', done: true, group: 'Track B: Web Servers & std/web (W1–W4, W6–W10 Done)', name: 'W3: Zero-Copy Scan, Keep-Alive & sendmsg()', sub: 'Included (RFC 9112 §6.3 checks included)' },
-      { id: 'W9', done: true, group: 'Track B: Web Servers & std/web (W1–W4, W6–W10 Done)', name: 'W9: Syscall Reduction & TLS Socket Cache', sub: 'Included in Wave 3 (TCP_NODELAY inherit, timed accept4, TLS slots)' },
-      { id: 'W4', done: true, group: 'Track B: Web Servers & std/web (W1–W4, W6–W10 Done)', name: 'W4: Stack Header Format & Zero-Alloc req.params', sub: 'Included in Wave 3 (Web: 99.9k → 103.0k req/s)' },
-      { id: 'W10', done: true, group: 'Track B: Web Servers & std/web (W1–W4, W6–W10 Done)', name: 'W10: Single-Pass HTTP Scan & Lean Server Binary', sub: 'Included in Wave 3 (chan_select dropped; -O2 bin 74.3 KB)' },
-      { id: 'W5', group: 'Track B: Web Servers & std/web (W1–W4, W6–W10 Done)', name: 'W5: O(ready) Event Loop Dispatch & Timer Wheel', sub: 'For C10K Server.serve() idle keep-alive connections' },
+      { id: 'W1', done: true, group: 'Track B: Web Servers & std/web (W1–W10 All Done)', name: 'W1: SO_REUSEPORT Per-Worker Listeners', sub: 'Included (Web: 35.9k → 103.9k req/s)' },
+      { id: 'W2', done: true, group: 'Track B: Web Servers & std/web (W1–W10 All Done)', name: 'W2: Thread-Local epoll / Dynamic Event Loop', sub: 'Included (io_uring & fiber integration deferred)' },
+      { id: 'W3', done: true, group: 'Track B: Web Servers & std/web (W1–W10 All Done)', name: 'W3: Zero-Copy Scan, Keep-Alive & sendmsg()', sub: 'Included (RFC 9112 §6.3 checks included)' },
+      { id: 'W9', done: true, group: 'Track B: Web Servers & std/web (W1–W10 All Done)', name: 'W9: Syscall Reduction & TLS Socket Cache', sub: 'Included in Wave 3 (TCP_NODELAY inherit, timed accept4, TLS slots)' },
+      { id: 'W4', done: true, group: 'Track B: Web Servers & std/web (W1–W10 All Done)', name: 'W4: Stack Header Format & Zero-Alloc req.params', sub: 'Included in Wave 3 (Web: 99.9k → 103.0k req/s)' },
+      { id: 'W10', done: true, group: 'Track B: Web Servers & std/web (W1–W10 All Done)', name: 'W10: Single-Pass HTTP Scan & Lean Server Binary', sub: 'Included in Wave 3 (chan_select dropped; -O2 bin 74.3 KB)' },
+      { id: 'W5', done: true, group: 'Track B: Web Servers & std/web (W1–W10 All Done)', name: 'W5: O(ready) Event Loop Dispatch & Timer Wheel', sub: 'Included in Wave 4 (O(1) slots/map/wheel in Server.serve())' },
 
-      { id: 'M1', done: true, group: 'Track D: Memory & Hash Maps (M1–M5 Done)', name: 'M1: Order-Preserving SoA Control-Byte Map', sub: 'Included (06_hashmap: 78.4 → 63.5 ms, #1)' },
-      { id: 'M2', done: true, group: 'Track D: Memory & Hash Maps (M1–M5 Done)', name: 'M2: TLS Ordinary Region Chunk Freelist', sub: 'Included (4 KB–128 KB, max 448 KB/thread)' },
-      { id: 'M3', done: true, group: 'Track D: Memory & Hash Maps (M1–M5 Done)', name: 'M3: Reclaim Old Map Growth Tables', sub: 'Included (RSS: 15.9 → 5.9 MB, -62.9%)' },
-      { id: 'M4', done: true, group: 'Track D: Memory & Hash Maps (M1–M5 Done)', name: 'M4: Fuse Same-Key Map Read-Modify-Write', sub: 'Included (single hash/probe update path)' },
-      { id: 'M5', done: true, group: 'Track D: Memory & Hash Maps (M1–M5 Done)', name: 'M5: Single-Block & Lazy Empty Map Allocation', sub: 'Included in Wave 3 (5–6 mallocs→1; HashMap build -19.0%)' },
-      { id: 'M6', group: 'Track D: Memory & Hash Maps (M1–M5 Done)', name: 'M6: Reclaimable Large-Slice Growth Buffers', sub: '~50% lower peak RSS for growing slices in long-lived regions' },
+      { id: 'M1', done: true, group: 'Track D: Memory & Hash Maps (M1–M5 Done; M6 Deferred)', name: 'M1: Order-Preserving SoA Control-Byte Map', sub: 'Included (06_hashmap: 78.4 → 65.0 ms, #1)' },
+      { id: 'M2', done: true, group: 'Track D: Memory & Hash Maps (M1–M5 Done; M6 Deferred)', name: 'M2: TLS Ordinary Region Chunk Freelist', sub: 'Included (4 KB–128 KB, max 448 KB/thread)' },
+      { id: 'M3', done: true, group: 'Track D: Memory & Hash Maps (M1–M5 Done; M6 Deferred)', name: 'M3: Reclaim Old Map Growth Tables', sub: 'Included (RSS: 15.9 → 5.9 MB, -62.9%)' },
+      { id: 'M4', done: true, group: 'Track D: Memory & Hash Maps (M1–M5 Done; M6 Deferred)', name: 'M4: Fuse Same-Key Map Read-Modify-Write', sub: 'Included (single hash/probe update path)' },
+      { id: 'M5', done: true, group: 'Track D: Memory & Hash Maps (M1–M5 Done; M6 Deferred)', name: 'M5: Single-Block & Lazy Empty Map Allocation', sub: 'Included in Wave 3 (5–6 mallocs→1; HashMap build 166.2 ms)' },
+      { id: 'M6', group: 'Track D: Memory & Hash Maps (M1–M5 Done; M6 Deferred)', name: 'M6: Reclaimable Large-Slice Growth Buffers', sub: 'Deferred to Pools (preserves copy-on-alias safety)' },
 
-      { id: 'S1', done: true, group: 'Track E: SafeBlocks & Locking (S1–S3 Done)', name: 'S1: Specialized Single/Dual-Lock SafeBlock Fast Path', sub: 'Included (SafeBlocks: 34.4 → 5.9 ms, #1)' },
-      { id: 'S2', done: true, group: 'Track E: SafeBlocks & Locking (S1–S3 Done)', name: 'S2: Compact 8-Byte Atomic + Linux Futex RwLock', sub: 'Included (64 B → 8 B; beats Rust/Zig/C/Go)' },
+      { id: 'S1', done: true, group: 'Track E: SafeBlocks & Locking (S1–S3 Done)', name: 'S1: Specialized Single/Dual-Lock SafeBlock Fast Path', sub: 'Included (SafeBlocks: 34.4 → 6.1 ms / 6.0 mean)' },
+      { id: 'S2', done: true, group: 'Track E: SafeBlocks & Locking (S1–S3 Done)', name: 'S2: Compact 8-Byte Atomic + Linux Futex RwLock', sub: 'Included (64 B → 8 B; beats Zig/C/Go)' },
       { id: 'S3', done: true, group: 'Track E: SafeBlocks & Locking (S1–S3 Done)', name: 'S3: LIFO Held-Lock Stack & Single TLS Lookup', sub: 'Included (3→1 TLS lookups, O(1) LIFO pop)' },
 
-      { id: 'B3', done: true, group: 'Track F: Build & C Backend (B1–B3 Done; B4 Open)', name: 'B3: Cold Traps, UNLIKELY & Outlined map_remake', sub: 'Included (HashMap compile 380 → 173 ms, bin 26.2 → 18.2 KB)' },
-      { id: 'B1', done: true, group: 'Track F: Build & C Backend (B1–B3 Done; B4 Open)', name: 'B1: static Linkage & Reachability DCE', sub: 'Included (Web C 8,124 → 2,064, -O2 bin 246 → 74 KB)' },
-      { id: 'B2', done: true, group: 'Track F: Build & C Backend (B1–B3 Done; B4 Open)', name: 'B2: Selective VELA_RT_NEED_* Runtime Gating', sub: 'Included (preprocessed -58.1%, batch builds -24% to -41%)' },
-      { id: 'W6', done: true, group: 'Track B: Web Servers & std/web (W1–W4, W6–W10 Done)', name: 'W6: Compact RouteEntry & In-Place Array Init', sub: 'Included (RouteEntry 4,208 → 104 B, Router 539 → 79 KB)' },
-      { id: 'W7', done: true, group: 'Track B: Web Servers & std/web (W1–W4, W6–W10 Done)', name: 'W7: Lazy Scheduler Worker Pool Scaling', sub: 'Included (21 → 4 threads; web RSS 3.3 → 2.0 MB)' },
-      { id: 'W8', done: true, group: 'Track B: Web Servers & std/web (W1–W4, W6–W10 Done)', name: 'W8: Stack-First Socket Read & Bump Rewind', sub: 'Included (4 KB bucket; web 91.2k → 99.9k req/s)' },
-      { id: 'T1', done: true, group: 'Track G: Text, JSON & I/O (T1–T3 Done; T4 Open)', name: 'T1: Fast Base-10 Integer Formatting', sub: 'Included (7.02× faster than snprintf)' },
-      { id: 'T2', done: true, group: 'Track G: Text, JSON & I/O (T1–T3 Done; T4 Open)', name: 'T2: Linear JSON Stringify & Direct Region Writer', sub: 'Included (5k nested objs in 9.73 ms; zero copy)' },
-      { id: 'T3', done: true, group: 'Track G: Text, JSON & I/O (T1–T3 Done; T4 Open)', name: 'T3: Thread-Safe Paged File Table & Drop fflush', sub: 'Included (ABA-free atomic state; fixes race)' }
+      { id: 'B3', done: true, group: 'Track F: Build & C Backend (B1–B4 All Done)', name: 'B3: Cold Traps, UNLIKELY & Outlined map_remake', sub: 'Included (HashMap compile 380 → 166 ms, bin 26.2 → 18.2 KB)' },
+      { id: 'B1', done: true, group: 'Track F: Build & C Backend (B1–B4 All Done)', name: 'B1: static Linkage & Reachability DCE', sub: 'Included (Web C 8,124 → 2,064, -O2 bin 246 → 70 KB)' },
+      { id: 'B2', done: true, group: 'Track F: Build & C Backend (B1–B4 All Done)', name: 'B2: Selective VELA_RT_NEED_* Runtime Gating', sub: 'Included (preprocessed -58.1%, batch builds -24% to -41%)' },
+      { id: 'B4', done: true, group: 'Track F: Build & C Backend (B1–B4 All Done)', name: 'B4: Linker Section GC (--gc-sections / -dead_strip)', sub: 'Included in Wave 4 (Web bin 94.3 KB -O3 / 70.3 KB -O2)' },
+      { id: 'W6', done: true, group: 'Track B: Web Servers & std/web (W1–W10 All Done)', name: 'W6: Compact RouteEntry & In-Place Array Init', sub: 'Included (RouteEntry 4,208 → 104 B, Router 539 → 79 KB)' },
+      { id: 'W7', done: true, group: 'Track B: Web Servers & std/web (W1–W10 All Done)', name: 'W7: Lazy Scheduler Worker Pool Scaling', sub: 'Included (21 → 4 threads; web RSS 3.3 → 2.0 MB)' },
+      { id: 'W8', done: true, group: 'Track B: Web Servers & std/web (W1–W10 All Done)', name: 'W8: Stack-First Socket Read & Bump Rewind', sub: 'Included (4 KB bucket; web 91.2k → 99.9k req/s)' },
+      { id: 'T1', done: true, group: 'Track G: Text, JSON & I/O (T1–T4 All Done)', name: 'T1: Fast Base-10 Integer Formatting', sub: 'Included (7.02× faster than snprintf)' },
+      { id: 'T2', done: true, group: 'Track G: Text, JSON & I/O (T1–T4 All Done)', name: 'T2: Linear JSON Stringify & Direct Region Writer', sub: 'Included (5k nested objs in 9.73 ms; zero copy)' },
+      { id: 'T3', done: true, group: 'Track G: Text, JSON & I/O (T1–T4 All Done)', name: 'T3: Thread-Safe Paged File Table & Drop fflush', sub: 'Included (ABA-free atomic state; fixes race)' },
+      { id: 'T4', done: true, group: 'Track G: Text, JSON & I/O (T1–T4 All Done)', name: 'T4: SWAR Fast String Escaping & JSON Scanning', sub: 'Included in Wave 4 (5.94× 4 KB -O2, 4.31× 32 B -O3)' }
     ];
 
     const PRESETS = [
-      { label: 'Current Baseline (Jan 2 Wave 3)', ids: [] },
-      { label: '+ 1:1 Concurrency Polish (C5)', ids: ['C5'] },
-      { label: '+ Full Ideal (C5 + M:N Fibers C3/C4)', ids: ['C5','C3','C4'] }
+      { label: 'Current Baseline (Jan 2 Wave 4)', ids: [] },
+      { label: '+ M:N Fibers (C3 + C4)', ids: ['C3','C4'] }
     ];
 
     const BENCH_MODEL = [
       {
-        id: '01_mandelbrot', title: '01 Mandelbrot (2000x2000)', unit: 'ms', higher: false, base: 173.4,
-        peers: [{ label: 'C', val: 160.9, color: '#3b82f6' }, { label: 'Zig', val: 175.3, color: '#eab308' }, { label: 'Rust', val: 176.4, color: '#f97316' }, { label: 'Go', val: 182.2, color: '#06b6d4' }],
-        calc: () => 173.4
+        id: '01_mandelbrot', title: '01 Mandelbrot (2000x2000)', unit: 'ms', higher: false, base: 173.5,
+        peers: [{ label: 'C', val: 163.1, color: '#3b82f6' }, { label: 'Zig', val: 174.7, color: '#eab308' }, { label: 'Rust', val: 177.8, color: '#f97316' }, { label: 'Go', val: 181.2, color: '#06b6d4' }],
+        calc: () => 173.5
       },
       {
-        id: '02_binary_trees', title: '02 Binary Trees (Depth 16)', unit: 'ms', higher: false, base: 82.0,
-        peers: [{ label: 'C', val: 232.9, color: '#3b82f6' }, { label: 'Zig (Arena)', val: 247.2, color: '#eab308' }, { label: 'Rust', val: 268.9, color: '#f97316' }, { label: 'Go (GC)', val: 321.5, color: '#06b6d4' }],
-        calc: () => 82.0
+        id: '02_binary_trees', title: '02 Binary Trees (Depth 16)', unit: 'ms', higher: false, base: 82.6,
+        peers: [{ label: 'C', val: 237.1, color: '#3b82f6' }, { label: 'Zig (Arena)', val: 247.0, color: '#eab308' }, { label: 'Rust', val: 261.3, color: '#f97316' }, { label: 'Go (GC)', val: 327.8, color: '#06b6d4' }],
+        calc: () => 82.6
       },
       {
-        id: '03_concurrency', title: '03 Token Ring (100k Hops)', unit: 'ms', higher: false, base: 31.3,
-        peers: [{ label: 'Go', val: 15.2, color: '#06b6d4' }, { label: 'Rust (mpsc)', val: 228.4, color: '#f97316' }, { label: 'C (pthread)', val: 249.1, color: '#3b82f6' }, { label: 'Zig', val: 263.5, color: '#eab308' }],
+        id: '03_concurrency', title: '03 Token Ring (100k Hops)', unit: 'ms', higher: false, base: 28.5,
+        peers: [{ label: 'Go', val: 16.1, color: '#06b6d4' }, { label: 'Rust (mpsc)', val: 230.1, color: '#f97316' }, { label: 'Zig', val: 235.3, color: '#eab308' }, { label: 'C (pthread)', val: 252.2, color: '#3b82f6' }],
         calc: on => {
-          let t = 31.3;
-          if (on('C5')) t *= 0.95;
+          let t = 28.5;
           if (on('C3')) t *= 0.62;
           if (on('C4')) t *= 0.80;
           return Math.max(14.5, t);
         }
       },
       {
-        id: '04_quicksort', title: '04 Quicksort (2.5M int)', unit: 'ms', higher: false, base: 169.1,
-        peers: [{ label: 'Zig', val: 144.0, color: '#eab308' }, { label: 'Rust', val: 146.1, color: '#f97316' }, { label: 'C', val: 162.2, color: '#3b82f6' }, { label: 'Go', val: 170.8, color: '#06b6d4' }],
-        calc: () => 169.1
+        id: '04_quicksort', title: '04 Quicksort (2.5M int)', unit: 'ms', higher: false, base: 169.2,
+        peers: [{ label: 'Zig', val: 144.4, color: '#eab308' }, { label: 'Rust', val: 146.0, color: '#f97316' }, { label: 'C', val: 162.3, color: '#3b82f6' }, { label: 'Go', val: 174.6, color: '#06b6d4' }],
+        calc: () => 169.2
       },
       {
-        id: '05_prime_sieve', title: '05 Prime Sieve (30M)', unit: 'ms', higher: false, base: 126.2,
-        peers: [{ label: 'C', val: 100.5, color: '#3b82f6' }, { label: 'Rust', val: 102.2, color: '#f97316' }, { label: 'Zig', val: 104.0, color: '#eab308' }, { label: 'Go', val: 106.8, color: '#06b6d4' }],
-        calc: () => 126.2
+        id: '05_prime_sieve', title: '05 Prime Sieve (30M)', unit: 'ms', higher: false, base: 126.3,
+        peers: [{ label: 'Zig', val: 99.3, color: '#eab308' }, { label: 'C', val: 103.5, color: '#3b82f6' }, { label: 'Rust', val: 104.4, color: '#f97316' }, { label: 'Go', val: 112.6, color: '#06b6d4' }],
+        calc: () => 126.3
       },
       {
-        id: '06_hashmap', title: '06 Hash Map (5M Ops)', unit: 'ms', higher: false, base: 63.5,
-        peers: [{ label: 'C', val: 66.5, color: '#3b82f6' }, { label: 'Zig', val: 70.2, color: '#eab308' }, { label: 'Rust', val: 72.4, color: '#f97316' }, { label: 'Go', val: 87.1, color: '#06b6d4' }],
-        calc: () => 63.5
+        id: '06_hashmap', title: '06 Hash Map (5M Ops)', unit: 'ms', higher: false, base: 65.0,
+        peers: [{ label: 'C', val: 65.7, color: '#3b82f6' }, { label: 'Zig', val: 67.1, color: '#eab308' }, { label: 'Rust', val: 69.6, color: '#f97316' }, { label: 'Go', val: 85.3, color: '#06b6d4' }],
+        calc: () => 65.0
       },
       {
-        id: '07_web_server', title: '07 HTTP Web Server', unit: 'req/s', higher: true, base: 103002,
-        peers: [{ label: 'Zig', val: 118853, color: '#eab308' }, { label: 'Rust', val: 118652, color: '#f97316' }, { label: 'C', val: 113788, color: '#3b82f6' }, { label: 'Go', val: 56354, color: '#06b6d4' }],
+        id: '07_web_server', title: '07 HTTP Web Server', unit: 'req/s', higher: true, base: 103890,
+        peers: [{ label: 'Rust', val: 115995, color: '#f97316' }, { label: 'C', val: 114747, color: '#3b82f6' }, { label: 'Zig', val: 106153, color: '#eab308' }, { label: 'Go', val: 55531, color: '#06b6d4' }],
         calc: on => {
-          let rps = 103002;
+          let rps = 103890;
           if (on('C3')) rps *= 1.06;
           return Math.min(145000, Math.round(rps));
         }
       },
       {
-        id: '08_nbody', title: '08 N-Body Orbit (5M)', unit: 'ms', higher: false, base: 164.1,
-        peers: [{ label: 'Zig', val: 143.6, color: '#eab308' }, { label: 'Rust', val: 144.0, color: '#f97316' }, { label: 'C', val: 156.6, color: '#3b82f6' }, { label: 'Go', val: 279.1, color: '#06b6d4' }],
-        calc: () => 164.1
+        id: '08_nbody', title: '08 N-Body Orbit (5M)', unit: 'ms', higher: false, base: 165.5,
+        peers: [{ label: 'Rust', val: 141.0, color: '#f97316' }, { label: 'Zig', val: 143.8, color: '#eab308' }, { label: 'C', val: 159.7, color: '#3b82f6' }, { label: 'Go', val: 280.9, color: '#06b6d4' }],
+        calc: () => 165.5
       },
       {
-        id: '09_matmul', title: '09 Matmul (N=1000)', unit: 'ms', higher: false, base: 150.0,
-        peers: [{ label: 'C', val: 135.5, color: '#3b82f6' }, { label: 'Rust', val: 147.5, color: '#f97316' }, { label: 'Zig', val: 238.6, color: '#eab308' }, { label: 'Go', val: 457.8, color: '#06b6d4' }],
-        calc: () => 150.0
+        id: '09_matmul', title: '09 Matmul (N=1000)', unit: 'ms', higher: false, base: 153.1,
+        peers: [{ label: 'C', val: 136.9, color: '#3b82f6' }, { label: 'Rust', val: 146.5, color: '#f97316' }, { label: 'Zig', val: 237.0, color: '#eab308' }, { label: 'Go', val: 452.0, color: '#06b6d4' }],
+        calc: () => 153.1
       },
       {
-        id: '10_safeblock', title: '10 SafeBlocks Ledger (500k)', unit: 'ms', higher: false, base: 5.9,
-        peers: [{ label: 'Rust', val: 6.1, color: '#f97316' }, { label: 'C', val: 8.9, color: '#3b82f6' }, { label: 'Zig', val: 9.1, color: '#eab308' }, { label: 'Go', val: 11.0, color: '#06b6d4' }],
-        calc: () => 5.9
+        id: '10_safeblock', title: '10 SafeBlocks Ledger (500k)', unit: 'ms', higher: false, base: 6.1,
+        peers: [{ label: 'Rust', val: 6.0, color: '#f97316' }, { label: 'Zig', val: 8.9, color: '#eab308' }, { label: 'C', val: 9.0, color: '#3b82f6' }, { label: 'Go', val: 10.9, color: '#06b6d4' }],
+        calc: () => 6.1
       }
     ];
 

@@ -168,9 +168,7 @@ task parse_string(raw: text@r, flex& pos: int, r: region default) -> text@r ~ Js
             ; Plain bytes run to the next quote, backslash, or control character, which are all
             ; single bytes, so the run never ends inside a character.
             fixed start = pos
-            loop pos < raw.len and raw[pos] != '"' and raw[pos] != '\\' and raw[pos] >= ' '
-                pos++
-            fi
+            pos = native_json_plain_end(raw, pos)
             out = "{out}{raw[start..pos]}" at r
         fi
     fi
@@ -632,3 +630,5 @@ fi
 task json_of<T: shown>(val: T, r: region default) -> text@r
     <- val.json(r)
 fi
+
+priv native task native_json_plain_end(raw: text@p, pos: int) -> int

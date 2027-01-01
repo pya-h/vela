@@ -2732,30 +2732,45 @@ static inline void vela__rt__put_text(vela__rt__writer* w, vela__rt__text x) {
 }
 
 /* Escapes '{' alongside quotes/backslashes so printed text remains a valid Vela literal. */
-static inline void vela__rt__put_quoted(vela__rt__writer* w, vela__rt__text x) {
-    VELA__RT__PUT(w, "\"");
-    size_t from = 0;
-    size_t len = x.len < 0 ? 0 : (size_t)x.len;
-    for (size_t i = 0; i < len; i++) {
-        const char* escape = NULL;
-        switch (x.bytes[i]) {
-        case '"': escape = "\\\""; break;
-        case '\\': escape = "\\\\"; break;
-        case '\n': escape = "\\n"; break;
-        case '\t': escape = "\\t"; break;
-        case '\r': escape = "\\r"; break;
-        case '\0': escape = "\\0"; break;
-        case '{': escape = "\\{"; break;
-        case '}': escape = "\\}"; break;
-        default: break;
-        }
-        if (escape != NULL) {
-            vela__rt__put(w, x.bytes + from, i - from);
-            vela__rt__put(w, escape, 2);
-            from = i + 1;
-        }
+static inline const char* vela__rt__quoted_escape(uint8_t c) {
+    switch (c) {
+    case '"': return "\\\"";
+    case '\\': return "\\\\";
+    case '\n': return "\\n";
+    case '\t': return "\\t";
+    case '\r': return "\\r";
+    case '\0': return "\\0";
+    case '{': return "\\{";
+    case '}': return "\\}";
+    default: return NULL;
     }
-    vela__rt__put(w, x.bytes + from, len - from);
+}
+
+static inline void vela__rt__put_quoted(vela__rt__writer* w, vela__rt__text x) {
+    static const uint8_t needs_escape[256] = {
+        ['"'] = 1, ['\\'] = 1, ['\n'] = 1, ['\t'] = 1,
+        ['\r'] = 1, ['\0'] = 1, ['{'] = 1, ['}'] = 1
+    };
+    VELA__RT__PUT(w, "\"");
+    const uint8_t* bytes = (const uint8_t*)x.bytes;
+    size_t len = x.len < 0 ? 0 : (size_t)x.len;
+    size_t from = 0;
+    size_t i = 0;
+    while (i < len) {
+        if (!needs_escape[bytes[i]]) {
+            i++;
+            continue;
+        }
+        if (i > from) {
+            vela__rt__put(w, x.bytes + from, i - from);
+        }
+        vela__rt__put(w, vela__rt__quoted_escape(bytes[i]), 2);
+        i++;
+        from = i;
+    }
+    if (len > from) {
+        vela__rt__put(w, x.bytes + from, len - from);
+    }
     VELA__RT__PUT(w, "\"");
 }
 
@@ -2817,12 +2832,55 @@ static inline vela__rt__text vela__rt__built(vela__rt__writer* w, vela__rt__regi
     return t;
 }
 
+/* Returns the length of the leading RFC 8259 plain-byte run (no '"', '\\', or < 0x20).
+   Cross-byte borrow in SWAR may stop one word early; the byte tail guarantees exactness. */
+static inline size_t vela__rt__json_plain_len(const char* bytes, size_t len) {
+    size_t i = 0;
+    while (len - i >= 8) {
+        uint64_t v;
+        memcpy(&v, bytes + i, 8);
+        uint64_t lt_space = (v - UINT64_C(0x2020202020202020)) & ~v & UINT64_C(0x8080808080808080);
+        uint64_t xq = v ^ UINT64_C(0x2222222222222222);
+        uint64_t has_quote = (xq - UINT64_C(0x0101010101010101)) & ~xq & UINT64_C(0x8080808080808080);
+        uint64_t xb = v ^ UINT64_C(0x5c5c5c5c5c5c5c5c);
+        uint64_t has_slash = (xb - UINT64_C(0x0101010101010101)) & ~xb & UINT64_C(0x8080808080808080);
+        if ((lt_space | has_quote | has_slash) != 0) {
+            break;
+        }
+        i += 8;
+    }
+    while (i < len) {
+        uint8_t c = (uint8_t)bytes[i];
+        if (c < 0x20 || c == '"' || c == '\\') {
+            break;
+        }
+        i++;
+    }
+    return i;
+}
+
+static inline int64_t vela__rt__json_plain_end(vela__rt__text raw, int64_t pos) {
+    if (pos < 0 || pos >= raw.len) {
+        return pos;
+    }
+    return pos + (int64_t)vela__rt__json_plain_len(raw.bytes + pos, (size_t)(raw.len - pos));
+}
+
 /* Escapes a string according to RFC 8259 JSON format. */
 static inline void vela__rt__put_json_text(vela__rt__writer* w, vela__rt__text x) {
+    static const char hex[] = "0123456789abcdef";
     VELA__RT__PUT(w, "\"");
-    size_t from = 0;
+    size_t i = 0;
     size_t len = x.len < 0 ? 0 : (size_t)x.len;
-    for (size_t i = 0; i < len; i++) {
+    while (i < len) {
+        size_t plain = vela__rt__json_plain_len(x.bytes + i, len - i);
+        if (plain > 0) {
+            vela__rt__put(w, x.bytes + i, plain);
+            i += plain;
+            if (i >= len) {
+                break;
+            }
+        }
         uint8_t c = (uint8_t)x.bytes[i];
         const char* escape = NULL;
         switch (c) {
@@ -2836,19 +2894,14 @@ static inline void vela__rt__put_json_text(vela__rt__writer* w, vela__rt__text x
         default: break;
         }
         if (escape != NULL) {
-            vela__rt__put(w, x.bytes + from, i - from);
             vela__rt__put(w, escape, 2);
-            from = i + 1;
-        } else if (c < 0x20) {
-            /* The other control characters have no short escape. */
-            char code[7];
-            snprintf(code, sizeof code, "\\u%04x", (unsigned)c);
-            vela__rt__put(w, x.bytes + from, i - from);
+        } else {
+            /* The other control characters (< 0x20) have no short escape. */
+            char code[6] = { '\\', 'u', '0', '0', hex[(c >> 4) & 0x0fu], hex[c & 0x0fu] };
             vela__rt__put(w, code, 6);
-            from = i + 1;
         }
+        i++;
     }
-    vela__rt__put(w, x.bytes + from, len - from);
     VELA__RT__PUT(w, "\"");
 }
 
@@ -5848,6 +5901,35 @@ static inline bool vela__rt__web_poll_is_writable(int64_t handle) {
     size_t idx = vela__rt__poll_hash_find(table, handle);
     return idx != (size_t)-1 && (table->entries[idx].revents & 2) != 0;
 }
+
+static inline int64_t vela__rt__web_poll_ready_count(void) {
+    vela__rt__poll_table* table = vela__rt__poll_table_get();
+    return (int64_t)table->ready_count;
+}
+
+static inline int64_t vela__rt__web_poll_ready_at(int64_t index) {
+    vela__rt__poll_table* table = vela__rt__poll_table_get();
+    if (index < 0 || (size_t)index >= table->ready_count) {
+        return -1;
+    }
+    size_t entry_idx = table->ready_indices[(size_t)index];
+    if (entry_idx >= table->entry_count || !table->entries[entry_idx].active) {
+        return -1;
+    }
+    return table->entries[entry_idx].handle;
+}
+
+static inline int64_t vela__rt__web_poll_ready_revents_at(int64_t index) {
+    vela__rt__poll_table* table = vela__rt__poll_table_get();
+    if (index < 0 || (size_t)index >= table->ready_count) {
+        return 0;
+    }
+    size_t entry_idx = table->ready_indices[(size_t)index];
+    if (entry_idx >= table->entry_count || !table->entries[entry_idx].active) {
+        return 0;
+    }
+    return (int64_t)table->entries[entry_idx].revents;
+}
 #endif
 
 #if VELA_RT_NEED_TEXT_EXTRA || VELA_RT_NEED_SOCKETS
@@ -8438,6 +8520,8 @@ typedef struct vela__rt__sched_task {
     struct vela__rt__sched_task* next;
 } vela__rt__sched_task;
 
+enum { VELA__RT__SCHED_FREE_CAP = 256 };
+
 typedef struct vela__rt__sched_pool {
     bool initialized;
     bool running;
@@ -8446,15 +8530,17 @@ typedef struct vela__rt__sched_pool {
     size_t busy_workers;
     size_t queued;
     size_t extra_helpers;
+    size_t free_count;
     vela__rt__sched_task* head;
     vela__rt__sched_task* tail;
+    vela__rt__sched_task* free_list;
     pthread_mutex_t lock;
     pthread_cond_t work_cond;
     pthread_cond_t helper_cond;
 } vela__rt__sched_pool;
 
 static vela__rt__sched_pool vela__rt__global_sched_pool = {
-    false, false, 0, 0, 0, 0, 0, NULL, NULL,
+    false, false, 0, 0, 0, 0, 0, 0, NULL, NULL, NULL,
     PTHREAD_MUTEX_INITIALIZER, PTHREAD_COND_INITIALIZER, PTHREAD_COND_INITIALIZER
 };
 
@@ -8470,6 +8556,16 @@ static inline vela__rt__sched_task* vela__rt__sched_pop_locked(void) {
         vela__rt__global_sched_pool.queued--;
     }
     return task;
+}
+
+static inline void vela__rt__sched_recycle_locked(vela__rt__sched_task* task) {
+    if (vela__rt__global_sched_pool.running && vela__rt__global_sched_pool.free_count < VELA__RT__SCHED_FREE_CAP) {
+        task->next = vela__rt__global_sched_pool.free_list;
+        vela__rt__global_sched_pool.free_list = task;
+        vela__rt__global_sched_pool.free_count++;
+    } else {
+        free(task);
+    }
 }
 
 static inline void* vela__rt__sched_helper(void* arg);
@@ -8513,8 +8609,13 @@ static inline void vela__rt__sched_ensure_progress(void) {
 
 static inline void* vela__rt__sched_helper(void* arg) {
     (void)arg;
+    vela__rt__sched_task* done = NULL;
     for (;;) {
         pthread_mutex_lock(&vela__rt__global_sched_pool.lock);
+        if (done != NULL) {
+            vela__rt__sched_recycle_locked(done);
+            done = NULL;
+        }
         vela__rt__sched_task* task = vela__rt__sched_pop_locked();
         if (task == NULL) {
             vela__rt__global_sched_pool.extra_helpers--;
@@ -8524,7 +8625,7 @@ static inline void* vela__rt__sched_helper(void* arg) {
         }
         pthread_mutex_unlock(&vela__rt__global_sched_pool.lock);
         task->fn(task->arg);
-        free(task);
+        done = task;
     }
     return NULL;
 }
@@ -8548,9 +8649,9 @@ static inline void* vela__rt__sched_worker(void* arg) {
 
         if (task != NULL) {
             task->fn(task->arg);
-            free(task);
             pthread_mutex_lock(&vela__rt__global_sched_pool.lock);
             vela__rt__global_sched_pool.busy_workers--;
+            vela__rt__sched_recycle_locked(task);
             pthread_mutex_unlock(&vela__rt__global_sched_pool.lock);
         }
     }
@@ -8576,10 +8677,16 @@ static inline void vela__rt__sched_submit(void (*fn)(void* arg), void* arg) {
     if (fn == NULL) return;
     pthread_mutex_lock(&vela__rt__global_sched_pool.lock);
     vela__rt__sched_init_if_needed();
-    vela__rt__sched_task* task = (vela__rt__sched_task*)malloc(sizeof(vela__rt__sched_task));
-    if (task == NULL) {
-        pthread_mutex_unlock(&vela__rt__global_sched_pool.lock);
-        vela__rt__out_of_memory();
+    vela__rt__sched_task* task = vela__rt__global_sched_pool.free_list;
+    if (task != NULL) {
+        vela__rt__global_sched_pool.free_list = task->next;
+        vela__rt__global_sched_pool.free_count--;
+    } else {
+        task = (vela__rt__sched_task*)malloc(sizeof(vela__rt__sched_task));
+        if (task == NULL) {
+            pthread_mutex_unlock(&vela__rt__global_sched_pool.lock);
+            vela__rt__out_of_memory();
+        }
     }
     task->fn = fn;
     task->arg = arg;
@@ -8610,16 +8717,22 @@ typedef struct vela__rt__select_node {
 typedef struct vela__rt__chan_slot vela__rt__chan_slot;
 
 typedef struct vela__rt__chan {
-    pthread_mutex_t lock;
-    pthread_cond_t not_empty;
-    pthread_cond_t not_full;
-    pthread_cond_t done_cond;
+    /* Read-mostly ring config shared by producers and consumers. */
     uint8_t* buffer;
     _Atomic size_t* cell_seq;
     size_t cap;
     size_t item_size;
+    /* Each lookup pins the slot it came from; chan_destroy marks the slot
+       closed against new lookups, clears it, and waits for every pin before
+       freeing this struct, so copied handles never race with reclamation. */
+    vela__rt__chan_slot* slot;
+    /* Explicit 64-byte spacers prevent false sharing across hot atomic groups
+       even when malloc returns only 16-byte alignment. */
+    uint8_t pad_enqueue[64];
     _Atomic size_t enqueue_pos;
+    uint8_t pad_dequeue[64];
     _Atomic size_t dequeue_pos;
+    uint8_t pad_wake[64];
     /* High bits gate closing/closed; low bits count active senders so a
        normal close drains them before announcing CLOSED to receivers. */
     _Atomic uint32_t gate;
@@ -8627,6 +8740,11 @@ typedef struct vela__rt__chan {
     _Atomic uint32_t space_epoch;
     _Atomic uint32_t data_waiters;
     _Atomic uint32_t space_waiters;
+    uint8_t pad_cold[64];
+    pthread_mutex_t lock;
+    pthread_cond_t not_empty;
+    pthread_cond_t not_full;
+    pthread_cond_t done_cond;
     bool is_commitment;
     bool worker_done;
     bool region_spliced;
@@ -8640,10 +8758,6 @@ typedef struct vela__rt__chan {
     _Atomic bool actor_attached;
     vela__rt__select_node* waiters;
     _Atomic(vela__rt__select_node*) waiters_head;
-    /* Each lookup pins the slot it came from; chan_destroy marks the slot
-       closed against new lookups, clears it, and waits for every pin before
-       freeing this struct, so copied handles never race with reclamation. */
-    vela__rt__chan_slot* slot;
 } vela__rt__chan;
 
 #define VELA__RT__CHAN_GATE_CLOSING ((uint32_t)1u << 31)
@@ -9962,7 +10076,15 @@ static inline void vela__rt__sched_stop(void) {
     while (vela__rt__global_sched_pool.extra_helpers > 0) {
         pthread_cond_wait(&vela__rt__global_sched_pool.helper_cond, &vela__rt__global_sched_pool.lock);
     }
+    vela__rt__sched_task* free_node = vela__rt__global_sched_pool.free_list;
+    vela__rt__global_sched_pool.free_list = NULL;
+    vela__rt__global_sched_pool.free_count = 0;
     pthread_mutex_unlock(&vela__rt__global_sched_pool.lock);
+    while (free_node != NULL) {
+        vela__rt__sched_task* next = free_node->next;
+        free(free_node);
+        free_node = next;
+    }
 }
 #endif
 

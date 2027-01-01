@@ -1337,40 +1337,105 @@ task cleanup_event_loop(server_sock: Socket, flex& conns: [ActiveConn#64])
 fi
 
 ; Closes a connection and frees its slot; what its socket kept goes with it.
-priv task drop_conn_dyn(flex& conns: [ActiveConn]@s, index: int, server_sock: Socket)
+priv task timer_unlink(flex& timer_prev: [int]@s, flex& timer_next: [int]@s, flex& timer_bucket: [int]@s, flex& wheel_heads: [int]@s, idx: int)
+    fixed b = timer_bucket[idx]
+    when b < 0
+        <-
+    fi
+    fixed prev = timer_prev[idx]
+    fixed next = timer_next[idx]
+    when prev >= 0
+        timer_next[prev] = next
+    else
+        wheel_heads[b] = next
+    fi
+    when next >= 0
+        timer_prev[next] = prev
+    fi
+    timer_prev[idx] = -1
+    timer_next[idx] = -1
+    timer_bucket[idx] = -1
+fi
+
+priv task timer_arm(flex& timer_prev: [int]@s, flex& timer_next: [int]@s, flex& timer_bucket: [int]@s, flex& wheel_heads: [int]@s, idx: int, now: int, timeout_ms: int, last_bucket: int)
+    timer_unlink(&timer_prev, &timer_next, &timer_bucket, &wheel_heads, idx)
+    fixed safe_timeout = when timeout_ms > 0 timeout_ms else 250 fi
+    flex target = (now + safe_timeout + 249) / 250
+    when target <= last_bucket
+        target = last_bucket + 1
+    fi
+    fixed b = target % 256
+    fixed head = wheel_heads[b]
+    timer_prev[idx] = -1
+    timer_next[idx] = head
+    timer_bucket[idx] = b
+    when head >= 0
+        timer_prev[head] = idx
+    fi
+    wheel_heads[b] = idx
+fi
+
+priv task drop_conn_dyn(flex& conns: [ActiveConn]@s, flex& free_slots: [int]@s, flex& handle_to_slot: [int: int]@s, flex& timer_prev: [int]@s, flex& timer_next: [int]@s, flex& timer_bucket: [int]@s, flex& wheel_heads: [int]@s, s: region, index: int, server_sock: Socket)
+    timer_unlink(&timer_prev, &timer_next, &timer_bucket, &wheel_heads, index)
+    fixed h = conns[index].sock.raw_handle()
+    when handle_to_slot.has(h)
+        handle_to_slot.del(h)
+    fi
     Poll.unwatch(conns[index].sock)
     flex cs = conns[index].sock
     cs.close() { failure _ }
     conns[index] = ActiveConn { sock: server_sock, active: false }
+    free_slots.add(index)
 fi
 
-priv task after_response_dyn(flex& conns: [ActiveConn]@s, index: int, sock: Socket, keep: bool, server_sock: Socket)
+priv task after_response_dyn(flex& conns: [ActiveConn]@s, flex& free_slots: [int]@s, flex& handle_to_slot: [int: int]@s, flex& timer_prev: [int]@s, flex& timer_next: [int]@s, flex& timer_bucket: [int]@s, flex& wheel_heads: [int]@s, s: region, index: int, sock: Socket, keep: bool, server_sock: Socket, now: int, idle_timeout_ms: int, last_bucket: int)
     fixed queued = native_socket_queued(sock.raw_handle())
     when queued == 0 and not keep
-        drop_conn_dyn(&conns, index, server_sock)
+        drop_conn_dyn(&conns, &free_slots, &handle_to_slot, &timer_prev, &timer_next, &timer_bucket, &wheel_heads, s, index, server_sock)
         <-
     fi
     Poll.watch(sock, when queued > 0 2 else 1 fi)
-    conns[index] = ActiveConn { sock: sock, active: true, last_active: time_ms(), reading: false, closing: not keep }
+    conns[index] = ActiveConn { sock: sock, active: true, last_active: now, reading: false, closing: not keep }
+    timer_arm(&timer_prev, &timer_next, &timer_bucket, &wheel_heads, index, now, idle_timeout_ms, last_bucket)
 fi
 
-priv task event_loop_tick_dyn(server: Server@p, server_sock: Socket, flex& conns: [ActiveConn]@s, s: region, handler: (Request@r, @r) -> Response@r ~ WebError@r, timeout_ms: int, max_conns: int)
+priv task event_loop_tick_dyn(server: Server@p, server_sock: Socket, flex& conns: [ActiveConn]@s, flex& free_slots: [int]@s, flex& handle_to_slot: [int: int]@s, flex& timer_prev: [int]@s, flex& timer_next: [int]@s, flex& timer_bucket: [int]@s, flex& wheel_heads: [int]@s, flex& last_bucket: int, s: region, handler: (Request@r, @r) -> Response@r ~ WebError@r, timeout_ms: int, max_conns: int)
     fixed now = time_ms()
+    fixed now_bucket = now / 250
 
-    flex c_idx = 0
-    loop c_idx < conns.len
-        fixed conn = conns[c_idx]
-        when conn.active
-            fixed elapsed = now - conn.last_active
-            when conn.reading and elapsed > server.read_timeout_ms
-                region err_r default
-                put_error(conn.sock, 408, "Request Timeout", "408 Request Timeout\n", err_r)
-                drop_conn_dyn(&conns, c_idx, server_sock)
-            else when not conn.reading and elapsed > server.idle_timeout_ms
-                drop_conn_dyn(&conns, c_idx, server_sock)
-            fi
+    when now_bucket > last_bucket
+        flex steps = now_bucket - last_bucket
+        when steps > 256
+            steps = 256
         fi
-        c_idx++
+        flex step = 0
+        loop step < steps
+            last_bucket++
+            fixed b = last_bucket % 256
+            flex c_idx = wheel_heads[b]
+            loop c_idx >= 0
+                fixed next_idx = timer_next[c_idx]
+                timer_unlink(&timer_prev, &timer_next, &timer_bucket, &wheel_heads, c_idx)
+                fixed conn = conns[c_idx]
+                when conn.active
+                    fixed elapsed = now - conn.last_active
+                    when conn.reading and elapsed > server.read_timeout_ms
+                        region err_r default
+                        put_error(conn.sock, 408, "Request Timeout", "408 Request Timeout\n", err_r)
+                        drop_conn_dyn(&conns, &free_slots, &handle_to_slot, &timer_prev, &timer_next, &timer_bucket, &wheel_heads, s, c_idx, server_sock)
+                    else when not conn.reading and elapsed > server.idle_timeout_ms
+                        drop_conn_dyn(&conns, &free_slots, &handle_to_slot, &timer_prev, &timer_next, &timer_bucket, &wheel_heads, s, c_idx, server_sock)
+                    else
+                        fixed limit = when conn.reading server.read_timeout_ms else server.idle_timeout_ms fi
+                        fixed remain = limit - elapsed
+                        timer_arm(&timer_prev, &timer_next, &timer_bucket, &wheel_heads, c_idx, now, when remain > 0 remain else 250 fi, now_bucket)
+                    fi
+                fi
+                c_idx = next_idx
+            fi
+            step++
+        fi
+        last_bucket = now_bucket
     fi
 
     when ServerState.should_stop
@@ -1378,26 +1443,78 @@ priv task event_loop_tick_dyn(server: Server@p, server_sock: Socket, flex& conns
     fi
 
     Poll.wait(timeout_ms)
+    fixed ready_n = Poll.ready_count()
+    fixed srv_handle = server_sock.raw_handle()
+    flex should_accept = false
 
-    when Poll.is_readable(server_sock)
+    ; Dispatch ready clients before accepting new ones so newly accepted sockets
+    ; cannot reuse a poll entry slot freed during this tick.
+    flex r_idx = 0
+    loop r_idx < ready_n
+        fixed h = Poll.ready_handle_at(r_idx)
+        fixed rev = Poll.ready_revents_at(r_idx)
+        when h == srv_handle
+            when rev % 2 == 1
+                should_accept = true
+            fi
+        else when h >= 0
+            when handle_to_slot[#h] is {i}
+                fixed conn = conns[i]
+                when conn.active and native_socket_queued(h) > 0
+                    when rev != 0
+                        fixed left = native_socket_flush(h)
+                        when left < 0
+                            drop_conn_dyn(&conns, &free_slots, &handle_to_slot, &timer_prev, &timer_next, &timer_bucket, &wheel_heads, s, i, server_sock)
+                        else
+                            after_response_dyn(&conns, &free_slots, &handle_to_slot, &timer_prev, &timer_next, &timer_bucket, &wheel_heads, s, i, conn.sock, not conn.closing, server_sock, time_ms(), server.idle_timeout_ms, last_bucket)
+                        fi
+                    fi
+                else when conn.active and conn.closing
+                    drop_conn_dyn(&conns, &free_slots, &handle_to_slot, &timer_prev, &timer_next, &timer_bucket, &wheel_heads, s, i, server_sock)
+                else when conn.active and rev % 2 == 1
+                    region req_r default
+                    fixed chunk = conn.sock.read(65536, req_r) { failure _
+                        drop_conn_dyn(&conns, &free_slots, &handle_to_slot, &timer_prev, &timer_next, &timer_bucket, &wheel_heads, s, i, server_sock)
+                        r_idx++
+                        continue
+                    }
+                    when chunk.len == 0
+                        drop_conn_dyn(&conns, &free_slots, &handle_to_slot, &timer_prev, &timer_next, &timer_bucket, &wheel_heads, s, i, server_sock)
+                    else
+                        fixed held = native_socket_stash(h, chunk)
+                        fixed whole = native_socket_stashed(h, req_r)
+                        when is_request_complete(whole)
+                            native_socket_unstash(h)
+                            fixed keep = process_connection_request(conn.sock, whole, handler, server.max_body_size, server.keep_alive_enabled, server.error_handler, req_r)
+                            after_response_dyn(&conns, &free_slots, &handle_to_slot, &timer_prev, &timer_next, &timer_bucket, &wheel_heads, s, i, conn.sock, keep, server_sock, time_ms(), server.idle_timeout_ms, last_bucket)
+                        else when held > server.max_body_size + 65536
+                            native_socket_unstash(h)
+                            put_error(conn.sock, 413, "Payload Too Large", "413 Payload Too Large\n", req_r)
+                            after_response_dyn(&conns, &free_slots, &handle_to_slot, &timer_prev, &timer_next, &timer_bucket, &wheel_heads, s, i, conn.sock, false, server_sock, time_ms(), server.idle_timeout_ms, last_bucket)
+                        else
+                            fixed t_now = time_ms()
+                            conns[i] = ActiveConn { sock: conn.sock, active: true, last_active: t_now, reading: true }
+                            timer_arm(&timer_prev, &timer_next, &timer_bucket, &wheel_heads, i, t_now, server.read_timeout_ms, last_bucket)
+                        fi
+                    fi
+                fi
+            fi
+        fi
+        r_idx++
+    fi
+
+    when should_accept
+        fixed accept_now = time_ms()
         endless
-            fixed handle = native_socket_accept_owned(server_sock.raw_handle())
+            fixed handle = native_socket_accept_owned(srv_handle)
             when handle < 0
                 break
             fi
             fixed client_sock = Socket { handle: handle }
-            flex slot_idx = 0
-            flex placed = false
-            loop slot_idx < conns.len
-                when not conns[slot_idx].active
-                    conns[slot_idx] = ActiveConn { sock: client_sock, active: true, last_active: now, reading: false }
-                    Poll.watch(client_sock, 1)
-                    placed = true
-                    break
-                fi
-                slot_idx++
-            fi
-            when not placed and conns.len < max_conns
+            flex slot_idx = -1
+            when free_slots.len > 0
+                slot_idx = free_slots.del()
+            else when conns.len < max_conns
                 fixed new_idx = conns.len
                 flex grow = when conns.len < 64 64 else conns.len fi
                 when conns.len + grow > max_conns
@@ -1405,14 +1522,24 @@ priv task event_loop_tick_dyn(server: Server@p, server_sock: Socket, flex& conns
                 fi
                 flex g = 0
                 loop g < grow
+                    fixed idx_added = conns.len
                     conns.add(ActiveConn { sock: server_sock })
+                    timer_prev.add(-1)
+                    timer_next.add(-1)
+                    timer_bucket.add(-1)
+                    when idx_added != new_idx
+                        free_slots.add(idx_added)
+                    fi
                     g++
                 fi
-                conns[new_idx] = ActiveConn { sock: client_sock, active: true, last_active: now, reading: false }
-                Poll.watch(client_sock, 1)
-                placed = true
+                slot_idx = new_idx
             fi
-            when not placed
+            when slot_idx >= 0
+                conns[slot_idx] = ActiveConn { sock: client_sock, active: true, last_active: accept_now, reading: false }
+                handle_to_slot[handle] = slot_idx
+                Poll.watch(client_sock, 1)
+                timer_arm(&timer_prev, &timer_next, &timer_bucket, &wheel_heads, slot_idx, accept_now, server.idle_timeout_ms, last_bucket)
+            else
                 region err_r default
                 put_error(client_sock, 503, "Service Unavailable", "503 Server Busy\n", err_r)
                 flex cs = client_sock
@@ -1420,56 +1547,13 @@ priv task event_loop_tick_dyn(server: Server@p, server_sock: Socket, flex& conns
             fi
         fi
     fi
-
-    flex i = 0
-    loop i < conns.len
-        fixed conn = conns[i]
-        fixed handle = conn.sock.raw_handle()
-        when conn.active and native_socket_queued(handle) > 0
-            when Poll.is_writable(conn.sock) or Poll.is_readable(conn.sock)
-                fixed left = native_socket_flush(handle)
-                when left < 0
-                    drop_conn_dyn(&conns, i, server_sock)
-                else
-                    after_response_dyn(&conns, i, conn.sock, not conn.closing, server_sock)
-                fi
-            fi
-        else when conn.active and conn.closing
-            drop_conn_dyn(&conns, i, server_sock)
-        else when conn.active and Poll.is_readable(conn.sock)
-            region req_r default
-            fixed chunk = conn.sock.read(65536, req_r) { failure _
-                drop_conn_dyn(&conns, i, server_sock)
-                i++
-                continue
-            }
-            when chunk.len == 0
-                drop_conn_dyn(&conns, i, server_sock)
-            else
-                fixed held = native_socket_stash(handle, chunk)
-                fixed whole = native_socket_stashed(handle, req_r)
-                when is_request_complete(whole)
-                    native_socket_unstash(handle)
-                    fixed keep = process_connection_request(conn.sock, whole, handler, server.max_body_size, server.keep_alive_enabled, server.error_handler, req_r)
-                    after_response_dyn(&conns, i, conn.sock, keep, server_sock)
-                else when held > server.max_body_size + 65536
-                    native_socket_unstash(handle)
-                    put_error(conn.sock, 413, "Payload Too Large", "413 Payload Too Large\n", req_r)
-                    after_response_dyn(&conns, i, conn.sock, false, server_sock)
-                else
-                    conns[i] = ActiveConn { sock: conn.sock, active: true, last_active: time_ms(), reading: true }
-                fi
-            fi
-        fi
-        i++
-    fi
 fi
 
-priv task cleanup_event_loop_dyn(server_sock: Socket, flex& conns: [ActiveConn]@s)
+priv task cleanup_event_loop_dyn(server_sock: Socket, flex& conns: [ActiveConn]@s, flex& free_slots: [int]@s, flex& handle_to_slot: [int: int]@s, flex& timer_prev: [int]@s, flex& timer_next: [int]@s, flex& timer_bucket: [int]@s, flex& wheel_heads: [int]@s, s: region)
     flex j = 0
     loop j < conns.len
         when conns[j].active
-            drop_conn_dyn(&conns, j, server_sock)
+            drop_conn_dyn(&conns, &free_slots, &handle_to_slot, &timer_prev, &timer_next, &timer_bucket, &wheel_heads, s, j, server_sock)
         fi
         j++
     fi
@@ -1493,19 +1577,35 @@ task run_event_loop(server: Server@p, handler: (Request@r, @r) -> Response@r ~ W
     }
 
     flex conns = new [ActiveConn]() at srv_r
+    flex free_slots = new [int]() at srv_r
+    flex handle_to_slot = new [int: int]() at srv_r
+    flex timer_prev = new [int]() at srv_r
+    flex timer_next = new [int]() at srv_r
+    flex timer_bucket = new [int]() at srv_r
+    flex wheel_heads = new [int]() at srv_r
+    flex w_i = 0
+    loop w_i < 256
+        wheel_heads.add(-1)
+        w_i++
+    fi
     flex init_i = 0
     loop init_i < 64
         conns.add(ActiveConn { sock: server_sock })
+        timer_prev.add(-1)
+        timer_next.add(-1)
+        timer_bucket.add(-1)
+        free_slots.add(63 - init_i)
         init_i++
     fi
+    flex last_bucket = time_ms() / 250
     Poll.clear()
     Poll.watch(server_sock, 1)
 
     loop not ServerState.should_stop
-        event_loop_tick_dyn(server, server_sock, &conns, srv_r, handler, 50, 16384)
+        event_loop_tick_dyn(server, server_sock, &conns, &free_slots, &handle_to_slot, &timer_prev, &timer_next, &timer_bucket, &wheel_heads, &last_bucket, srv_r, handler, 50, 16384)
     fi
 
-    cleanup_event_loop_dyn(server_sock, &conns)
+    cleanup_event_loop_dyn(server_sock, &conns, &free_slots, &handle_to_slot, &timer_prev, &timer_next, &timer_bucket, &wheel_heads, srv_r)
 fi
 
 task serve(addr: text@p, handler: (Request@r, @r) -> Response@r ~ WebError@r = default_route) -> nothing ~ WebError
@@ -2425,6 +2525,18 @@ shape Poll
     shared is_writable(sock: Socket) -> bool
         <- native_poll_is_writable(sock.raw_handle())
     fi
+
+    shared ready_count() -> int
+        <- native_poll_ready_count()
+    fi
+
+    shared ready_handle_at(index: int) -> int
+        <- native_poll_ready_at(index)
+    fi
+
+    shared ready_revents_at(index: int) -> int
+        <- native_poll_ready_revents_at(index)
+    fi
 fi
 
 task int_to_hex(n: int, r: region default) -> text@r
@@ -3305,6 +3417,9 @@ priv native task native_poll_wait(timeout_ms: int) -> int
 priv native task native_poll_revents(handle: int) -> int
 priv native task native_poll_is_readable(handle: int) -> bool
 priv native task native_poll_is_writable(handle: int) -> bool
+priv native task native_poll_ready_count() -> int
+priv native task native_poll_ready_at(index: int) -> int
+priv native task native_poll_ready_revents_at(index: int) -> int
 priv native task native_ws_accept_key(key: text@p, into: region) -> text@into
 priv native task native_ws_encode_frame(opcode: int, payload: text@p, fin: bool, mask: bool, into: region) -> text@into
 priv native task native_ws_encode_close(code: int, reason: text@p, mask: bool, into: region) -> text@into
