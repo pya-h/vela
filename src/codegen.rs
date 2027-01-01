@@ -1965,7 +1965,7 @@ impl Generator {
             self.w.close();
             self.w.close();
             self.w.open(&format!(
-                "VELA__RT__MAYBE_UNUSED static inline void {}({}* m)",
+                "VELA__RT__MAYBE_UNUSED VELA__RT__COLD static void {}({}* m)",
                 name("map_remake"),
                 m
             ));
@@ -2058,7 +2058,7 @@ impl Generator {
                 k,
                 v
             ));
-            self.w.open("if (m->used == m->cap)");
+            self.w.open("if (VELA__RT__UNLIKELY(m->used == m->cap))");
             self.w.line(&format!("{}(m);", name("map_remake")));
             self.w.close();
             self.w.line("int64_t idx = m->used;");
@@ -2100,7 +2100,7 @@ impl Generator {
                 name("map_slot"),
                 hash
             ));
-            self.w.open("if (s < 0)");
+            self.w.open("if (VELA__RT__UNLIKELY(s < 0))");
             self.w.line("vela__rt__no_key(at);");
             self.w.close();
             self.w.line("return &m->values[m->slots[s]];");

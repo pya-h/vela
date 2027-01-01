@@ -131,8 +131,12 @@ typedef struct vela__rt__text {
 /* Suppresses unused-function warnings on generated static inline helpers. */
 #if defined(__GNUC__) || defined(__clang__)
 #define VELA__RT__MAYBE_UNUSED __attribute__((unused))
+#define VELA__RT__UNLIKELY(x) __builtin_expect(!!(x), 0)
+#define VELA__RT__COLD __attribute__((noinline, cold))
 #else
 #define VELA__RT__MAYBE_UNUSED
+#define VELA__RT__UNLIKELY(x) (x)
+#define VELA__RT__COLD
 #endif
 
 #define VELA__RT__TEXT(literal) ((vela__rt__text){ (literal), (int64_t)sizeof(literal) - 1 })
@@ -182,13 +186,19 @@ static inline void vela__rt__decorator_failed(const char* decorator, const char*
     }
 }
 
-static inline _Noreturn void vela__rt__int_trap(const char* what, const char* at) {
+VELA__RT__MAYBE_UNUSED VELA__RT__COLD static _Noreturn void vela__rt__int_trap(const char* what, const char* at) {
     fflush(stdout);
     fprintf(stderr, "vela: %s at %s\n", what, at);
     abort();
 }
 
-static inline _Noreturn void vela__rt__assert_failed(
+VELA__RT__MAYBE_UNUSED VELA__RT__COLD static _Noreturn void vela__rt__fatal_msg(const char* msg) {
+    fflush(stdout);
+    fputs(msg, stderr);
+    abort();
+}
+
+VELA__RT__MAYBE_UNUSED VELA__RT__COLD static _Noreturn void vela__rt__assert_failed(
     const char* at,
     const char* cond,
     vela__rt__text msg,
@@ -306,7 +316,7 @@ static inline bool vela__rt__mul_overflows(int64_t a, int64_t b, int64_t* r) {
 
 static inline int64_t vela__rt__add(int64_t a, int64_t b, const char* at) {
     int64_t r;
-    if (vela__rt__add_overflows(a, b, &r)) {
+    if (VELA__RT__UNLIKELY(vela__rt__add_overflows(a, b, &r))) {
         vela__rt__int_trap("integer overflow", at);
     }
     return r;
@@ -314,7 +324,7 @@ static inline int64_t vela__rt__add(int64_t a, int64_t b, const char* at) {
 
 static inline int64_t vela__rt__sub(int64_t a, int64_t b, const char* at) {
     int64_t r;
-    if (vela__rt__sub_overflows(a, b, &r)) {
+    if (VELA__RT__UNLIKELY(vela__rt__sub_overflows(a, b, &r))) {
         vela__rt__int_trap("integer overflow", at);
     }
     return r;
@@ -322,7 +332,7 @@ static inline int64_t vela__rt__sub(int64_t a, int64_t b, const char* at) {
 
 static inline int64_t vela__rt__mul(int64_t a, int64_t b, const char* at) {
     int64_t r;
-    if (vela__rt__mul_overflows(a, b, &r)) {
+    if (VELA__RT__UNLIKELY(vela__rt__mul_overflows(a, b, &r))) {
         vela__rt__int_trap("integer overflow", at);
     }
     return r;
@@ -330,10 +340,10 @@ static inline int64_t vela__rt__mul(int64_t a, int64_t b, const char* at) {
 
 /* INT64_MIN / -1 is the only signed division quotient that overflows int64_t. */
 static inline int64_t vela__rt__div(int64_t a, int64_t b, const char* at) {
-    if (b == 0) {
+    if (VELA__RT__UNLIKELY(b == 0)) {
         vela__rt__int_trap("division by zero", at);
     }
-    if (b == -1 && a == INT64_MIN) {
+    if (VELA__RT__UNLIKELY(b == -1 && a == INT64_MIN)) {
         vela__rt__int_trap("integer overflow", at);
     }
     return a / b;
@@ -341,17 +351,17 @@ static inline int64_t vela__rt__div(int64_t a, int64_t b, const char* at) {
 
 /* INT64_MIN % -1 is UB in C even though the true mathematical remainder is 0. */
 static inline int64_t vela__rt__mod(int64_t a, int64_t b, const char* at) {
-    if (b == 0) {
+    if (VELA__RT__UNLIKELY(b == 0)) {
         vela__rt__int_trap("remainder of division by zero", at);
     }
-    if (b == -1) {
+    if (VELA__RT__UNLIKELY(b == -1)) {
         return 0;
     }
     return a % b;
 }
 
 static inline int64_t vela__rt__neg(int64_t a, const char* at) {
-    if (a == INT64_MIN) {
+    if (VELA__RT__UNLIKELY(a == INT64_MIN)) {
         vela__rt__int_trap("integer overflow", at);
     }
     return -a;
@@ -418,7 +428,7 @@ static inline uint8_t vela__rt__unit_pow(uint8_t a, uint8_t b, const char* at) {
     int64_t result = 1;
     for (unsigned i = 0; i < b; i++) {
         result *= a;
-        if (result > 255) {
+        if (VELA__RT__UNLIKELY(result > 255)) {
             char written[64];
             snprintf(written, sizeof written, "%u ** %u does not fit in a unit", (unsigned)a, (unsigned)b);
             vela__rt__int_trap(written, at);
@@ -429,7 +439,7 @@ static inline uint8_t vela__rt__unit_pow(uint8_t a, uint8_t b, const char* at) {
 
 /* Computed in int64_t so intermediate unit arithmetic cannot wrap silently. */
 static inline uint8_t vela__rt__unit_of(int64_t x, const char* at) {
-    if (x < 0 || x > 255) {
+    if (VELA__RT__UNLIKELY(x < 0 || x > 255)) {
         char written[64];
         snprintf(written, sizeof written, "%lld does not fit in a unit", (long long)x);
         vela__rt__int_trap(written, at);
@@ -438,7 +448,7 @@ static inline uint8_t vela__rt__unit_of(int64_t x, const char* at) {
 }
 
 static inline uint8_t vela__rt__char_of(int64_t x, const char* at) {
-    if (x < 0 || x > 255) {
+    if (VELA__RT__UNLIKELY(x < 0 || x > 255)) {
         char written[64];
         snprintf(written, sizeof written, "%lld does not fit in a char", (long long)x);
         vela__rt__int_trap(written, at);
@@ -447,7 +457,7 @@ static inline uint8_t vela__rt__char_of(int64_t x, const char* at) {
 }
 
 static inline int8_t vela__rt__int8_of(int64_t x, const char* at) {
-    if (x < -128 || x > 127) {
+    if (VELA__RT__UNLIKELY(x < -128 || x > 127)) {
         char written[64];
         snprintf(written, sizeof written, "%lld does not fit in an int8", (long long)x);
         vela__rt__int_trap(written, at);
@@ -456,7 +466,7 @@ static inline int8_t vela__rt__int8_of(int64_t x, const char* at) {
 }
 
 static inline int16_t vela__rt__int16_of(int64_t x, const char* at) {
-    if (x < -32768 || x > 32767) {
+    if (VELA__RT__UNLIKELY(x < -32768 || x > 32767)) {
         char written[64];
         snprintf(written, sizeof written, "%lld does not fit in an int16", (long long)x);
         vela__rt__int_trap(written, at);
@@ -465,7 +475,7 @@ static inline int16_t vela__rt__int16_of(int64_t x, const char* at) {
 }
 
 static inline int32_t vela__rt__int32_of(int64_t x, const char* at) {
-    if (x < -2147483648LL || x > 2147483647LL) {
+    if (VELA__RT__UNLIKELY(x < -2147483648LL || x > 2147483647LL)) {
         char written[64];
         snprintf(written, sizeof written, "%lld does not fit in an int32", (long long)x);
         vela__rt__int_trap(written, at);
@@ -474,7 +484,7 @@ static inline int32_t vela__rt__int32_of(int64_t x, const char* at) {
 }
 
 static inline uint16_t vela__rt__uint16_of(int64_t x, const char* at) {
-    if (x < 0 || x > 65535) {
+    if (VELA__RT__UNLIKELY(x < 0 || x > 65535)) {
         char written[64];
         snprintf(written, sizeof written, "%lld does not fit in a uint16", (long long)x);
         vela__rt__int_trap(written, at);
@@ -483,7 +493,7 @@ static inline uint16_t vela__rt__uint16_of(int64_t x, const char* at) {
 }
 
 static inline uint32_t vela__rt__uint32_of(int64_t x, const char* at) {
-    if (x < 0 || x > 4294967295LL) {
+    if (VELA__RT__UNLIKELY(x < 0 || x > 4294967295LL)) {
         char written[64];
         snprintf(written, sizeof written, "%lld does not fit in a uint32", (long long)x);
         vela__rt__int_trap(written, at);
@@ -492,7 +502,7 @@ static inline uint32_t vela__rt__uint32_of(int64_t x, const char* at) {
 }
 
 static inline uint64_t vela__rt__uint64_of(int64_t x, const char* at) {
-    if (x < 0) {
+    if (VELA__RT__UNLIKELY(x < 0)) {
         char written[64];
         snprintf(written, sizeof written, "%lld does not fit in a uint64", (long long)x);
         vela__rt__int_trap(written, at);
@@ -501,7 +511,7 @@ static inline uint64_t vela__rt__uint64_of(int64_t x, const char* at) {
 }
 
 static inline int64_t vela__rt__int_of_uint(uint64_t x, const char* at) {
-    if (x > (uint64_t)INT64_MAX) {
+    if (VELA__RT__UNLIKELY(x > (uint64_t)INT64_MAX)) {
         char written[64];
         snprintf(written, sizeof written, "%llu does not fit in an int", (unsigned long long)x);
         vela__rt__int_trap(written, at);
@@ -510,35 +520,35 @@ static inline int64_t vela__rt__int_of_uint(uint64_t x, const char* at) {
 }
 
 static inline uint64_t vela__rt__uint_add(uint64_t a, uint64_t b, const char* at) {
-    if (a > UINT64_MAX - b) {
+    if (VELA__RT__UNLIKELY(a > UINT64_MAX - b)) {
         vela__rt__int_trap("integer overflow", at);
     }
     return a + b;
 }
 
 static inline uint64_t vela__rt__uint_sub(uint64_t a, uint64_t b, const char* at) {
-    if (b > a) {
+    if (VELA__RT__UNLIKELY(b > a)) {
         vela__rt__int_trap("integer overflow", at);
     }
     return a - b;
 }
 
 static inline uint64_t vela__rt__uint_mul(uint64_t a, uint64_t b, const char* at) {
-    if (a != 0 && b > UINT64_MAX / a) {
+    if (VELA__RT__UNLIKELY(a != 0 && b > UINT64_MAX / a)) {
         vela__rt__int_trap("integer overflow", at);
     }
     return a * b;
 }
 
 static inline uint64_t vela__rt__uint_div(uint64_t a, uint64_t b, const char* at) {
-    if (b == 0) {
+    if (VELA__RT__UNLIKELY(b == 0)) {
         vela__rt__int_trap("division by zero", at);
     }
     return a / b;
 }
 
 static inline uint64_t vela__rt__uint_mod(uint64_t a, uint64_t b, const char* at) {
-    if (b == 0) {
+    if (VELA__RT__UNLIKELY(b == 0)) {
         vela__rt__int_trap("remainder of division by zero", at);
     }
     return a % b;
@@ -563,7 +573,7 @@ static inline double vela__rt__fmod(double a, double b) {
 }
 
 static inline int64_t vela__rt__shl_signed_u(int64_t x, uint64_t amt, int bits, const char* at) {
-    if (amt >= (uint64_t)bits) {
+    if (VELA__RT__UNLIKELY(amt >= (uint64_t)bits)) {
         vela__rt__int_trap("shift count out of range", at);
     }
     uint64_t u = (uint64_t)x << (unsigned)amt;
@@ -577,14 +587,14 @@ static inline int64_t vela__rt__shl_signed_u(int64_t x, uint64_t amt, int bits, 
 }
 
 static inline int64_t vela__rt__shl_signed(int64_t x, int64_t amt, int bits, const char* at) {
-    if (amt < 0 || amt >= (int64_t)bits) {
+    if (VELA__RT__UNLIKELY(amt < 0 || amt >= (int64_t)bits)) {
         vela__rt__int_trap("shift count out of range", at);
     }
     return vela__rt__shl_signed_u(x, (uint64_t)amt, bits, at);
 }
 
 static inline int64_t vela__rt__shr_signed_u(int64_t x, uint64_t amt, int bits, const char* at) {
-    if (amt >= (uint64_t)bits) {
+    if (VELA__RT__UNLIKELY(amt >= (uint64_t)bits)) {
         vela__rt__int_trap("shift count out of range", at);
     }
     if (x < 0) {
@@ -595,14 +605,14 @@ static inline int64_t vela__rt__shr_signed_u(int64_t x, uint64_t amt, int bits, 
 }
 
 static inline int64_t vela__rt__shr_signed(int64_t x, int64_t amt, int bits, const char* at) {
-    if (amt < 0 || amt >= (int64_t)bits) {
+    if (VELA__RT__UNLIKELY(amt < 0 || amt >= (int64_t)bits)) {
         vela__rt__int_trap("shift count out of range", at);
     }
     return vela__rt__shr_signed_u(x, (uint64_t)amt, bits, at);
 }
 
 static inline uint64_t vela__rt__shl_unsigned_u(uint64_t x, uint64_t amt, int bits, const char* at) {
-    if (amt >= (uint64_t)bits) {
+    if (VELA__RT__UNLIKELY(amt >= (uint64_t)bits)) {
         vela__rt__int_trap("shift count out of range", at);
     }
     uint64_t u = x << (unsigned)amt;
@@ -613,14 +623,14 @@ static inline uint64_t vela__rt__shl_unsigned_u(uint64_t x, uint64_t amt, int bi
 }
 
 static inline uint64_t vela__rt__shl_unsigned(uint64_t x, int64_t amt, int bits, const char* at) {
-    if (amt < 0 || amt >= (int64_t)bits) {
+    if (VELA__RT__UNLIKELY(amt < 0 || amt >= (int64_t)bits)) {
         vela__rt__int_trap("shift count out of range", at);
     }
     return vela__rt__shl_unsigned_u(x, (uint64_t)amt, bits, at);
 }
 
 static inline uint64_t vela__rt__shr_unsigned_u(uint64_t x, uint64_t amt, int bits, const char* at) {
-    if (amt >= (uint64_t)bits) {
+    if (VELA__RT__UNLIKELY(amt >= (uint64_t)bits)) {
         vela__rt__int_trap("shift count out of range", at);
     }
     if (bits < 64) {
@@ -630,7 +640,7 @@ static inline uint64_t vela__rt__shr_unsigned_u(uint64_t x, uint64_t amt, int bi
 }
 
 static inline uint64_t vela__rt__shr_unsigned(uint64_t x, int64_t amt, int bits, const char* at) {
-    if (amt < 0 || amt >= (int64_t)bits) {
+    if (VELA__RT__UNLIKELY(amt < 0 || amt >= (int64_t)bits)) {
         vela__rt__int_trap("shift count out of range", at);
     }
     return vela__rt__shr_unsigned_u(x, (uint64_t)amt, bits, at);
@@ -638,10 +648,10 @@ static inline uint64_t vela__rt__shr_unsigned(uint64_t x, int64_t amt, int bits,
 
 /* (double)INT64_MIN == -2^63 is exact in IEEE 754; +2^63 is the first out-of-range double, and NaN fails both bounds. */
 static inline int64_t vela__rt__int_of_float(double x, const char* at) {
-    if (isnan(x)) {
+    if (VELA__RT__UNLIKELY(isnan(x))) {
         vela__rt__int_trap("nan cannot become an int", at);
     }
-    if (!(x >= (double)INT64_MIN && x < -(double)INT64_MIN)) {
+    if (VELA__RT__UNLIKELY(!(x >= (double)INT64_MIN && x < -(double)INT64_MIN))) {
         char written[64];
         snprintf(written, sizeof written, "%g does not fit in an int", x);
         vela__rt__int_trap(written, at);
@@ -923,10 +933,8 @@ static inline void vela__rt__thread_push_lock_in(
         size_t new_cap = cap * 2;
         if (h->heap_items == NULL) {
             vela__rt__held_entry_t* buf = malloc(new_cap * sizeof(vela__rt__held_entry_t));
-            if (buf == NULL) {
-                fflush(stdout);
-                fputs("vela: out of memory tracking held locks\n", stderr);
-                abort();
+            if (VELA__RT__UNLIKELY(buf == NULL)) {
+                vela__rt__fatal_msg("vela: out of memory tracking held locks\n");
             }
             memcpy(buf, h->inline_buf, h->len * sizeof(vela__rt__held_entry_t));
             h->heap_items = buf;
@@ -934,10 +942,8 @@ static inline void vela__rt__thread_push_lock_in(
             (void)pthread_setspecific(vela__rt__held_locks_key, buf);
         } else {
             vela__rt__held_entry_t* buf = realloc(h->heap_items, new_cap * sizeof(vela__rt__held_entry_t));
-            if (buf == NULL) {
-                fflush(stdout);
-                fputs("vela: out of memory tracking held locks\n", stderr);
-                abort();
+            if (VELA__RT__UNLIKELY(buf == NULL)) {
+                vela__rt__fatal_msg("vela: out of memory tracking held locks\n");
             }
             h->heap_items = buf;
             (void)pthread_setspecific(vela__rt__held_locks_key, buf);
@@ -1326,10 +1332,8 @@ static inline void vela__rt__safelock_unlock(vela__rt__safelock_t* lk, bool writ
 #else
 
 static inline void vela__rt__safelock_init(vela__rt__safelock_t* lock) {
-    if (pthread_rwlock_init(&lock->rw, NULL) != 0) {
-        fflush(stdout);
-        fputs("vela: failed to initialize safelock\n", stderr);
-        abort();
+    if (VELA__RT__UNLIKELY(pthread_rwlock_init(&lock->rw, NULL) != 0)) {
+        vela__rt__fatal_msg("vela: failed to initialize safelock\n");
     }
     atomic_init(&lock->poisoned, false);
 }
@@ -1716,7 +1720,7 @@ static inline vela__rt__lock_err_t vela__rt__safeblock_enter(
     return VELA__RT__LOCK_OK;
 }
 
-static inline _Noreturn void vela__rt__safeblock_trap(vela__rt__lock_err_t err, const char* at) {
+VELA__RT__MAYBE_UNUSED VELA__RT__COLD static _Noreturn void vela__rt__safeblock_trap(vela__rt__lock_err_t err, const char* at) {
     const char* why = "lock failed";
     if (err == VELA__RT__LOCK_TIMED_OUT) {
         why = "lock timed out";
@@ -1740,7 +1744,7 @@ typedef struct vela__rt__region {
 
 #define VELA__RT__REGION_EMPTY { NULL, NULL, 0, NULL, NULL }
 
-static inline _Noreturn void vela__rt__out_of_memory(void) {
+VELA__RT__MAYBE_UNUSED VELA__RT__COLD static _Noreturn void vela__rt__out_of_memory(void) {
     fflush(stdout);
     fputs("vela: out of memory\n", stderr);
     abort();
@@ -1851,7 +1855,7 @@ static inline vela__rt__chunk_cache* vela__rt__chunk_cache_get(void) {
 }
 
 static inline vela__rt__chunk* vela__rt__chunk_alloc(size_t header, size_t capacity) {
-    if (capacity > SIZE_MAX - header) {
+    if (VELA__RT__UNLIKELY(capacity > SIZE_MAX - header)) {
         vela__rt__out_of_memory();
     }
     size_t total = header + capacity;
@@ -1867,7 +1871,7 @@ static inline vela__rt__chunk* vela__rt__chunk_alloc(size_t header, size_t capac
         }
     }
     vela__rt__chunk* chunk = malloc(total);
-    if (chunk == NULL) {
+    if (VELA__RT__UNLIKELY(chunk == NULL)) {
         vela__rt__out_of_memory();
     }
     chunk->size = capacity;
@@ -1889,12 +1893,16 @@ static inline void vela__rt__chunk_free(vela__rt__chunk* chunk) {
     free(chunk);
 }
 
+VELA__RT__MAYBE_UNUSED VELA__RT__COLD static _Noreturn void vela__rt__global_region_overflow(size_t fixed_cap) {
+    fflush(stdout);
+    fprintf(stderr, "vela: global region exceeded %zu bytes\n", fixed_cap);
+    abort();
+}
+
 /* Double ordinary chunks up to 1 MB; oversized allocs go behind newest so small bumps keep the tip. */
 static inline void* vela__rt__region_grow_unlocked(vela__rt__region* r, size_t size) {
-    if (r->fixed_cap > 0) {
-        fflush(stdout);
-        fprintf(stderr, "vela: global region exceeded %zu bytes\n", r->fixed_cap);
-        abort();
+    if (VELA__RT__UNLIKELY(r->fixed_cap > 0)) {
+        vela__rt__global_region_overflow(r->fixed_cap);
     }
     size_t header = sizeof(vela__rt__chunk);
     size_t total = VELA__RT__CHUNK_FIRST;
@@ -1924,10 +1932,8 @@ static inline void* vela__rt__region_grow_unlocked(vela__rt__region* r, size_t s
 
 /* Ensures allocation sits at newest->data's tip so repeated joins grow in place. */
 static inline void* vela__rt__region_grow_newest_unlocked(vela__rt__region* r, size_t size, size_t capacity) {
-    if (r->fixed_cap > 0) {
-        fflush(stdout);
-        fprintf(stderr, "vela: global region exceeded %zu bytes\n", r->fixed_cap);
-        abort();
+    if (VELA__RT__UNLIKELY(r->fixed_cap > 0)) {
+        vela__rt__global_region_overflow(r->fixed_cap);
     }
     size_t header = sizeof(vela__rt__chunk);
     if (capacity < size) {
@@ -1994,26 +2000,61 @@ static inline void* vela__rt__new(vela__rt__region* r, const void* value, size_t
     return p;
 }
 
+VELA__RT__MAYBE_UNUSED VELA__RT__COLD static _Noreturn void vela__rt__index_trap(int64_t i, int64_t len, const char* at) {
+    fflush(stdout);
+    fprintf(stderr, "vela: index %lld is out of range 0..%lld at %s\n", (long long)i, (long long)len, at);
+    abort();
+}
+
 static inline int64_t vela__rt__index(int64_t i, int64_t len, const char* at) {
-    if (i < 0 || i >= len) {
-        fflush(stdout);
-        fprintf(stderr, "vela: index %lld is out of range 0..%lld at %s\n", (long long)i, (long long)len, at);
-        abort();
+    if (VELA__RT__UNLIKELY(i < 0 || i >= len)) {
+        vela__rt__index_trap(i, len, at);
     }
     return i;
 }
 
+VELA__RT__MAYBE_UNUSED VELA__RT__COLD static _Noreturn void vela__rt__part_order_trap(
+    int64_t from,
+    int64_t to,
+    const char* what,
+    const char* at
+) {
+    fflush(stdout);
+    fprintf(stderr, "vela: %s %lld..%lld ends before it starts at %s\n", what, (long long)from, (long long)to, at);
+    abort();
+}
+
+VELA__RT__MAYBE_UNUSED VELA__RT__COLD static _Noreturn void vela__rt__part_range_trap(
+    int64_t from,
+    int64_t to,
+    int64_t len,
+    const char* what,
+    const char* at
+) {
+    fflush(stdout);
+    fprintf(stderr, "vela: %s %lld..%lld is out of range 0..%lld at %s\n", what, (long long)from, (long long)to, (long long)len, at);
+    abort();
+}
+
 static inline void vela__rt__part(int64_t from, int64_t to, int64_t len, const char* what, const char* at) {
-    if (to < from) {
-        fflush(stdout);
-        fprintf(stderr, "vela: %s %lld..%lld ends before it starts at %s\n", what, (long long)from, (long long)to, at);
-        abort();
+    if (VELA__RT__UNLIKELY(to < from)) {
+        vela__rt__part_order_trap(from, to, what, at);
     }
-    if (from < 0 || to > len) {
-        fflush(stdout);
-        fprintf(stderr, "vela: %s %lld..%lld is out of range 0..%lld at %s\n", what, (long long)from, (long long)to, (long long)len, at);
-        abort();
+    if (VELA__RT__UNLIKELY(from < 0 || to > len)) {
+        vela__rt__part_range_trap(from, to, len, what, at);
     }
+}
+
+VELA__RT__MAYBE_UNUSED VELA__RT__COLD static _Noreturn void vela__rt__text_cut_trap(
+    int64_t from,
+    int64_t to,
+    int64_t bound,
+    const char* at
+) {
+    fflush(stdout);
+    fprintf(stderr, "vela: text %lld..%lld cuts through a character at byte %lld at %s\n", (long long)from, (long long)to,
+            (long long)bound, at);
+    abort();
 }
 
 /* Rejects slice bounds landing mid-UTF-8 continuation byte (0b10xxxxxx). */
@@ -2022,11 +2063,8 @@ static inline vela__rt__text vela__rt__text_part(vela__rt__text text, int64_t fr
     int64_t bounds[2] = { from, to };
     for (int i = 0; i < 2; i++) {
         int64_t bound = bounds[i];
-        if (bound < text.len && ((unsigned char)text.bytes[bound] & 0xC0) == 0x80) {
-            fflush(stdout);
-            fprintf(stderr, "vela: text %lld..%lld cuts through a character at byte %lld at %s\n", (long long)from, (long long)to,
-                    (long long)bound, at);
-            abort();
+        if (VELA__RT__UNLIKELY(bound < text.len && ((unsigned char)text.bytes[bound] & 0xC0) == 0x80)) {
+            vela__rt__text_cut_trap(from, to, bound, at);
         }
     }
     return (vela__rt__text){ text.bytes + from, to - from };
@@ -2073,7 +2111,7 @@ static inline uint64_t vela__rt__kept_hash(uint64_t h) {
     return h == 0 ? 1 : h;
 }
 
-static inline _Noreturn void vela__rt__no_key(const char* at) {
+VELA__RT__MAYBE_UNUSED VELA__RT__COLD static _Noreturn void vela__rt__no_key(const char* at) {
     vela__rt__int_trap("no such key in the map", at);
 }
 
@@ -2121,15 +2159,13 @@ static inline void vela__rt__free_handle(int64_t handle) {
 
 /* Slot indices are signed 32-bit ints, capping map capacity below 2^30. */
 static inline void* vela__rt__map_alloc(vela__rt__region* r, int64_t count, size_t size, size_t align, bool zero) {
-    if (count > (INT64_C(1) << 31)) {
-        fflush(stdout);
-        fputs("vela: a map can't hold more than 2^30 keys\n", stderr);
-        abort();
+    if (VELA__RT__UNLIKELY(count > (INT64_C(1) << 31))) {
+        vela__rt__fatal_msg("vela: a map can't hold more than 2^30 keys\n");
     }
     if (count <= 0) {
         return NULL;
     }
-    if ((uint64_t)count > SIZE_MAX / size) {
+    if (VELA__RT__UNLIKELY((uint64_t)count > SIZE_MAX / size)) {
         vela__rt__out_of_memory();
     }
     size_t n = (size_t)count;
@@ -2141,7 +2177,7 @@ static inline void* vela__rt__map_alloc(vela__rt__region* r, int64_t count, size
         return room;
     }
     void* room = zero ? calloc(n, size) : malloc(n * size);
-    if (room == NULL) {
+    if (VELA__RT__UNLIKELY(room == NULL)) {
         vela__rt__out_of_memory();
     }
     return room;
@@ -2178,10 +2214,8 @@ static inline void vela__rt__map_alive_fill(uint64_t* alive, int64_t kept, int64
 }
 
 VELA__RT__MAYBE_UNUSED static inline void* vela__rt__map_room(vela__rt__region* r, int64_t count, size_t size, size_t align, bool zero) {
-    if (count > (INT64_C(1) << 31)) {
-        fflush(stdout);
-        fputs("vela: a map can't hold more than 2^30 keys\n", stderr);
-        abort();
+    if (VELA__RT__UNLIKELY(count > (INT64_C(1) << 31))) {
+        vela__rt__fatal_msg("vela: a map can't hold more than 2^30 keys\n");
     }
     void* room = vela__rt__region_alloc(r, (size_t)count * size, align);
     if (zero) {
@@ -2194,13 +2228,17 @@ static inline uint8_t vela__rt__text_at(vela__rt__text t, int64_t i, const char*
     return (uint8_t)t.bytes[vela__rt__index(i, t.len, at)];
 }
 
+VELA__RT__MAYBE_UNUSED VELA__RT__COLD static _Noreturn void vela__rt__negative_count_trap(int64_t len, const char* at) {
+    fflush(stdout);
+    fprintf(stderr, "vela: count %lld is negative at %s\n", (long long)len, at);
+    abort();
+}
+
 static inline void* vela__rt__region_items(vela__rt__region* r, int64_t len, size_t size, size_t align, const char* at) {
-    if (len < 0) {
-        fflush(stdout);
-        fprintf(stderr, "vela: count %lld is negative at %s\n", (long long)len, at);
-        abort();
+    if (VELA__RT__UNLIKELY(len < 0)) {
+        vela__rt__negative_count_trap(len, at);
     }
-    if ((uint64_t)len > SIZE_MAX / size) {
+    if (VELA__RT__UNLIKELY((uint64_t)len > SIZE_MAX / size)) {
         vela__rt__out_of_memory();
     }
     return vela__rt__region_alloc(r, (size_t)len * size, align);
@@ -2219,22 +2257,26 @@ typedef struct vela__rt__room {
     char* limit;
 } vela__rt__room;
 
-static inline _Noreturn void vela__rt__empty_trap(const char* at) {
+VELA__RT__MAYBE_UNUSED VELA__RT__COLD static _Noreturn void vela__rt__empty_trap(const char* at) {
     fflush(stdout);
     fprintf(stderr, "vela: del() on an empty slice at %s\n", at);
     abort();
 }
 
+VELA__RT__MAYBE_UNUSED VELA__RT__COLD static _Noreturn void vela__rt__not_empty_trap(const char* what, const char* at) {
+    fflush(stdout);
+    fprintf(stderr, "vela: %s on an empty slice at %s\n", what, at);
+    abort();
+}
+
 static inline void vela__rt__not_empty_for(int64_t len, const char* what, const char* at) {
-    if (len == 0) {
-        fflush(stdout);
-        fprintf(stderr, "vela: %s on an empty slice at %s\n", what, at);
-        abort();
+    if (VELA__RT__UNLIKELY(len == 0)) {
+        vela__rt__not_empty_trap(what, at);
     }
 }
 
 static inline void vela__rt__not_empty(int64_t len, const char* at) {
-    if (len == 0) {
+    if (VELA__RT__UNLIKELY(len == 0)) {
         vela__rt__empty_trap(at);
     }
 }
@@ -3453,7 +3495,7 @@ static inline void vela__rt__region_splice(vela__rt__region* dst, vela__rt__regi
 }
 
 /* Unreachable sentinel silencing missing-return warnings in non-void C functions. */
-static inline _Noreturn void vela__rt__missing_send(const char* task) {
+VELA__RT__MAYBE_UNUSED VELA__RT__COLD static _Noreturn void vela__rt__missing_send(const char* task) {
     fflush(stdout);
     fprintf(stderr, "vela: task '%s' finished without sending a value\n", task);
     abort();
