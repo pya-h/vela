@@ -1,0 +1,79 @@
+; L5: static [T#N] bounds (including flex& / fixed& params), inclusive `..=`
+; fast indexing, `j - k` offset indexing, and exact `x ** 2.0` squaring.
+
+#MAX_INT = 9223372036854775807
+
+task sum_pairs_ref(flex& a: [int#5]) -> int
+    flex acc = 0
+    each i in 0..5
+        each j in (i + 1)..5
+            a[i] += a[j]
+            acc += a[i]
+        fi
+    fi
+    <- acc
+fi
+
+task sum_prefix_ref(a: [int#5], n: int) -> int
+    flex acc = 0
+    each i in 0..n
+        acc += a[i]
+    fi
+    <- acc
+fi
+
+task inclusive_and_sub(n: int) -> int
+    region r
+    flex xs = new [int]([10, 20, 30, 40, 50]) at r
+    flex s1 = 0
+    each j in 0..=n
+        s1 += xs[j]
+    fi
+    flex off = 1
+    flex s2 = 0
+    each j in 1..=n
+        s2 += xs[j - off]
+    fi
+    flex s3 = 0
+    each j in 1..n
+        s3 += xs[j - 1]
+    fi
+    <- s1 * 10000 + s2 * 100 + s3
+fi
+
+task inclusive_max_int() -> int
+    flex count = 0
+    each j in MAX_INT..=MAX_INT
+        count += 1
+        when j == MAX_INT
+            count += 10
+        fi
+    fi
+    <- count
+fi
+
+task sq_checks()
+    flex nz = -0.0
+    flex pz = 0.0
+    flex ni = -1.0 / 0.0
+    flex pi = 1.0 / 0.0
+    flex nan_v = 0.0 / 0.0
+    show(3.5 ** 2.0, " ", 3.5 ** 2, " ", (-3.0) ** 2.0)
+    show(1.0 / (nz ** 2.0), " ", 1.0 / (pz ** 2.0))
+    show(ni ** 2.0, " ", pi ** 2.0, " ", nan_v ** 2.0)
+    flex f: float32 = -2.5
+    flex fnz: float32 = -0.0
+    flex fni: float32 = float32(-1.0) / float32(0.0)
+    show(f ** 2.0, " ", (-f) ** 2.0, " ", float32(1.0) / (fnz ** 2.0), " ", fni ** 2.0)
+    flex k = 5
+    show(k ** 2, " ", (k ** 2).type, " ", k ** 2.0, " ", (k ** 2.0).type)
+fi
+
+task main()
+    flex a: [int#5] = [1, 2, 3, 4, 5]
+    show(sum_pairs_ref(&a))
+    show(sum_prefix_ref(a, 5))
+    show(inclusive_and_sub(4))
+    show(inclusive_max_int())
+    sq_checks()
+fi

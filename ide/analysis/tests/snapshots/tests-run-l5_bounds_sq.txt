@@ -1,0 +1,144 @@
+  1 | ; L5: static [T#N] bounds (including flex& / fixed& params), inclusive `..=`
+    | comment:; L5: static [T#N] bounds (including flex& / fixed& params), inclusive `..=`
+  2 | ; fast indexing, `j - k` offset indexing, and exact `x ** 2.0` squaring.
+    | comment:; fast indexing, `j - k` offset indexing, and exact `x ** 2.0` squaring.
+  4 | #MAX_INT = 9223372036854775807
+    | keyword:#  variant:MAX_INT  operator:=  number:9223372036854775807
+  6 | task sum_pairs_ref(flex& a: [int#5]) -> int
+    | keyword:task  task:sum_pairs_ref  punctuation:(  keyword:flex  keyword:&  parameter:a  punctuation::  punctuation:[  type-builtin:int  punctuation:#  number:5  punctuation:]  punctuation:)  operator:->  type-builtin:int
+  7 |     flex acc = 0
+    | keyword:flex  variable:acc  operator:=  number:0
+  8 |     each i in 0..5
+    | keyword:each  variable:i  keyword:in  number:0  operator:..  number:5
+  9 |         each j in (i + 1)..5
+    | keyword:each  variable:j  keyword:in  punctuation:(  variable:i  operator:+  number:1  punctuation:)  operator:..  number:5
+ 10 |             a[i] += a[j]
+    | parameter:a  punctuation:[  variable:i  punctuation:]  operator:+=  parameter:a  punctuation:[  variable:j  punctuation:]
+ 11 |             acc += a[i]
+    | variable:acc  operator:+=  parameter:a  punctuation:[  variable:i  punctuation:]
+ 12 |         fi
+    | keyword:fi
+ 13 |     fi
+    | keyword:fi
+ 14 |     <- acc
+    | keyword:<-  variable:acc
+ 15 | fi
+    | keyword:fi
+ 17 | task sum_prefix_ref(a: [int#5], n: int) -> int
+    | keyword:task  task:sum_prefix_ref  punctuation:(  parameter:a  punctuation::  punctuation:[  type-builtin:int  punctuation:#  number:5  punctuation:]  punctuation:,  parameter:n  punctuation::  type-builtin:int  punctuation:)  operator:->  type-builtin:int
+ 18 |     flex acc = 0
+    | keyword:flex  variable:acc  operator:=  number:0
+ 19 |     each i in 0..n
+    | keyword:each  variable:i  keyword:in  number:0  operator:..  parameter:n
+ 20 |         acc += a[i]
+    | variable:acc  operator:+=  parameter:a  punctuation:[  variable:i  punctuation:]
+ 21 |     fi
+    | keyword:fi
+ 22 |     <- acc
+    | keyword:<-  variable:acc
+ 23 | fi
+    | keyword:fi
+ 25 | task inclusive_and_sub(n: int) -> int
+    | keyword:task  task:inclusive_and_sub  punctuation:(  parameter:n  punctuation::  type-builtin:int  punctuation:)  operator:->  type-builtin:int
+ 26 |     region r
+    | keyword:region  region:r
+ 27 |     flex xs = new [int]([10, 20, 30, 40, 50]) at r
+    | keyword:flex  variable:xs  operator:=  keyword:new  punctuation:[  type-builtin:int  punctuation:]  punctuation:(  punctuation:[  number:10  punctuation:,  number:20  punctuation:,  number:30  punctuation:,  number:40  punctuation:,  number:50  punctuation:]  punctuation:)  keyword:at  region:r
+ 28 |     flex s1 = 0
+    | keyword:flex  variable:s1  operator:=  number:0
+ 29 |     each j in 0..=n
+    | keyword:each  variable:j  keyword:in  number:0  operator:..=  parameter:n
+ 30 |         s1 += xs[j]
+    | variable:s1  operator:+=  variable:xs  punctuation:[  variable:j  punctuation:]
+ 31 |     fi
+    | keyword:fi
+ 32 |     flex off = 1
+    | keyword:flex  variable:off  operator:=  number:1
+ 33 |     flex s2 = 0
+    | keyword:flex  variable:s2  operator:=  number:0
+ 34 |     each j in 1..=n
+    | keyword:each  variable:j  keyword:in  number:1  operator:..=  parameter:n
+ 35 |         s2 += xs[j - off]
+    | variable:s2  operator:+=  variable:xs  punctuation:[  variable:j  operator:-  variable:off  punctuation:]
+ 36 |     fi
+    | keyword:fi
+ 37 |     flex s3 = 0
+    | keyword:flex  variable:s3  operator:=  number:0
+ 38 |     each j in 1..n
+    | keyword:each  variable:j  keyword:in  number:1  operator:..  parameter:n
+ 39 |         s3 += xs[j - 1]
+    | variable:s3  operator:+=  variable:xs  punctuation:[  variable:j  operator:-  number:1  punctuation:]
+ 40 |     fi
+    | keyword:fi
+ 41 |     <- s1 * 10000 + s2 * 100 + s3
+    | keyword:<-  variable:s1  operator:*  number:10000  operator:+  variable:s2  operator:*  number:100  operator:+  variable:s3
+ 42 | fi
+    | keyword:fi
+ 44 | task inclusive_max_int() -> int
+    | keyword:task  task:inclusive_max_int  punctuation:(  punctuation:)  operator:->  type-builtin:int
+ 45 |     flex count = 0
+    | keyword:flex  variable:count  operator:=  number:0
+ 46 |     each j in MAX_INT..=MAX_INT
+    | keyword:each  variable:j  keyword:in  variant:MAX_INT  operator:..=  variant:MAX_INT
+ 47 |         count += 1
+    | variable:count  operator:+=  number:1
+ 48 |         when j == MAX_INT
+    | keyword:when  variable:j  operator:==  variant:MAX_INT
+ 49 |             count += 10
+    | variable:count  operator:+=  number:10
+ 50 |         fi
+    | keyword:fi
+ 51 |     fi
+    | keyword:fi
+ 52 |     <- count
+    | keyword:<-  variable:count
+ 53 | fi
+    | keyword:fi
+ 55 | task sq_checks()
+    | keyword:task  task:sq_checks  punctuation:(  punctuation:)
+ 56 |     flex nz = -0.0
+    | keyword:flex  variable:nz  operator:=  operator:-  number:0.0
+ 57 |     flex pz = 0.0
+    | keyword:flex  variable:pz  operator:=  number:0.0
+ 58 |     flex ni = -1.0 / 0.0
+    | keyword:flex  variable:ni  operator:=  operator:-  number:1.0  operator:/  number:0.0
+ 59 |     flex pi = 1.0 / 0.0
+    | keyword:flex  variable:pi  operator:=  number:1.0  operator:/  number:0.0
+ 60 |     flex nan_v = 0.0 / 0.0
+    | keyword:flex  variable:nan_v  operator:=  number:0.0  operator:/  number:0.0
+ 61 |     show(3.5 ** 2.0, " ", 3.5 ** 2, " ", (-3.0) ** 2.0)
+    | builtin-fn:show  punctuation:(  number:3.5  operator:**  number:2.0  punctuation:,  string:" "  punctuation:,  number:3.5  operator:**  number:2  punctuation:,  string:" "  punctuation:,  punctuation:(  operator:-  number:3.0  punctuation:)  operator:**  number:2.0  punctuation:)
+ 62 |     show(1.0 / (nz ** 2.0), " ", 1.0 / (pz ** 2.0))
+    | builtin-fn:show  punctuation:(  number:1.0  operator:/  punctuation:(  variable:nz  operator:**  number:2.0  punctuation:)  punctuation:,  string:" "  punctuation:,  number:1.0  operator:/  punctuation:(  variable:pz  operator:**  number:2.0  punctuation:)  punctuation:)
+ 63 |     show(ni ** 2.0, " ", pi ** 2.0, " ", nan_v ** 2.0)
+    | builtin-fn:show  punctuation:(  variable:ni  operator:**  number:2.0  punctuation:,  string:" "  punctuation:,  variable:pi  operator:**  number:2.0  punctuation:,  string:" "  punctuation:,  variable:nan_v  operator:**  number:2.0  punctuation:)
+ 64 |     flex f: float32 = -2.5
+    | keyword:flex  variable:f  punctuation::  type-builtin:float32  operator:=  operator:-  number:2.5
+ 65 |     flex fnz: float32 = -0.0
+    | keyword:flex  variable:fnz  punctuation::  type-builtin:float32  operator:=  operator:-  number:0.0
+ 66 |     flex fni: float32 = float32(-1.0) / float32(0.0)
+    | keyword:flex  variable:fni  punctuation::  type-builtin:float32  operator:=  type-builtin:float32  punctuation:(  operator:-  number:1.0  punctuation:)  operator:/  type-builtin:float32  punctuation:(  number:0.0  punctuation:)
+ 67 |     show(f ** 2.0, " ", (-f) ** 2.0, " ", float32(1.0) / (fnz ** 2.0), " ", fni ** 2.0)
+    | builtin-fn:show  punctuation:(  variable:f  operator:**  number:2.0  punctuation:,  string:" "  punctuation:,  punctuation:(  operator:-  variable:f  punctuation:)  operator:**  number:2.0  punctuation:,  string:" "  punctuation:,  type-builtin:float32  punctuation:(  number:1.0  punctuation:)  operator:/  punctuation:(  variable:fnz  operator:**  number:2.0  punctuation:)  punctuation:,  string:" "  punctuation:,  variable:fni  operator:**  number:2.0  punctuation:)
+ 68 |     flex k = 5
+    | keyword:flex  variable:k  operator:=  number:5
+ 69 |     show(k ** 2, " ", (k ** 2).type, " ", k ** 2.0, " ", (k ** 2.0).type)
+    | builtin-fn:show  punctuation:(  variable:k  operator:**  number:2  punctuation:,  string:" "  punctuation:,  punctuation:(  variable:k  operator:**  number:2  punctuation:)  punctuation:.  keyword:type  punctuation:,  string:" "  punctuation:,  variable:k  operator:**  number:2.0  punctuation:,  string:" "  punctuation:,  punctuation:(  variable:k  operator:**  number:2.0  punctuation:)  punctuation:.  keyword:type  punctuation:)
+ 70 | fi
+    | keyword:fi
+ 72 | task main()
+    | keyword:task  task:main  punctuation:(  punctuation:)
+ 73 |     flex a: [int#5] = [1, 2, 3, 4, 5]
+    | keyword:flex  variable:a  punctuation::  punctuation:[  type-builtin:int  punctuation:#  number:5  punctuation:]  operator:=  punctuation:[  number:1  punctuation:,  number:2  punctuation:,  number:3  punctuation:,  number:4  punctuation:,  number:5  punctuation:]
+ 74 |     show(sum_pairs_ref(&a))
+    | builtin-fn:show  punctuation:(  task:sum_pairs_ref  punctuation:(  operator:&  variable:a  punctuation:)  punctuation:)
+ 75 |     show(sum_prefix_ref(a, 5))
+    | builtin-fn:show  punctuation:(  task:sum_prefix_ref  punctuation:(  variable:a  punctuation:,  number:5  punctuation:)  punctuation:)
+ 76 |     show(inclusive_and_sub(4))
+    | builtin-fn:show  punctuation:(  task:inclusive_and_sub  punctuation:(  number:4  punctuation:)  punctuation:)
+ 77 |     show(inclusive_max_int())
+    | builtin-fn:show  punctuation:(  task:inclusive_max_int  punctuation:(  punctuation:)  punctuation:)
+ 78 |     sq_checks()
+    | task:sq_checks  punctuation:(  punctuation:)
+ 79 | fi
+    | keyword:fi

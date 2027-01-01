@@ -1,0 +1,182 @@
+  1 | ; L4: while-loop induction proofs (overflow-free step folding and
+    | comment:; L4: while-loop induction proofs (overflow-free step folding and
+  2 | ; preheader-guarded bounds elision on `loop ind < bound` / `<=`).
+    | comment:; preheader-guarded bounds elision on `loop ind < bound` / `<=`).
+  4 | #MIN_INT = -9223372036854775807 - 1
+    | keyword:#  variant:MIN_INT  operator:=  operator:-  number:9223372036854775807  operator:-  number:1
+  6 | task sieve_tiny(limit: int) -> int
+    | keyword:task  task:sieve_tiny  punctuation:(  parameter:limit  punctuation::  type-builtin:int  punctuation:)  operator:->  type-builtin:int
+  7 |     region r
+    | keyword:region  region:r
+  8 |     flex is_prime = new [bool]([true # limit]) at r
+    | keyword:flex  variable:is_prime  operator:=  keyword:new  punctuation:[  type-builtin:bool  punctuation:]  punctuation:(  punctuation:[  keyword:true  punctuation:#  parameter:limit  punctuation:]  punctuation:)  keyword:at  region:r
+  9 |     is_prime[0] = false
+    | variable:is_prime  punctuation:[  number:0  punctuation:]  operator:=  keyword:false
+ 10 |     is_prime[1] = false
+    | variable:is_prime  punctuation:[  number:1  punctuation:]  operator:=  keyword:false
+ 11 |     flex p = 2
+    | keyword:flex  variable:p  operator:=  number:2
+ 12 |     loop p * p < limit
+    | keyword:loop  variable:p  operator:*  variable:p  operator:<  parameter:limit
+ 13 |         when is_prime[p]
+    | keyword:when  variable:is_prime  punctuation:[  variable:p  punctuation:]
+ 14 |             flex mult = p * p
+    | keyword:flex  variable:mult  operator:=  variable:p  operator:*  variable:p
+ 15 |             loop mult < limit
+    | keyword:loop  variable:mult  operator:<  parameter:limit
+ 16 |                 is_prime[mult] = false
+    | variable:is_prime  punctuation:[  variable:mult  punctuation:]  operator:=  keyword:false
+ 17 |                 mult += p
+    | variable:mult  operator:+=  variable:p
+ 18 |             fi
+    | keyword:fi
+ 19 |         fi
+    | keyword:fi
+ 20 |         p += 1
+    | variable:p  operator:+=  number:1
+ 21 |     fi
+    | keyword:fi
+ 22 |     flex count = 0
+    | keyword:flex  variable:count  operator:=  number:0
+ 23 |     each i in 0..limit
+    | keyword:each  variable:i  keyword:in  number:0  operator:..  parameter:limit
+ 24 |         when is_prime[i]
+    | keyword:when  variable:is_prime  punctuation:[  variable:i  punctuation:]
+ 25 |             count += 1
+    | variable:count  operator:+=  number:1
+ 26 |         fi
+    | keyword:fi
+ 27 |     fi
+    | keyword:fi
+ 28 |     <- count
+    | keyword:<-  variable:count
+ 29 | fi
+    | keyword:fi
+ 31 | task inclusive_sum(n: int) -> int
+    | keyword:task  task:inclusive_sum  punctuation:(  parameter:n  punctuation::  type-builtin:int  punctuation:)  operator:->  type-builtin:int
+ 32 |     region r
+    | keyword:region  region:r
+ 33 |     flex xs = new [int]([1, 2, 3, 4, 5, 6]) at r
+    | keyword:flex  variable:xs  operator:=  keyword:new  punctuation:[  type-builtin:int  punctuation:]  punctuation:(  punctuation:[  number:1  punctuation:,  number:2  punctuation:,  number:3  punctuation:,  number:4  punctuation:,  number:5  punctuation:,  number:6  punctuation:]  punctuation:)  keyword:at  region:r
+ 34 |     flex j = 0
+    | keyword:flex  variable:j  operator:=  number:0
+ 35 |     flex acc = 0
+    | keyword:flex  variable:acc  operator:=  number:0
+ 36 |     loop j <= n
+    | keyword:loop  variable:j  operator:<=  parameter:n
+ 37 |         acc += xs[j]
+    | variable:acc  operator:+=  variable:xs  punctuation:[  variable:j  punctuation:]
+ 38 |         j += 2
+    | variable:j  operator:+=  number:2
+ 39 |     fi
+    | keyword:fi
+ 40 |     <- acc
+    | keyword:<-  variable:acc
+ 41 | fi
+    | keyword:fi
+ 43 | task const_loop_with_break_continue() -> int
+    | keyword:task  task:const_loop_with_break_continue  punctuation:(  punctuation:)  operator:->  type-builtin:int
+ 44 |     flex iter = 0
+    | keyword:flex  variable:iter  operator:=  number:0
+ 45 |     flex acc = 0
+    | keyword:flex  variable:acc  operator:=  number:0
+ 46 |     loop iter < 50
+    | keyword:loop  variable:iter  operator:<  number:50
+ 47 |         when iter == 12
+    | keyword:when  variable:iter  operator:==  number:12
+ 48 |             break
+    | keyword:break
+ 49 |         fi
+    | keyword:fi
+ 50 |         acc += iter
+    | variable:acc  operator:+=  variable:iter
+ 51 |         iter += 1
+    | variable:iter  operator:+=  number:1
+ 52 |     fi
+    | keyword:fi
+ 53 |     flex k = 0
+    | keyword:flex  variable:k  operator:=  number:0
+ 54 |     flex odd = 0
+    | keyword:flex  variable:odd  operator:=  number:0
+ 55 |     loop k < 10
+    | keyword:loop  variable:k  operator:<  number:10
+ 56 |         when k % 2 == 0
+    | keyword:when  variable:k  operator:%  number:2  operator:==  number:0
+ 57 |             k += 1
+    | variable:k  operator:+=  number:1
+ 58 |             continue
+    | keyword:continue
+ 59 |         fi
+    | keyword:fi
+ 60 |         odd += k
+    | variable:odd  operator:+=  variable:k
+ 61 |         k += 1
+    | variable:k  operator:+=  number:1
+ 62 |     fi
+    | keyword:fi
+ 63 |     <- acc * 100 + odd
+    | keyword:<-  variable:acc  operator:*  number:100  operator:+  variable:odd
+ 64 | fi
+    | keyword:fi
+ 66 | task mutated_step_stays_safe() -> int
+    | keyword:task  task:mutated_step_stays_safe  punctuation:(  punctuation:)  operator:->  type-builtin:int
+ 67 |     region r
+    | keyword:region  region:r
+ 68 |     flex xs = new [int]([10, 20, 30, 40, 50]) at r
+    | keyword:flex  variable:xs  operator:=  keyword:new  punctuation:[  type-builtin:int  punctuation:]  punctuation:(  punctuation:[  number:10  punctuation:,  number:20  punctuation:,  number:30  punctuation:,  number:40  punctuation:,  number:50  punctuation:]  punctuation:)  keyword:at  region:r
+ 69 |     flex j = 0
+    | keyword:flex  variable:j  operator:=  number:0
+ 70 |     flex step = 1
+    | keyword:flex  variable:step  operator:=  number:1
+ 71 |     flex acc = 0
+    | keyword:flex  variable:acc  operator:=  number:0
+ 72 |     loop j < 5
+    | keyword:loop  variable:j  operator:<  number:5
+ 73 |         acc += xs[j]
+    | variable:acc  operator:+=  variable:xs  punctuation:[  variable:j  punctuation:]
+ 74 |         when j == 1
+    | keyword:when  variable:j  operator:==  number:1
+ 75 |             step = 2
+    | variable:step  operator:=  number:2
+ 76 |         fi
+    | keyword:fi
+ 77 |         j += step
+    | variable:j  operator:+=  variable:step
+ 78 |     fi
+    | keyword:fi
+ 79 |     <- acc
+    | keyword:<-  variable:acc
+ 80 | fi
+    | keyword:fi
+ 82 | task min_int_bound_zero_trips() -> int
+    | keyword:task  task:min_int_bound_zero_trips  punctuation:(  punctuation:)  operator:->  type-builtin:int
+ 83 |     flex i = MIN_INT
+    | keyword:flex  variable:i  operator:=  variant:MIN_INT
+ 84 |     flex trips = 0
+    | keyword:flex  variable:trips  operator:=  number:0
+ 85 |     loop i < MIN_INT
+    | keyword:loop  variable:i  operator:<  variant:MIN_INT
+ 86 |         trips += 1
+    | variable:trips  operator:+=  number:1
+ 87 |         i += 1
+    | variable:i  operator:+=  number:1
+ 88 |     fi
+    | keyword:fi
+ 89 |     <- trips
+    | keyword:<-  variable:trips
+ 90 | fi
+    | keyword:fi
+ 92 | task main()
+    | keyword:task  task:main  punctuation:(  punctuation:)
+ 93 |     show(sieve_tiny(100))
+    | builtin-fn:show  punctuation:(  task:sieve_tiny  punctuation:(  number:100  punctuation:)  punctuation:)
+ 94 |     show(inclusive_sum(4))
+    | builtin-fn:show  punctuation:(  task:inclusive_sum  punctuation:(  number:4  punctuation:)  punctuation:)
+ 95 |     show(const_loop_with_break_continue())
+    | builtin-fn:show  punctuation:(  task:const_loop_with_break_continue  punctuation:(  punctuation:)  punctuation:)
+ 96 |     show(mutated_step_stays_safe())
+    | builtin-fn:show  punctuation:(  task:mutated_step_stays_safe  punctuation:(  punctuation:)  punctuation:)
+ 97 |     show(min_int_bound_zero_trips())
+    | builtin-fn:show  punctuation:(  task:min_int_bound_zero_trips  punctuation:(  punctuation:)  punctuation:)
+ 98 | fi
+    | keyword:fi

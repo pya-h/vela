@@ -1143,24 +1143,24 @@ task is_request_complete(buf: text@p) -> bool
 fi
 
 ; Answers one whole request without consulting global mutable router state, so worker pools can run under `rush`.
-priv task dispatch_connection_request(flex client: Socket, raw: text@r, handler: (Request@r, @r) -> Response@r ~ WebError@r, max_body: int, keep_alive_enabled: bool, err_handler: maybe (WebError@r, Request@r, @r) -> Response@r, r: region default) -> bool
-    fixed req_parsed = parse_request(raw, r) { failure e
+priv task dispatch_connection_request(flex client: Socket, raw: text@r, hdr_end: int, handler: (Request@r, @r) -> Response@r ~ WebError@r, max_body: int, keep_alive_enabled: bool, err_handler: maybe (WebError@r, Request@r, @r) -> Response@r, r: region default) -> (bool, int)
+    fixed req_parsed = parse_request_with_end(raw, hdr_end, r) { failure e
         fixed why = match e
         case WebError.BadRequest why = why
         case _ = "malformed request"
         fi
         put_error(client, 400, "Bad Request", "400 Bad Request: {why}\n" at r, r)
-        <- false
+        <- (false, 1)
     }
     fixed req = Request { method: req_parsed.method, path: req_parsed.path, raw_query: req_parsed.raw_query, headers: req_parsed.headers, body_data: req_parsed.body_data, params: req_parsed.params, socket_handle: client.raw_handle() }
     when req.body_data.len > max_body
         when err_handler is {eh}
             fixed err_resp = eh(WebError.PayloadTooLarge, req, r)
             put_response(client, err_resp, false, r)
-            <- false
+            <- (false, 1)
         fi
         put_error(client, 413, "Payload Too Large", "413 Payload Too Large\n", r)
-        <- false
+        <- (false, 1)
     fi
 
     flex will_keep = keep_alive_enabled
@@ -1184,21 +1184,23 @@ priv task dispatch_connection_request(flex client: Socket, raw: text@r, handler:
             fi
         fi
         put_response(client, err_resp, false, r)
-        <- false
+        <- (false, 1)
     }
 
     when resp.status == 101
-        <- false
+        <- (false, 1)
     fi
 
+    flex has_conn = false
     when resp.headers[#"connection"] is {c}
+        has_conn = true
         when text_eq_ignore_case(c, "close")
             will_keep = false
         fi
     fi
 
-    put_response(client, resp, will_keep, r)
-    <- will_keep
+    fixed left = put_response_fast(client, resp, will_keep, has_conn, r)
+    <- (will_keep, left)
 fi
 
 ; Answers one whole request: the response is queued on the socket, not waited for.
@@ -1208,7 +1210,8 @@ priv task process_connection_request(flex client: Socket, raw: text@r, handler: 
     else
         DefaultRouter.error_handler
     fi
-    <- dispatch_connection_request(client, raw, handler, max_body, keep_alive_enabled, effective_eh, r)
+    fixed (keep, _) = dispatch_connection_request(client, raw, -1, handler, max_body, keep_alive_enabled, effective_eh, r)
+    <- keep
 fi
 
 ; Closes a connection and frees its slot; what its socket kept goes with it.
@@ -1527,12 +1530,7 @@ priv task stop_requested(stop: maybe Chan[int]) -> bool
         <- true
     fi
     when stop is {ch}
-        fixed stopped = select
-            case _ <<- ch = true
-            case none <<- ch = true
-            otherwise = false
-        fi
-        <- stopped
+        <- native_stop_poll(ch)
     fi
     <- false
 fi
@@ -1551,7 +1549,7 @@ priv task serve_connection(flex client: Socket, handler: (Request@r, @r) -> Resp
         fi
         region req_r default
         fixed wait_ms = when reqs == 0 read_timeout_ms else idle_timeout_ms fi
-        fixed raw = read_http_request_with_stash(client, max_body, wait_ms, req_r) { failure e
+        fixed (raw, hdr_end) = read_http_request_with_stash(client, max_body, wait_ms, req_r) { failure e
             when reqs == 0
                 fixed is_empty = match e
                 case WebError.BadRequest why = why == "empty request" or why == "failed reading from client"
@@ -1563,8 +1561,14 @@ priv task serve_connection(flex client: Socket, handler: (Request@r, @r) -> Resp
             fi
             break
         }
-        fixed keep = dispatch_connection_request(client, raw, handler, max_body, keep_alive_enabled and (reqs + 1 < max_reqs), err_handler, req_r)
-        fixed drained = drain(client, 5000)
+        fixed (keep, left) = dispatch_connection_request(client, raw, hdr_end, handler, max_body, keep_alive_enabled and (reqs + 1 < max_reqs), err_handler, req_r)
+        fixed drained = when left == 0
+            true
+        else when left < 0
+            false
+        else
+            drain(client, 5000)
+        fi
         when not keep or not drained
             break
         fi
@@ -1573,7 +1577,7 @@ priv task serve_connection(flex client: Socket, handler: (Request@r, @r) -> Resp
     client.close() { failure _ }
 fi
 
-priv task serve_worker(listen_sock: Socket, handler: (Request@r, @r) -> Response@r ~ WebError@r, max_body: int, keep_alive_enabled: bool, read_timeout_ms: int, idle_timeout_ms: int, err_handler: maybe (WebError@r, Request@r, @r) -> Response@r, stop: maybe Chan[int], is_primary: bool, owns_sock: bool)
+priv task serve_worker(listen_sock: Socket, handler: (Request@r, @r) -> Response@r ~ WebError@r, max_body: int, keep_alive_enabled: bool, read_timeout_ms: int, idle_timeout_ms: int, err_handler: maybe (WebError@r, Request@r, @r) -> Response@r, stop: maybe Chan[int], is_primary: bool, owns_sock: bool, timed_accept: bool)
     fixed listen_handle = listen_sock.raw_handle()
     flex accept_count = 0
     endless
@@ -1585,7 +1589,9 @@ priv task serve_worker(listen_sock: Socket, handler: (Request@r, @r) -> Response
             when not is_primary and cancelled()
                 break
             fi
-            listen_sock.poll(1, 25) { 0 }
+            when not timed_accept
+                listen_sock.poll(1, 25) { 0 }
+            fi
             continue
         fi
         accept_count++
@@ -1608,39 +1614,40 @@ priv task serve_worker(listen_sock: Socket, handler: (Request@r, @r) -> Response
     fi
 fi
 
-priv task open_worker_listener(host: text@p, port: int, fallback: Socket) -> (Socket, bool)
+priv task open_worker_listener(host: text@p, port: int, fallback: Socket) -> (Socket, bool, bool)
     fixed h = native_socket_open_owned()
     when h < 0
-        <- (fallback, false)
+        <- (fallback, false, false)
     fi
     when not native_socket_set_reuseport(h)
         native_socket_close(h)
-        <- (fallback, false)
+        <- (fallback, false, false)
     fi
     fixed sock = Socket { handle: h }
     sock.bind_to(host, port) { failure _
         native_socket_close(h)
-        <- (fallback, false)
+        <- (fallback, false, false)
     }
     sock.listen(1024) { failure _
         native_socket_close(h)
-        <- (fallback, false)
+        <- (fallback, false, false)
     }
-    <- (sock, true)
+    fixed timed = native_socket_set_accept_timeout(h, 25)
+    <- (sock, true, timed)
 fi
 
-priv task spawn_worker_pool(remaining: int, server_sock: Socket, host: text@p, port: int, use_reuseport: bool, handler: (Request@r, @r) -> Response@r ~ WebError@r, max_body: int, keep_alive_enabled: bool, read_timeout_ms: int, idle_timeout_ms: int, err_handler: maybe (WebError@r, Request@r, @r) -> Response@r, stop: maybe Chan[int])
+priv task spawn_worker_pool(remaining: int, server_sock: Socket, host: text@p, port: int, use_reuseport: bool, primary_timed: bool, handler: (Request@r, @r) -> Response@r ~ WebError@r, max_body: int, keep_alive_enabled: bool, read_timeout_ms: int, idle_timeout_ms: int, err_handler: maybe (WebError@r, Request@r, @r) -> Response@r, stop: maybe Chan[int])
     when remaining <= 0
-        serve_worker(server_sock, handler, max_body, keep_alive_enabled, read_timeout_ms, idle_timeout_ms, err_handler, stop, true, false)
+        serve_worker(server_sock, handler, max_body, keep_alive_enabled, read_timeout_ms, idle_timeout_ms, err_handler, stop, true, false, primary_timed)
         <-
     fi
-    fixed (worker_sock, owns_sock) = when use_reuseport
+    fixed (worker_sock, owns_sock, worker_timed) = when use_reuseport
         open_worker_listener(host, port, server_sock)
     else
-        (server_sock, false)
+        (server_sock, false, primary_timed)
     fi
-    fixed worker = rush serve_worker(worker_sock, handler, max_body, keep_alive_enabled, read_timeout_ms, idle_timeout_ms, err_handler, none, false, owns_sock)
-    spawn_worker_pool(remaining - 1, server_sock, host, port, use_reuseport, handler, max_body, keep_alive_enabled, read_timeout_ms, idle_timeout_ms, err_handler, stop)
+    fixed worker = rush serve_worker(worker_sock, handler, max_body, keep_alive_enabled, read_timeout_ms, idle_timeout_ms, err_handler, none, false, owns_sock, worker_timed)
+    spawn_worker_pool(remaining - 1, server_sock, host, port, use_reuseport, primary_timed, handler, max_body, keep_alive_enabled, read_timeout_ms, idle_timeout_ms, err_handler, stop)
     worker.cancel()
     <<- worker
 fi
@@ -1662,7 +1669,8 @@ task run_concurrent_server(server: Server@p, handler: (Request@r, @r) -> Respons
         <- fail WebError.ListenFailed
     }
     fixed count = when workers < 1 1 else workers fi
-    spawn_worker_pool(count - 1, server_sock, host, port, use_reuseport, handler, server.max_body_size, server.keep_alive_enabled, server.read_timeout_ms, server.idle_timeout_ms, server.error_handler, stop)
+    fixed primary_timed = (use_reuseport or count == 1) and native_socket_set_accept_timeout(h, 25)
+    spawn_worker_pool(count - 1, server_sock, host, port, use_reuseport, primary_timed, handler, server.max_body_size, server.keep_alive_enabled, server.read_timeout_ms, server.idle_timeout_ms, server.error_handler, stop)
     native_socket_close(h)
 fi
 
@@ -1752,6 +1760,10 @@ fi
 
 ; Queues a response on the socket without waiting for it to go out.
 priv task put_response(client: Socket, resp: Response@r, keep_alive: bool, r: region default) -> nothing
+    put_response_fast(client, resp, keep_alive, resp.headers.has("connection"), r)
+fi
+
+priv task put_response_fast(client: Socket, resp: Response@r, keep_alive: bool, has_conn: bool, r: region default) -> int
     when resp.status == 101
         flex wire = "HTTP/1.1 101 {one_line(resp.reason, r)}\r\n"
         each k, v in resp.headers
@@ -1759,14 +1771,14 @@ priv task put_response(client: Socket, resp: Response@r, keep_alive: bool, r: re
         fi
         wire = "{wire}\r\n"
         put_bytes(client, wire)
-        <-
+        <- 1
     fi
     when resp.is_stream and resp.chunks is {chunk_list}
         flex wire = "HTTP/1.1 {resp.status} {one_line(resp.reason, r)}\r\n"
         when not resp.headers.has("transfer-encoding")
             wire = "{wire}Transfer-Encoding: chunked\r\n"
         fi
-        when not resp.headers.has("connection")
+        when not has_conn
             fixed conn_val = when keep_alive "keep-alive" else "close" fi
             wire = "{wire}Connection: {conn_val}\r\n"
         fi
@@ -1775,36 +1787,26 @@ priv task put_response(client: Socket, resp: Response@r, keep_alive: bool, r: re
         fi
         wire = "{wire}\r\n"
         when not put_bytes(client, wire)
-            <-
+            <- -1
         fi
         each chunk in chunk_list
             when chunk.len > 0
                 fixed hex_len = int_to_hex(chunk.len, r)
                 when not put_bytes(client, "{hex_len}\r\n{chunk}\r\n")
-                    <-
+                    <- -1
                 fi
             fi
         fi
         put_bytes(client, "0\r\n\r\n")
-        <-
+        <- 1
     fi
     fixed has_cl = resp.headers.has("content-length")
-    fixed has_conn = resp.headers.has("connection")
-    fixed conn_val = when keep_alive "keep-alive" else "close" fi
-    flex wire: text@r = when not has_cl and not has_conn
-        "HTTP/1.1 {resp.status} {one_line(resp.reason, r)}\r\nContent-Length: {resp.body_data.len}\r\nConnection: {conn_val}\r\n" at r
-    else when not has_cl
-        "HTTP/1.1 {resp.status} {one_line(resp.reason, r)}\r\nContent-Length: {resp.body_data.len}\r\n" at r
-    else when not has_conn
-        "HTTP/1.1 {resp.status} {one_line(resp.reason, r)}\r\nConnection: {conn_val}\r\n" at r
-    else
-        "HTTP/1.1 {resp.status} {one_line(resp.reason, r)}\r\n" at r
-    fi
+    flex wire: text@r = native_http_format_head(resp.status, resp.reason, resp.body_data.len, keep_alive, has_cl, has_conn, r)
     each k, v in resp.headers
         wire = "{wire}{one_line(k, r)}: {one_line(v, r)}\r\n" at r
     fi
     wire = "{wire}\r\n" at r
-    native_socket_queue_pair(client.raw_handle(), wire, resp.body_data)
+    <- native_socket_queue_pair(client.raw_handle(), wire, resp.body_data)
 fi
 
 ; Reads from a non-blocking socket: tries one immediate read before falling back to poll/timeout.
@@ -1850,7 +1852,7 @@ priv task read_chunk_blocking(client: Socket, max_bytes: int, timeout_ms: int, r
     fi
 fi
 
-priv task read_http_request_with_stash(client: Socket, max_body: int, timeout_ms: int, r: region default) -> text@r ~ WebError
+priv task read_http_request_with_stash(client: Socket, max_body: int, timeout_ms: int, r: region default) -> (text@r, int) ~ WebError
     fixed handle = client.raw_handle()
     flex chunk = native_socket_stashed(handle, r)
     when chunk.len > 0
@@ -1882,10 +1884,8 @@ priv task read_http_request_with_stash(client: Socket, max_body: int, timeout_ms
     fi
 
     when body_start >= 0
-        fixed te_idx = text_find(chunk, "transfer-encoding:", 0)
-        fixed te_idx_upper = when te_idx >= 0 te_idx else text_find(chunk, "Transfer-Encoding:", 0) fi
-        fixed is_chunked = te_idx_upper >= 0 and te_idx_upper < body_start and text_find(chunk, "chunked", te_idx_upper) >= 0
-        when is_chunked
+        fixed meta = native_http_head_meta(chunk, body_start)
+        when meta == -2
             loop text_find(chunk, "\r\n0\r\n\r\n", body_start) < 0 and not (chunk.len >= body_start + 9 and cut(chunk, body_start + 4, body_start + 9) == "0\r\n\r\n")
                 fixed more = read_chunk_blocking(client, 8192, timeout_ms, r) { "" }
                 when more.len == 0
@@ -1896,48 +1896,50 @@ priv task read_http_request_with_stash(client: Socket, max_body: int, timeout_ms
                     <- fail WebError.PayloadTooLarge
                 fi
             fi
-            <- chunk
+            <- (chunk, body_start)
         fi
-        fixed cl_idx = text_find(chunk, "Content-Length:", 0)
-        fixed cl_idx_lower = when cl_idx >= 0 cl_idx else text_find(chunk, "content-length:", 0) fi
-        when cl_idx_lower >= 0 and cl_idx_lower < body_start
-            fixed cl_end = text_find(chunk, "\r\n", cl_idx_lower)
-            fixed cl_val_str = trim(cut(chunk, cl_idx_lower + 15, cl_end))
-            fixed content_len = int(cl_val_str) { 0 }
-            when content_len > max_body
+        when meta >= 0
+            when meta > max_body
                 <- fail WebError.PayloadTooLarge
             fi
-            loop content_len >= 0 and chunk.len - body_start - 4 < content_len
+            loop chunk.len - body_start - 4 < meta
                 fixed more = read_chunk_blocking(client, 8192, timeout_ms, r) { "" }
                 when more.len == 0
                     break
                 fi
                 chunk = "{chunk}{more}" at r
             fi
-            when content_len >= 0 and chunk.len - body_start - 4 > content_len
-                fixed req_end = body_start + 4 + content_len
+            when chunk.len - body_start - 4 > meta
+                fixed req_end = body_start + 4 + meta
                 native_socket_stash(handle, cut(chunk, req_end, chunk.len))
                 chunk = cut(chunk, 0, req_end)
             fi
-        else when chunk.len > body_start + 4
+        else when meta == -1 and chunk.len > body_start + 4
             fixed req_end = body_start + 4
             native_socket_stash(handle, cut(chunk, req_end, chunk.len))
             chunk = cut(chunk, 0, req_end)
         fi
     fi
-    <- chunk
+    <- (chunk, body_start)
 fi
 
 task read_http_request(client: Socket, max_body: int, r: region default) -> text@r ~ WebError
-    <- read_http_request_with_stash(client, max_body, 5000, r)
+    fixed (raw, _) = read_http_request_with_stash(client, max_body, 5000, r) { failure e
+        <- fail e
+    }
+    <- raw
 fi
 
 task parse_request(raw: text@r, r: region default) -> Request@r ~ WebError
+    <- parse_request_with_end(raw, -1, r)
+fi
+
+priv task parse_request_with_end(raw: text@r, known_hdr_end: int, r: region default) -> Request@r ~ WebError
     fixed line_end = text_find(raw, "\r\n", 0)
     when line_end < 0
         <- fail WebError.BadRequest("missing request line")
     fi
-    fixed hdr_end = text_find(raw, "\r\n\r\n", 0)
+    fixed hdr_end = when known_hdr_end >= 0 known_hdr_end else text_find(raw, "\r\n\r\n", 0) fi
     when hdr_end < 0
         <- fail WebError.BadRequest("headers not terminated")
     fi
@@ -3228,6 +3230,7 @@ fi
 priv native task native_socket_open(within: region) -> int
 priv native task native_socket_open_owned() -> int
 priv native task native_socket_set_reuseport(handle: int) -> bool
+priv native task native_socket_set_accept_timeout(handle: int, timeout_ms: int) -> bool
 priv native task native_socket_bind(handle: int, host: text@p, port: int) -> int
 priv native task native_socket_listen(handle: int, backlog: int) -> int
 priv native task native_socket_accept(handle: int, within: region) -> int
@@ -3241,6 +3244,9 @@ priv native task native_text_find(haystack: text@p, needle: text@q, from: int) -
 priv native task native_text_lower(s: text@p, into: region) -> text@into
 priv native task native_text_is_lower(s: text@p) -> bool
 priv native task native_text_has_crlf(s: text@p) -> bool
+priv native task native_http_head_meta(raw: text@p, hdr_end: int) -> int
+priv native task native_http_format_head(status: int, reason: text@p, body_len: int, keep_alive: bool, has_cl: bool, has_conn: bool, into: region) -> text@into
+priv native task native_stop_poll(ch: Chan[int]) -> bool
 priv native task native_socket_stash(handle: int, data: text@p) -> int
 priv native task native_socket_stashed(handle: int, into: region) -> text@into
 priv native task native_socket_unstash(handle: int)

@@ -1,0 +1,110 @@
+  1 | ; L3: cached swap place pointers (4 -> 2 bounds checks) and strictly proven
+    | comment:; L3: cached swap place pointers (4 -> 2 bounds checks) and strictly proven
+  2 | ; C11 `restrict` on fresh non-escaping local slices only.
+    | comment:; C11 `restrict` on fresh non-escaping local slices only.
+  4 | task swap_checks() -> int
+    | keyword:task  task:swap_checks  punctuation:(  punctuation:)  operator:->  type-builtin:int
+  5 |     region r
+    | keyword:region  region:r
+  6 |     flex xs = new [int]([10, 20, 30, 40, 50]) at r
+    | keyword:flex  variable:xs  operator:=  keyword:new  punctuation:[  type-builtin:int  punctuation:]  punctuation:(  punctuation:[  number:10  punctuation:,  number:20  punctuation:,  number:30  punctuation:,  number:40  punctuation:,  number:50  punctuation:]  punctuation:)  keyword:at  region:r
+  7 |     xs[0], xs[4] = xs[4], xs[0]
+    | variable:xs  punctuation:[  number:0  punctuation:]  punctuation:,  variable:xs  punctuation:[  number:4  punctuation:]  operator:=  variable:xs  punctuation:[  number:4  punctuation:]  punctuation:,  variable:xs  punctuation:[  number:0  punctuation:]
+  8 |     flex i = 0
+    | keyword:flex  variable:i  operator:=  number:0
+  9 |     xs[i + 1], xs[3] = xs[3], xs[i + 1]
+    | variable:xs  punctuation:[  variable:i  operator:+  number:1  punctuation:]  punctuation:,  variable:xs  punctuation:[  number:3  punctuation:]  operator:=  variable:xs  punctuation:[  number:3  punctuation:]  punctuation:,  variable:xs  punctuation:[  variable:i  operator:+  number:1  punctuation:]
+ 10 |     xs[2], xs[2] = xs[2], xs[2]
+    | variable:xs  punctuation:[  number:2  punctuation:]  punctuation:,  variable:xs  punctuation:[  number:2  punctuation:]  operator:=  variable:xs  punctuation:[  number:2  punctuation:]  punctuation:,  variable:xs  punctuation:[  number:2  punctuation:]
+ 11 |     <- xs[0] * 10000 + xs[1] * 1000 + xs[2] * 100 + xs[3] * 10 + xs[4]
+    | keyword:<-  variable:xs  punctuation:[  number:0  punctuation:]  operator:*  number:10000  operator:+  variable:xs  punctuation:[  number:1  punctuation:]  operator:*  number:1000  operator:+  variable:xs  punctuation:[  number:2  punctuation:]  operator:*  number:100  operator:+  variable:xs  punctuation:[  number:3  punctuation:]  operator:*  number:10  operator:+  variable:xs  punctuation:[  number:4  punctuation:]
+ 12 | fi
+    | keyword:fi
+ 14 | task matmul_local(n: int) -> int
+    | keyword:task  task:matmul_local  punctuation:(  parameter:n  punctuation::  type-builtin:int  punctuation:)  operator:->  type-builtin:int
+ 15 |     region r
+    | keyword:region  region:r
+ 16 |     fixed size = n * n
+    | keyword:fixed  variable:size  operator:=  parameter:n  operator:*  parameter:n
+ 17 |     flex a = new [float]([0.0 # size]) at r
+    | keyword:flex  variable:a  operator:=  keyword:new  punctuation:[  type-builtin:float  punctuation:]  punctuation:(  punctuation:[  number:0.0  punctuation:#  variable:size  punctuation:]  punctuation:)  keyword:at  region:r
+ 18 |     flex b = new [float]([0.0 # size]) at r
+    | keyword:flex  variable:b  operator:=  keyword:new  punctuation:[  type-builtin:float  punctuation:]  punctuation:(  punctuation:[  number:0.0  punctuation:#  variable:size  punctuation:]  punctuation:)  keyword:at  region:r
+ 19 |     flex c = new [float]([0.0 # size]) at r
+    | keyword:flex  variable:c  operator:=  keyword:new  punctuation:[  type-builtin:float  punctuation:]  punctuation:(  punctuation:[  number:0.0  punctuation:#  variable:size  punctuation:]  punctuation:)  keyword:at  region:r
+ 20 |     each i in 0..n
+    | keyword:each  variable:i  keyword:in  number:0  operator:..  parameter:n
+ 21 |         fixed row = i * n
+    | keyword:fixed  variable:row  operator:=  variable:i  operator:*  parameter:n
+ 22 |         each j in 0..n
+    | keyword:each  variable:j  keyword:in  number:0  operator:..  parameter:n
+ 23 |             a[row + j] = float(i + j + 1)
+    | variable:a  punctuation:[  variable:row  operator:+  variable:j  punctuation:]  operator:=  type-builtin:float  punctuation:(  variable:i  operator:+  variable:j  operator:+  number:1  punctuation:)
+ 24 |             b[row + j] = float(i * 2 + j + 1)
+    | variable:b  punctuation:[  variable:row  operator:+  variable:j  punctuation:]  operator:=  type-builtin:float  punctuation:(  variable:i  operator:*  number:2  operator:+  variable:j  operator:+  number:1  punctuation:)
+ 25 |         fi
+    | keyword:fi
+ 26 |     fi
+    | keyword:fi
+ 27 |     each i in 0..n
+    | keyword:each  variable:i  keyword:in  number:0  operator:..  parameter:n
+ 28 |         fixed row = i * n
+    | keyword:fixed  variable:row  operator:=  variable:i  operator:*  parameter:n
+ 29 |         each k in 0..n
+    | keyword:each  variable:k  keyword:in  number:0  operator:..  parameter:n
+ 30 |             fixed av = a[row + k]
+    | keyword:fixed  variable:av  operator:=  variable:a  punctuation:[  variable:row  operator:+  variable:k  punctuation:]
+ 31 |             fixed brow = k * n
+    | keyword:fixed  variable:brow  operator:=  variable:k  operator:*  parameter:n
+ 32 |             each j in 0..n
+    | keyword:each  variable:j  keyword:in  number:0  operator:..  parameter:n
+ 33 |                 c[row + j] += av * b[brow + j]
+    | variable:c  punctuation:[  variable:row  operator:+  variable:j  punctuation:]  operator:+=  variable:av  operator:*  variable:b  punctuation:[  variable:brow  operator:+  variable:j  punctuation:]
+ 34 |             fi
+    | keyword:fi
+ 35 |         fi
+    | keyword:fi
+ 36 |     fi
+    | keyword:fi
+ 37 |     flex tr = 0.0
+    | keyword:flex  variable:tr  operator:=  number:0.0
+ 38 |     each i in 0..n
+    | keyword:each  variable:i  keyword:in  number:0  operator:..  parameter:n
+ 39 |         tr += c[i * n + i]
+    | variable:tr  operator:+=  variable:c  punctuation:[  variable:i  operator:*  parameter:n  operator:+  variable:i  punctuation:]
+ 40 |     fi
+    | keyword:fi
+ 41 |     <- int(tr)
+    | keyword:<-  type-builtin:int  punctuation:(  variable:tr  punctuation:)
+ 42 | fi
+    | keyword:fi
+ 44 | ; Parameters may alias (`b` and `out` passed the same slice); must NOT emit `restrict`.
+    | comment:; Parameters may alias (`b` and `out` passed the same slice); must NOT emit `restrict`.
+ 45 | task accumulate_aliased(a: [int]@r, b: [int]@r, flex out: [int]@r, n: int)
+    | keyword:task  task:accumulate_aliased  punctuation:(  parameter:a  punctuation::  punctuation:[  type-builtin:int  punctuation:]  operator:@  region:r  punctuation:,  parameter:b  punctuation::  punctuation:[  type-builtin:int  punctuation:]  operator:@  region:r  punctuation:,  keyword:flex  parameter:out  punctuation::  punctuation:[  type-builtin:int  punctuation:]  operator:@  region:r  punctuation:,  parameter:n  punctuation::  type-builtin:int  punctuation:)
+ 46 |     each i in 0..n
+    | keyword:each  variable:i  keyword:in  number:0  operator:..  parameter:n
+ 47 |         out[i] += a[i] * b[i]
+    | parameter:out  punctuation:[  variable:i  punctuation:]  operator:+=  parameter:a  punctuation:[  variable:i  punctuation:]  operator:*  parameter:b  punctuation:[  variable:i  punctuation:]
+ 48 |     fi
+    | keyword:fi
+ 49 | fi
+    | keyword:fi
+ 51 | task main()
+    | keyword:task  task:main  punctuation:(  punctuation:)
+ 52 |     show(swap_checks())
+    | builtin-fn:show  punctuation:(  task:swap_checks  punctuation:(  punctuation:)  punctuation:)
+ 53 |     show(matmul_local(4))
+    | builtin-fn:show  punctuation:(  task:matmul_local  punctuation:(  number:4  punctuation:)  punctuation:)
+ 54 |     region r
+    | keyword:region  region:r
+ 55 |     flex a = new [int]([1, 2, 3, 4]) at r
+    | keyword:flex  variable:a  operator:=  keyword:new  punctuation:[  type-builtin:int  punctuation:]  punctuation:(  punctuation:[  number:1  punctuation:,  number:2  punctuation:,  number:3  punctuation:,  number:4  punctuation:]  punctuation:)  keyword:at  region:r
+ 56 |     flex b = new [int]([2, 3, 4, 5]) at r
+    | keyword:flex  variable:b  operator:=  keyword:new  punctuation:[  type-builtin:int  punctuation:]  punctuation:(  punctuation:[  number:2  punctuation:,  number:3  punctuation:,  number:4  punctuation:,  number:5  punctuation:]  punctuation:)  keyword:at  region:r
+ 57 |     accumulate_aliased(a, b, b, 4)
+    | task:accumulate_aliased  punctuation:(  variable:a  punctuation:,  variable:b  punctuation:,  variable:b  punctuation:,  number:4  punctuation:)
+ 58 |     show(b[0], " ", b[1], " ", b[2], " ", b[3])
+    | builtin-fn:show  punctuation:(  variable:b  punctuation:[  number:0  punctuation:]  punctuation:,  string:" "  punctuation:,  variable:b  punctuation:[  number:1  punctuation:]  punctuation:,  string:" "  punctuation:,  variable:b  punctuation:[  number:2  punctuation:]  punctuation:,  string:" "  punctuation:,  variable:b  punctuation:[  number:3  punctuation:]  punctuation:)
+ 59 | fi
+    | keyword:fi

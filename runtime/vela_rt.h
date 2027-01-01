@@ -481,6 +481,15 @@ static inline float vela__rt__sqrt_half_f32(float x) {
     return sqrtf(x) + 0.0f;
 }
 
+/* Exact IEEE 754 `x ** 2.0`: matches `pow(x, 2.0)` on finite values, signed zero, infinities, and NaN. */
+static inline double vela__rt__sq(double x) {
+    return x * x;
+}
+
+static inline float vela__rt__sq_f32(float x) {
+    return x * x;
+}
+
 /* Any squaring overflow means the final power would overflow too. */
 static inline int64_t vela__rt__pow(int64_t a, int64_t b, const char* at) {
     int64_t result = 1;
@@ -2246,26 +2255,45 @@ static inline void vela__rt__free_handle(int64_t handle) {
     free((void*)(uintptr_t)handle);
 }
 
+/* Shared zeroed 8-byte control group for lazy empty maps (zero heap alloc until first insert). */
+static const uint8_t vela__rt__map_empty_ctrl[8] = { 0 };
+
 /* Slot indices are signed 32-bit ints, capping map capacity below 2^30. */
-static inline void* vela__rt__map_alloc(vela__rt__region* r, int64_t count, size_t size, size_t align, bool zero) {
+static inline size_t vela__rt__map_align_up(size_t offset, size_t align) {
+    size_t rem = offset % align;
+    return rem == 0 ? offset : offset + (align - rem);
+}
+
+static inline size_t vela__rt__map_part(size_t* cursor, int64_t count, size_t size, size_t align, size_t* max_align) {
     if (VELA__RT__UNLIKELY(count > (INT64_C(1) << 31))) {
         vela__rt__fatal_msg("vela: a map can't hold more than 2^30 keys\n");
     }
     if (count <= 0) {
-        return NULL;
+        return 0;
     }
     if (VELA__RT__UNLIKELY((uint64_t)count > SIZE_MAX / size)) {
         vela__rt__out_of_memory();
     }
-    size_t n = (size_t)count;
-    if (r->fixed_cap > 0) {
-        void* room = vela__rt__region_alloc(r, n * size, align);
-        if (zero) {
-            memset(room, 0, n * size);
-        }
-        return room;
+    size_t bytes = (size_t)count * size;
+    size_t off = vela__rt__map_align_up(*cursor, align);
+    if (VELA__RT__UNLIKELY(off < *cursor || bytes > SIZE_MAX - off)) {
+        vela__rt__out_of_memory();
     }
-    void* room = zero ? calloc(n, size) : malloc(n * size);
+    if (align > *max_align) {
+        *max_align = align;
+    }
+    *cursor = off + bytes;
+    return off;
+}
+
+static inline void* vela__rt__map_block_alloc(vela__rt__region* r, size_t total, size_t max_align) {
+    if (total == 0) {
+        return NULL;
+    }
+    if (r->fixed_cap > 0) {
+        return vela__rt__region_alloc(r, total, max_align);
+    }
+    void* room = malloc(total);
     if (VELA__RT__UNLIKELY(room == NULL)) {
         vela__rt__out_of_memory();
     }
@@ -4500,6 +4528,43 @@ static inline vela__rt__socket_slot* vela__rt__socket_slot_at(size_t index) {
     return &page[index % VELA__RT__SOCK_PAGE_SLOTS];
 }
 
+/* Per-thread one-slot free cache so accept/close on worker threads avoid the global socket mutex. */
+static _Thread_local size_t vela__rt__sock_free_cache_plus1 = 0u;
+static pthread_once_t vela__rt__sock_tls_once = PTHREAD_ONCE_INIT;
+static pthread_key_t vela__rt__sock_tls_key;
+static _Atomic bool vela__rt__sock_tls_ready = false;
+
+static inline void vela__rt__sock_tls_destructor(void* ptr) {
+    uintptr_t raw = (uintptr_t)ptr;
+    if (raw == 0u) {
+        return;
+    }
+    size_t index = (size_t)(raw - 1u);
+    vela__rt__socket_slot* slot = vela__rt__socket_slot_at(index);
+    if (slot == NULL) {
+        return;
+    }
+    vela__rt__socket_table* table = vela__rt__sockets();
+    pthread_mutex_lock(&table->lock);
+    slot->next_free = table->free_head;
+    table->free_head = index;
+    pthread_mutex_unlock(&table->lock);
+}
+
+static inline void vela__rt__sock_tls_init(void) {
+    if (pthread_key_create(&vela__rt__sock_tls_key, vela__rt__sock_tls_destructor) == 0) {
+        atomic_store_explicit(&vela__rt__sock_tls_ready, true, memory_order_release);
+    }
+}
+
+static inline bool vela__rt__sock_tls_ensure(void) {
+    if (atomic_load_explicit(&vela__rt__sock_tls_ready, memory_order_acquire)) {
+        return true;
+    }
+    pthread_once(&vela__rt__sock_tls_once, vela__rt__sock_tls_init);
+    return atomic_load_explicit(&vela__rt__sock_tls_ready, memory_order_acquire);
+}
+
 /* Caller holds table->lock and table->free_head == (size_t)-1. */
 static inline void vela__rt__socket_add_page_locked(vela__rt__socket_table* table) {
     if (table->next_page >= VELA__RT__SOCK_PAGE_COUNT) {
@@ -4626,11 +4691,16 @@ static inline int64_t vela__rt__web_socket_close(int64_t handle) {
     slot->out_start = slot->out_len = slot->out_cap = 0;
     atomic_store_explicit(&slot->pins, 0u, memory_order_release);
 
-    vela__rt__socket_table* table = vela__rt__sockets();
-    pthread_mutex_lock(&table->lock);
-    slot->next_free = table->free_head;
-    table->free_head = index;
-    pthread_mutex_unlock(&table->lock);
+    if (vela__rt__sock_tls_ensure() && vela__rt__sock_free_cache_plus1 == 0u) {
+        vela__rt__sock_free_cache_plus1 = index + 1u;
+        pthread_setspecific(vela__rt__sock_tls_key, (void*)(uintptr_t)(index + 1u));
+    } else {
+        vela__rt__socket_table* table = vela__rt__sockets();
+        pthread_mutex_lock(&table->lock);
+        slot->next_free = table->free_head;
+        table->free_head = index;
+        pthread_mutex_unlock(&table->lock);
+    }
 
     int res = close(fd);
     return vela__rt__sockets_done(res == 0 ? VELA__RT__SOCK_OK : VELA__RT__SOCK_FAILED);
@@ -4641,15 +4711,24 @@ static inline void vela__rt__web_socket_closer_hook(int64_t handle) {
 }
 
 static inline int64_t vela__rt__socket_alloc_slot(int fd, vela__rt__region* within) {
-    vela__rt__socket_table* table = vela__rt__sockets();
-    pthread_mutex_lock(&table->lock);
-    if (table->free_head == (size_t)-1) {
-        vela__rt__socket_add_page_locked(table);
+    size_t index;
+    vela__rt__socket_slot* slot;
+    if (vela__rt__sock_free_cache_plus1 != 0u) {
+        index = vela__rt__sock_free_cache_plus1 - 1u;
+        vela__rt__sock_free_cache_plus1 = 0u;
+        pthread_setspecific(vela__rt__sock_tls_key, NULL);
+        slot = vela__rt__socket_slot_at(index);
+    } else {
+        vela__rt__socket_table* table = vela__rt__sockets();
+        pthread_mutex_lock(&table->lock);
+        if (table->free_head == (size_t)-1) {
+            vela__rt__socket_add_page_locked(table);
+        }
+        index = table->free_head;
+        slot = vela__rt__socket_slot_at(index);
+        table->free_head = slot->next_free;
+        pthread_mutex_unlock(&table->lock);
     }
-    size_t index = table->free_head;
-    vela__rt__socket_slot* slot = vela__rt__socket_slot_at(index);
-    table->free_head = slot->next_free;
-    pthread_mutex_unlock(&table->lock);
 
     uint32_t gen = vela__rt__socket_next_gen(atomic_load_explicit(&slot->generation, memory_order_relaxed));
     slot->in_bytes = NULL;
@@ -4757,12 +4836,44 @@ static inline int64_t vela__rt__web_socket_bind(int64_t handle, vela__rt__text h
     return vela__rt__sockets_done(VELA__RT__SOCK_OK);
 }
 
+static inline bool vela__rt__web_socket_set_accept_timeout(int64_t handle, int64_t timeout_ms) {
+#if defined(__linux__) && defined(SOCK_NONBLOCK) && defined(SOCK_CLOEXEC)
+    if (timeout_ms <= 0) {
+        return false;
+    }
+    vela__rt__socket_slot* slot = vela__rt__socket_pin(handle);
+    if (slot == NULL) {
+        return false;
+    }
+    int fd = atomic_load_explicit(&slot->fd, memory_order_relaxed);
+    int flags = fcntl(fd, F_GETFL, 0);
+    bool ok = false;
+    if (flags >= 0 && fcntl(fd, F_SETFL, flags & ~O_NONBLOCK) == 0) {
+        struct timeval tv;
+        tv.tv_sec = (time_t)(timeout_ms / 1000);
+        tv.tv_usec = (suseconds_t)((timeout_ms % 1000) * 1000);
+        ok = setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, (const void*)&tv, sizeof(tv)) == 0;
+    }
+    vela__rt__socket_unpin(slot);
+    return ok;
+#else
+    (void)handle;
+    (void)timeout_ms;
+    return false;
+#endif
+}
+
 static inline int64_t vela__rt__web_socket_listen(int64_t handle, int64_t backlog) {
     vela__rt__socket_slot* slot = vela__rt__socket_pin(handle);
     if (slot == NULL) {
         return -vela__rt__sockets_done(VELA__RT__SOCK_INVALID_HANDLE);
     }
     int fd = atomic_load_explicit(&slot->fd, memory_order_relaxed);
+#ifdef __linux__
+    /* Accepted Linux sockets inherit TCP_NODELAY from the listener, skipping one setsockopt per request. */
+    int yes = 1;
+    setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, (const void*)&yes, sizeof(yes));
+#endif
     int res = listen(fd, backlog > 0 ? (int)backlog : 128);
     vela__rt__socket_unpin(slot);
     if (res != 0) {
@@ -4795,8 +4906,12 @@ static inline int64_t vela__rt__web_socket_accept(int64_t handle, vela__rt__regi
 #if !(defined(__linux__) && defined(SOCK_NONBLOCK) && defined(SOCK_CLOEXEC))
     vela__rt__socket_set_nonblocking(client_fd);
 #endif
+#if !defined(__linux__) || defined(SO_NOSIGPIPE)
     int yes = 1;
+#endif
+#ifndef __linux__
     setsockopt(client_fd, IPPROTO_TCP, TCP_NODELAY, (const void*)&yes, sizeof(yes));
+#endif
 #ifdef SO_NOSIGPIPE
     setsockopt(client_fd, SOL_SOCKET, SO_NOSIGPIPE, (const void*)&yes, sizeof(yes));
 #endif
@@ -5767,6 +5882,126 @@ static inline bool vela__rt__web_text_has_crlf(vela__rt__text s) {
         }
     }
     return false;
+}
+
+static inline bool vela__rt__web_ascii_eq_ci(const char* a, const char* b, int64_t len) {
+    for (int64_t i = 0; i < len; i++) {
+        unsigned char ca = (unsigned char)a[i];
+        unsigned char cb = (unsigned char)b[i];
+        if (ca >= 'A' && ca <= 'Z') ca = (unsigned char)(ca + ('a' - 'A'));
+        if (cb >= 'A' && cb <= 'Z') cb = (unsigned char)(cb + ('a' - 'A'));
+        if (ca != cb) return false;
+    }
+    return true;
+}
+
+static inline bool vela__rt__web_ascii_contains_ci(const char* hay, int64_t hay_len, const char* needle, int64_t needle_len) {
+    if (needle_len <= 0 || hay_len < needle_len) {
+        return false;
+    }
+    for (int64_t i = 0; i + needle_len <= hay_len; i++) {
+        if (vela__rt__web_ascii_eq_ci(hay + i, needle, needle_len)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Single-pass header scan over [0, hdr_end):
+ * returns -1 (no body framing header), -2 (Transfer-Encoding: chunked),
+ * >= 0 (parsed Content-Length), or -3 (invalid/conflicting; let parse_request report 400). */
+static inline int64_t vela__rt__web_http_head_meta(vela__rt__text raw, int64_t hdr_end) {
+    if (hdr_end <= 0 || hdr_end > raw.len) {
+        return -1;
+    }
+    int64_t pos = 0;
+    /* Skip the request line. */
+    while (pos + 1 < hdr_end && !(raw.bytes[pos] == '\r' && raw.bytes[pos + 1] == '\n')) {
+        pos++;
+    }
+    if (pos + 2 > hdr_end) {
+        return -1;
+    }
+    pos += 2;
+    bool has_cl = false;
+    bool has_te = false;
+    bool is_chunked = false;
+    int64_t cl_val = -1;
+    while (pos < hdr_end) {
+        int64_t line_end = pos;
+        while (line_end < hdr_end && !(line_end + 1 < hdr_end && raw.bytes[line_end] == '\r' && raw.bytes[line_end + 1] == '\n')) {
+            line_end++;
+        }
+        int64_t len = line_end - pos;
+        if (len >= 15 && vela__rt__web_ascii_eq_ci(raw.bytes + pos, "content-length:", 15)) {
+            int64_t a = pos + 15;
+            int64_t b = line_end;
+            while (a < b && (raw.bytes[a] == ' ' || raw.bytes[a] == '\t')) a++;
+            while (b > a && (raw.bytes[b - 1] == ' ' || raw.bytes[b - 1] == '\t')) b--;
+            if (a >= b) return -3;
+            int64_t parsed = 0;
+            for (int64_t i = a; i < b; i++) {
+                char c = raw.bytes[i];
+                if (c < '0' || c > '9') return -3;
+                int64_t d = (int64_t)(c - '0');
+                if (parsed > (INT64_MAX - d) / 10) return -3;
+                parsed = parsed * 10 + d;
+            }
+            if (has_cl && parsed != cl_val) return -3;
+            has_cl = true;
+            cl_val = parsed;
+        } else if (len >= 18 && vela__rt__web_ascii_eq_ci(raw.bytes + pos, "transfer-encoding:", 18)) {
+            has_te = true;
+            if (vela__rt__web_ascii_contains_ci(raw.bytes + pos + 18, line_end - (pos + 18), "chunked", 7)) {
+                is_chunked = true;
+            }
+        }
+        pos = line_end + 2;
+    }
+    if (has_te && has_cl) return -3;
+    if (is_chunked) return -2;
+    if (has_cl) return cl_val;
+    return -1;
+}
+
+static inline vela__rt__text vela__rt__web_http_format_head(
+    int64_t status,
+    vela__rt__text reason,
+    int64_t body_len,
+    bool keep_alive,
+    bool has_cl,
+    bool has_conn,
+    vela__rt__region* into
+) {
+    char status_buf[32];
+    char cl_buf[32];
+    vela__rt__text status_s = vela__rt__int_view(status_buf, status);
+    vela__rt__text cl_s = has_cl ? (vela__rt__text){ "", 0 } : vela__rt__int_view(cl_buf, body_len < 0 ? 0 : body_len);
+    int64_t reason_len = reason.len < 0 ? 0 : reason.len;
+    const char* conn_hdr = keep_alive ? "Connection: keep-alive\r\n" : "Connection: close\r\n";
+    int64_t conn_len = has_conn ? 0 : (keep_alive ? 24 : 19);
+    int64_t total = 9 + status_s.len + 1 + reason_len + 2
+        + (has_cl ? 0 : (16 + cl_s.len + 2))
+        + conn_len;
+    char* out = (char*)vela__rt__region_alloc(into, (size_t)total, 1);
+    size_t p = 0;
+    memcpy(out + p, "HTTP/1.1 ", 9); p += 9;
+    memcpy(out + p, status_s.bytes, (size_t)status_s.len); p += (size_t)status_s.len;
+    out[p++] = ' ';
+    for (int64_t i = 0; i < reason_len; i++) {
+        char c = reason.bytes[i];
+        out[p++] = (c == '\r' || c == '\n') ? ' ' : c;
+    }
+    out[p++] = '\r'; out[p++] = '\n';
+    if (!has_cl) {
+        memcpy(out + p, "Content-Length: ", 16); p += 16;
+        memcpy(out + p, cl_s.bytes, (size_t)cl_s.len); p += (size_t)cl_s.len;
+        out[p++] = '\r'; out[p++] = '\n';
+    }
+    if (!has_conn) {
+        memcpy(out + p, conn_hdr, (size_t)conn_len); p += (size_t)conn_len;
+    }
+    return (vela__rt__text){ out, (int64_t)p };
 }
 
 static inline bool vela__rt__web_url_needs_decode(vela__rt__text s, bool plus) {
@@ -9053,6 +9288,24 @@ static inline bool vela__rt__chan_try_recv(int64_t handle, void* out_item) {
         vela__rt__chan_destroy(handle);
     }
     return got;
+}
+
+/* Non-blocking stop-channel poll: returns true if a signal arrived or the channel is closed and drained. */
+static inline bool vela__rt__web_stop_poll(int64_t handle) {
+    vela__rt__chan* chan = vela__rt__chan_of(handle);
+    if (chan == NULL) return true;
+    int64_t item = 0;
+    bool got = vela__rt__chan_ring_try_pop(chan, &item);
+    bool closed_empty = !got && vela__rt__chan_is_closed(chan) && vela__rt__chan_ring_empty(chan);
+    bool drained = got && vela__rt__chan_pop_drained(chan);
+    if (got) {
+        vela__rt__chan_after_pop(chan);
+    }
+    vela__rt__chan_unpin(chan);
+    if (drained) {
+        vela__rt__chan_destroy(handle);
+    }
+    return got || closed_empty;
 }
 
 static inline void vela__rt__chan_close(int64_t handle) {

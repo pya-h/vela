@@ -1,0 +1,98 @@
+; L4: while-loop induction proofs (overflow-free step folding and
+; preheader-guarded bounds elision on `loop ind < bound` / `<=`).
+
+#MIN_INT = -9223372036854775807 - 1
+
+task sieve_tiny(limit: int) -> int
+    region r
+    flex is_prime = new [bool]([true # limit]) at r
+    is_prime[0] = false
+    is_prime[1] = false
+    flex p = 2
+    loop p * p < limit
+        when is_prime[p]
+            flex mult = p * p
+            loop mult < limit
+                is_prime[mult] = false
+                mult += p
+            fi
+        fi
+        p += 1
+    fi
+    flex count = 0
+    each i in 0..limit
+        when is_prime[i]
+            count += 1
+        fi
+    fi
+    <- count
+fi
+
+task inclusive_sum(n: int) -> int
+    region r
+    flex xs = new [int]([1, 2, 3, 4, 5, 6]) at r
+    flex j = 0
+    flex acc = 0
+    loop j <= n
+        acc += xs[j]
+        j += 2
+    fi
+    <- acc
+fi
+
+task const_loop_with_break_continue() -> int
+    flex iter = 0
+    flex acc = 0
+    loop iter < 50
+        when iter == 12
+            break
+        fi
+        acc += iter
+        iter += 1
+    fi
+    flex k = 0
+    flex odd = 0
+    loop k < 10
+        when k % 2 == 0
+            k += 1
+            continue
+        fi
+        odd += k
+        k += 1
+    fi
+    <- acc * 100 + odd
+fi
+
+task mutated_step_stays_safe() -> int
+    region r
+    flex xs = new [int]([10, 20, 30, 40, 50]) at r
+    flex j = 0
+    flex step = 1
+    flex acc = 0
+    loop j < 5
+        acc += xs[j]
+        when j == 1
+            step = 2
+        fi
+        j += step
+    fi
+    <- acc
+fi
+
+task min_int_bound_zero_trips() -> int
+    flex i = MIN_INT
+    flex trips = 0
+    loop i < MIN_INT
+        trips += 1
+        i += 1
+    fi
+    <- trips
+fi
+
+task main()
+    show(sieve_tiny(100))
+    show(inclusive_sum(4))
+    show(const_loop_with_break_continue())
+    show(mutated_step_stays_safe())
+    show(min_int_bound_zero_trips())
+fi

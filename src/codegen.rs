@@ -140,6 +140,32 @@ pub struct Generator {
     /// True while emitting the checked fallback branch of a versioned `each`
     /// loop, avoiding nested versioning blowup inside cold fallback code.
     in_fast_fallback: bool,
+    /// Proven inclusive `i64` intervals for immutable `each` loop variables
+    /// in scope, used to elide constant `[T#N]` bounds checks and overflow
+    /// traps on proven-safe index arithmetic.
+    int_ranges: HashMap<String, (i64, i64)>,
+    /// Local slice bindings initialized once from a fresh `new [T](...)`
+    /// array/repeat allocation whose backing buffer never escapes, aliases,
+    /// or reallocates anywhere in the current task.
+    fresh_unique_slices: HashSet<String>,
+    /// Integer `Add` expression pointers inside `loop` induction steps whose
+    /// lack of `i64` overflow has been proven by the loop bound or preheader.
+    unchecked_adds: HashSet<*const Expr>,
+}
+
+enum LoopIndPlan<'a> {
+    UncheckedStep {
+        step_add_ptr: *const Expr,
+    },
+    Versioned {
+        ind_name: String,
+        inclusive: bool,
+        bound_expr: &'a Expr,
+        step_expr: &'a Expr,
+        step_add_ptr: *const Expr,
+        guards: Vec<(String, Option<u64>)>,
+        indices: Vec<(*const Expr, FastIndex)>,
+    },
 }
 
 #[derive(Clone, Eq, PartialEq, Hash)]
@@ -162,6 +188,7 @@ impl FastOffset {
 enum FastIndexKind {
     Direct,
     Add(FastOffset),
+    Sub(FastOffset),
     SubFrom(FastOffset),
 }
 
@@ -176,6 +203,8 @@ struct FastGuardKey {
 struct FastIndex {
     base: String,
     is_array: bool,
+    elem_c_ty: Option<String>,
+    items_alias: Option<String>,
     index_expr: String,
 }
 
@@ -272,6 +301,9 @@ impl Default for Generator {
             escaped_locals: HashSet::new(),
             fast_indices: HashMap::new(),
             in_fast_fallback: false,
+            int_ranges: HashMap::new(),
+            fresh_unique_slices: HashSet::new(),
+            unchecked_adds: HashSet::new(),
         }
     }
 }
@@ -308,6 +340,9 @@ impl Generator {
         self.escaped_locals.clear();
         self.fast_indices.clear();
         self.in_fast_fallback = false;
+        self.int_ranges.clear();
+        self.fresh_unique_slices.clear();
+        self.unchecked_adds.clear();
         for item in items {
             if let Item::Task(t) = item
                 && t.owner.as_ref().is_some_and(|owner| owner.alters)
@@ -1509,6 +1544,9 @@ impl Generator {
         self.current_task_owner = None;
         self.current_task_has_this = false;
         self.const_vars.clear();
+        self.int_ranges.clear();
+        self.fresh_unique_slices.clear();
+        self.unchecked_adds.clear();
         self.regions.clear();
         self.block_commitments.clear();
         self.commit_var_scopes.clear();
@@ -1984,13 +2022,6 @@ impl Generator {
             ));
             self.w.line(&format!("{}* m = ({}*)(uintptr_t)handle;", m, m));
             self.w.line("free(m->keys);");
-            self.w.line("free(m->values);");
-            if keep_hash {
-                self.w.line("free(m->hashes);");
-            }
-            self.w.line("free(m->alive);");
-            self.w.line("free(m->ctrl);");
-            self.w.line("free(m->slots);");
             self.w.close();
             self.w.open(&format!(
                 "VELA__RT__MAYBE_UNUSED static inline {}* {}(vela__rt__region* r, int64_t hint)",
@@ -2001,34 +2032,32 @@ impl Generator {
                 "{0}* m = vela__rt__region_alloc(r, sizeof({0}), _Alignof({0}));",
                 m
             ));
+            self.w.open("if (hint <= 0)");
+            self.w.line("m->keys = NULL;");
+            self.w.line("m->values = NULL;");
+            if keep_hash {
+                self.w.line("m->hashes = NULL;");
+            }
+            self.w.line("m->alive = NULL;");
+            self.w.line("m->ctrl = (uint8_t*)vela__rt__map_empty_ctrl;");
+            self.w.line("m->slots = NULL;");
+            self.w.line("m->used = 0;");
+            self.w.line("m->live = 0;");
+            self.w.line("m->cap = 0;");
+            self.w.line("m->mask = 0;");
+            self.w.line("m->iter_depth = 0;");
+            self.w.line("m->region = r;");
+            self.w.line("return m;");
+            self.w.close();
             self.w.line("int64_t slot_cap = 8;");
             self.w.open("while (slot_cap - (slot_cap >> 3) < hint)");
             self.w.line("slot_cap *= 2;");
             self.w.close();
             self.w.line("int64_t cap = slot_cap - (slot_cap >> 3);");
             self.w.line("int64_t alive_words = (cap + 63) >> 6;");
-            self.w.line(&format!(
-                "m->keys = vela__rt__map_alloc(r, cap, sizeof({0}), _Alignof({0}), false);",
-                k
-            ));
-            self.w.line(&format!(
-                "m->values = vela__rt__map_alloc(r, cap, sizeof({0}), _Alignof({0}), false);",
-                v
-            ));
-            if keep_hash {
-                self.w.line(
-                    "m->hashes = vela__rt__map_alloc(r, cap, sizeof(uint64_t), _Alignof(uint64_t), false);",
-                );
-            }
-            self.w.line(
-                "m->alive = vela__rt__map_alloc(r, alive_words, sizeof(uint64_t), _Alignof(uint64_t), true);",
-            );
-            self.w.line(
-                "m->ctrl = vela__rt__map_alloc(r, slot_cap, sizeof(uint8_t), _Alignof(uint8_t), true);",
-            );
-            self.w.line(
-                "m->slots = vela__rt__map_alloc(r, slot_cap, sizeof(uint32_t), _Alignof(uint32_t), false);",
-            );
+            self.emit_map_block_alloc("r", "cap", "alive_words", "slot_cap", &k, &v, keep_hash, "m->", true);
+            self.w.line("memset(m->alive, 0, (size_t)alive_words * sizeof(uint64_t));");
+            self.w.line("memset(m->ctrl, 0, (size_t)slot_cap * sizeof(uint8_t));");
             self.w.line("m->used = 0;");
             self.w.line("m->live = 0;");
             self.w.line("m->cap = cap;");
@@ -2100,26 +2129,12 @@ impl Generator {
             self.w.line("bool grow = m->live * 2 > m->cap || m->live == m->cap;");
             self.w.line("int64_t kept = 0;");
             self.w.open("if (grow || defer)");
+            self.w.line("bool was_empty = (m->cap == 0);");
             self.w.line("int64_t old_slot_cap = (int64_t)(m->mask + 1);");
             self.w.line("int64_t slot_cap = grow ? (old_slot_cap < 8 ? 8 : old_slot_cap * 2) : old_slot_cap;");
             self.w.line("int64_t cap = slot_cap - (slot_cap >> 3);");
             self.w.line("int64_t alive_words = (cap + 63) >> 6;");
-            self.w.line(&format!(
-                "{0}* keys = vela__rt__map_alloc(m->region, cap, sizeof({0}), _Alignof({0}), false);",
-                k
-            ));
-            self.w.line(&format!(
-                "{0}* values = vela__rt__map_alloc(m->region, cap, sizeof({0}), _Alignof({0}), false);",
-                v
-            ));
-            if keep_hash {
-                self.w.line(
-                    "uint64_t* hashes = vela__rt__map_alloc(m->region, cap, sizeof(uint64_t), _Alignof(uint64_t), false);",
-                );
-            }
-            self.w.line(
-                "uint64_t* alive = vela__rt__map_alloc(m->region, alive_words, sizeof(uint64_t), _Alignof(uint64_t), false);",
-            );
+            self.emit_map_block_alloc("m->region", "cap", "alive_words", "slot_cap", &k, &v, keep_hash, "", false);
             self.w.open("for (int64_t i = 0; i < m->used; i++)");
             self.w.open("if ((m->alive[i >> 6] & (UINT64_C(1) << (i & 63))) != 0)");
             self.w.line("keys[kept] = m->keys[i];");
@@ -2131,28 +2146,24 @@ impl Generator {
             self.w.close();
             self.w.close();
             self.w.line("vela__rt__map_alive_fill(alive, kept, alive_words);");
+            self.w.line("memset(ctrl, 0, (size_t)slot_cap * sizeof(uint8_t));");
             self.w.line("vela__rt__map_release(m->region, m->keys, defer);");
-            self.w.line("vela__rt__map_release(m->region, m->values, defer);");
-            if keep_hash {
-                self.w.line("vela__rt__map_release(m->region, m->hashes, defer);");
-            }
-            self.w.line("vela__rt__map_release(m->region, m->alive, defer);");
-            self.w.line("vela__rt__map_release(m->region, m->ctrl, defer);");
-            self.w.line("vela__rt__map_release(m->region, m->slots, defer);");
             self.w.line("m->keys = keys;");
             self.w.line("m->values = values;");
             if keep_hash {
                 self.w.line("m->hashes = hashes;");
             }
             self.w.line("m->alive = alive;");
-            self.w.line(
-                "m->ctrl = vela__rt__map_alloc(m->region, slot_cap, sizeof(uint8_t), _Alignof(uint8_t), true);",
-            );
-            self.w.line(
-                "m->slots = vela__rt__map_alloc(m->region, slot_cap, sizeof(uint32_t), _Alignof(uint32_t), false);",
-            );
+            self.w.line("m->ctrl = ctrl;");
+            self.w.line("m->slots = slots;");
             self.w.line("m->cap = cap;");
             self.w.line("m->mask = (uint64_t)(slot_cap - 1);");
+            self.w.open("if (was_empty && m->region->fixed_cap == 0)");
+            self.w.line(&format!(
+                "vela__rt__region_add_closer(m->region, (int64_t)(uintptr_t)m, {});",
+                name("map_free")
+            ));
+            self.w.close();
             self.w.reopen("else");
             self.w.open("for (int64_t i = 0; i < m->used; i++)");
             self.w.open("if ((m->alive[i >> 6] & (UINT64_C(1) << (i & 63))) != 0)");
@@ -3400,6 +3411,68 @@ impl Generator {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
+    fn emit_map_block_alloc(
+        &mut self,
+        region_c: &str,
+        cap_c: &str,
+        alive_words_c: &str,
+        slot_cap_c: &str,
+        k: &str,
+        v: &str,
+        keep_hash: bool,
+        prefix: &str,
+        assign_only: bool,
+    ) {
+        self.w.line("size_t vela__map_total = 0;");
+        self.w.line("size_t vela__map_align = 1;");
+        self.w.line(&format!(
+            "size_t vela__off_keys = vela__rt__map_part(&vela__map_total, {}, sizeof({}), _Alignof({}), &vela__map_align);",
+            cap_c, k, k
+        ));
+        self.w.line(&format!(
+            "size_t vela__off_values = vela__rt__map_part(&vela__map_total, {}, sizeof({}), _Alignof({}), &vela__map_align);",
+            cap_c, v, v
+        ));
+        if keep_hash {
+            self.w.line(&format!(
+                "size_t vela__off_hashes = vela__rt__map_part(&vela__map_total, {}, sizeof(uint64_t), _Alignof(uint64_t), &vela__map_align);",
+                cap_c
+            ));
+        }
+        self.w.line(&format!(
+            "size_t vela__off_alive = vela__rt__map_part(&vela__map_total, {}, sizeof(uint64_t), _Alignof(uint64_t), &vela__map_align);",
+            alive_words_c
+        ));
+        self.w.line(&format!(
+            "size_t vela__off_ctrl = vela__rt__map_part(&vela__map_total, {}, sizeof(uint8_t), _Alignof(uint8_t), &vela__map_align);",
+            slot_cap_c
+        ));
+        self.w.line(&format!(
+            "size_t vela__off_slots = vela__rt__map_part(&vela__map_total, {}, sizeof(uint32_t), _Alignof(uint32_t), &vela__map_align);",
+            slot_cap_c
+        ));
+        self.w.line(&format!(
+            "unsigned char* vela__map_block = vela__rt__map_block_alloc({}, vela__map_total, vela__map_align);",
+            region_c
+        ));
+        let decl = |ty: &str, field: &str, off: &str| {
+            if assign_only {
+                format!("{}{} = ({}*)(void*)(vela__map_block + {});", prefix, field, ty, off)
+            } else {
+                format!("{}* {} = ({}*)(void*)(vela__map_block + {});", ty, field, ty, off)
+            }
+        };
+        self.w.line(&decl(k, "keys", "vela__off_keys"));
+        self.w.line(&decl(v, "values", "vela__off_values"));
+        if keep_hash {
+            self.w.line(&decl("uint64_t", "hashes", "vela__off_hashes"));
+        }
+        self.w.line(&decl("uint64_t", "alive", "vela__off_alive"));
+        self.w.line(&decl("uint8_t", "ctrl", "vela__off_ctrl"));
+        self.w.line(&decl("uint32_t", "slots", "vela__off_slots"));
+    }
+
     fn gen_fix_table(&mut self, ty: &Type) {
         let Type::Map(key, value, _) = ty else { return };
         let (header, keep_hash) = (compound_name(ty), !is_scalar_map_key(key));
@@ -3409,30 +3482,23 @@ impl Generator {
             copy_helper("fixtable", ty)
         ));
         self.w.line(&format!("{}* m = at;", header));
+        self.w.open("if (m->cap == 0)");
+        self.w.line("m->region = c->r;");
+        self.w.line("m->keys = NULL;");
+        self.w.line("m->values = NULL;");
+        if keep_hash {
+            self.w.line("m->hashes = NULL;");
+        }
+        self.w.line("m->alive = NULL;");
+        self.w.line("m->ctrl = (uint8_t*)vela__rt__map_empty_ctrl;");
+        self.w.line("m->slots = NULL;");
+        self.w.line("m->mask = 0;");
+        self.w.line("m->iter_depth = 0;");
+        self.w.line("return;");
+        self.w.close();
         self.w.line("int64_t slot_cap = (int64_t)(m->mask + 1);");
         self.w.line("int64_t alive_words = (m->cap + 63) >> 6;");
-        self.w.line(&format!(
-            "{0}* keys = vela__rt__map_alloc(c->r, m->cap, sizeof({0}), _Alignof({0}), false);",
-            k
-        ));
-        self.w.line(&format!(
-            "{0}* values = vela__rt__map_alloc(c->r, m->cap, sizeof({0}), _Alignof({0}), false);",
-            v
-        ));
-        if keep_hash {
-            self.w.line(
-                "uint64_t* hashes = vela__rt__map_alloc(c->r, m->cap, sizeof(uint64_t), _Alignof(uint64_t), false);",
-            );
-        }
-        self.w.line(
-            "uint64_t* alive = vela__rt__map_alloc(c->r, alive_words, sizeof(uint64_t), _Alignof(uint64_t), false);",
-        );
-        self.w.line(
-            "uint8_t* ctrl = vela__rt__map_alloc(c->r, slot_cap, sizeof(uint8_t), _Alignof(uint8_t), false);",
-        );
-        self.w.line(
-            "uint32_t* slots = vela__rt__map_alloc(c->r, slot_cap, sizeof(uint32_t), _Alignof(uint32_t), false);",
-        );
+        self.emit_map_block_alloc("c->r", "m->cap", "alive_words", "slot_cap", &k, &v, keep_hash, "", false);
         self.w.open("if (m->used > 0)");
         self.w.line(&format!(
             "memcpy(keys, m->keys, (size_t)m->used * sizeof({}));",
@@ -4693,6 +4759,9 @@ impl Generator {
         self.block_safe_arrays.clear();
         self.safe_cleanups.clear();
         self.escaped_locals.clear();
+        self.int_ranges.clear();
+        self.fresh_unique_slices.clear();
+        self.unchecked_adds.clear();
         self.const_vars = t
             .params
             .iter()
@@ -4736,6 +4805,7 @@ impl Generator {
             return Ok(());
         }
         self.escaped_locals = collect_escaped_locals(&t.body);
+        self.fresh_unique_slices = collect_fresh_unique_slices(&t.body);
         if t.kept.is_some() {
             let kept = kept_name(&t.name);
             let fields: Vec<Field> = self
@@ -4835,6 +4905,9 @@ impl Generator {
         self.current_task_owner = None;
         self.current_task_has_this = false;
         self.const_vars.clear();
+        self.int_ranges.clear();
+        self.fresh_unique_slices.clear();
+        self.unchecked_adds.clear();
         Ok(())
     }
 
@@ -5760,7 +5833,8 @@ impl Generator {
                         | ExprKind::Try(_)
                         | ExprKind::ErrPipe { .. }
                         | ExprKind::SafeBlock(_)
-                ) || matches!(e.ty.as_ref(), Some(Type::Commitment(_))))
+                ) || matches!(e.kind, ExprKind::Binary(BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul, ..) if e.ty.as_ref() == Some(&Type::Int))
+                    || matches!(e.ty.as_ref(), Some(Type::Commitment(_))))
                     && !expr.is_empty()
                 {
                     self.w.line(&format!("(void){};", expr));
@@ -6285,37 +6359,152 @@ impl Generator {
                 self.leave_loop();
             }
             StmtKind::Loop(cond, body, finally) => {
-                let name = self.take_loop();
-                self.enter_loop(name, finally.is_some());
-                match &cond.pattern {
-                    None if !has_prelude(&cond.value) => {
-                        let c = self.gen_condition(&cond.value)?;
-                        self.w.open(&format!("while ({})", c));
-                        self.gen_pass(body)?;
+                let named = self.take_loop();
+                let ind_plan = if cond.pattern.is_none() && !has_prelude(&cond.value) {
+                    self.plan_loop_induction(
+                        &cond.value,
+                        body,
+                        named.0.is_none() && named.1.is_none() && finally.is_none(),
+                    )
+                } else {
+                    None
+                };
+                if let Some(plan) = ind_plan {
+                    match plan {
+                        LoopIndPlan::UncheckedStep { step_add_ptr } => {
+                            let c = self.gen_condition(&cond.value)?;
+                            self.enter_loop(named, finally.is_some());
+                            self.w.open(&format!("while ({})", c));
+                            self.unchecked_adds.insert(step_add_ptr);
+                            let res = self.gen_pass(body);
+                            self.unchecked_adds.remove(&step_add_ptr);
+                            res?;
+                            self.end_pass();
+                            self.w.close();
+                            self.finish_loop(finally.as_deref())?;
+                            self.leave_loop();
+                        }
+                        LoopIndPlan::Versioned {
+                            ind_name,
+                            inclusive,
+                            bound_expr,
+                            step_expr,
+                            step_add_ptr,
+                            guards,
+                            indices,
+                        } => {
+                            let bound_c = self.gen_expr(bound_expr)?;
+                            let step_c = self.gen_expr(step_expr)?;
+                            let ind_c = c_ident(&ind_name);
+                            let bound_var = self.fresh_temp("bound");
+                            let step_var = self.fresh_temp("step");
+                            let fast = self.fresh_temp("fast");
+                            let cmp = if inclusive { "<=" } else { "<" };
+                            self.w.open("");
+                            self.w.line(&format!(
+                                "int64_t {} = {}, {} = {};",
+                                bound_var, bound_c, step_var, step_c
+                            ));
+                            self.w.line(&format!("bool {} = ({} > 0);", fast, step_var));
+                            if !inclusive {
+                                self.w.line(&format!(
+                                    "{0} = {0} && ({1} != (-INT64_C(9223372036854775807) - 1));",
+                                    fast, bound_var
+                                ));
+                            }
+                            self.w.open(&format!("if ({})", fast));
+                            let last_var = if inclusive {
+                                bound_var.clone()
+                            } else {
+                                let last = self.fresh_temp("last");
+                                self.w.line(&format!("int64_t {} = {} - 1;", last, bound_var));
+                                last
+                            };
+                            let tmp_var = self.fresh_temp("tmp");
+                            self.w.line(&format!("int64_t {} = 0;", tmp_var));
+                            self.w.line(&format!(
+                                "{0} = {0} && !vela__rt__add_overflows({1}, {2}, &{3});",
+                                fast, last_var, step_var, tmp_var
+                            ));
+                            for (base, array_len) in &guards {
+                                let len_expr = match array_len {
+                                    Some(len) => format!("INT64_C({})", len),
+                                    None => format!("{}.len", c_ident(base)),
+                                };
+                                let upper = if inclusive {
+                                    format!("({} < {})", bound_var, len_expr)
+                                } else {
+                                    format!("({} <= {})", bound_var, len_expr)
+                                };
+                                self.w.line(&format!(
+                                    "{0} = {0} && ({1} >= 0) && {2};",
+                                    fast, ind_c, upper
+                                ));
+                            }
+                            self.w.close();
+                            self.w.open(&format!("if ({})", fast));
+                            let saved_fast = self.fast_indices.clone();
+                            for (ptr, entry) in indices {
+                                self.fast_indices.insert(ptr, entry);
+                            }
+                            self.unchecked_adds.insert(step_add_ptr);
+                            self.enter_loop((None, None), false);
+                            self.w.open(&format!("while ({} {} {})", ind_c, cmp, bound_var));
+                            let fast_res = self.gen_pass(body);
+                            self.end_pass();
+                            self.w.close();
+                            self.leave_loop();
+                            self.unchecked_adds.remove(&step_add_ptr);
+                            self.fast_indices = saved_fast;
+                            fast_res?;
+                            self.w.close();
+                            self.w.open("else");
+                            let saved_fallback = self.in_fast_fallback;
+                            self.in_fast_fallback = true;
+                            self.enter_loop((None, None), false);
+                            self.w.open(&format!("while ({} {} {})", ind_c, cmp, bound_var));
+                            let slow_res = self.gen_pass(body);
+                            self.end_pass();
+                            self.w.close();
+                            self.leave_loop();
+                            self.in_fast_fallback = saved_fallback;
+                            slow_res?;
+                            self.w.close();
+                            self.w.close();
+                        }
                     }
-                    None => {
-                        self.w.open("while (1)");
-                        let c = self.gen_expr(&cond.value)?;
-                        self.w.open(&format!("if (!{})", parenthesized(&c)));
-                        self.w.line("break;");
-                        self.w.close();
-                        self.gen_pass(body)?;
+                } else {
+                    self.enter_loop(named, finally.is_some());
+                    match &cond.pattern {
+                        None if !has_prelude(&cond.value) => {
+                            let c = self.gen_condition(&cond.value)?;
+                            self.w.open(&format!("while ({})", c));
+                            self.gen_pass(body)?;
+                        }
+                        None => {
+                            self.w.open("while (1)");
+                            let c = self.gen_expr(&cond.value)?;
+                            self.w.open(&format!("if (!{})", parenthesized(&c)));
+                            self.w.line("break;");
+                            self.w.close();
+                            self.gen_pass(body)?;
+                        }
+                        Some(pattern) => {
+                            self.w.open("while (1)");
+                            let subject = self.gen_subject(&cond.value)?;
+                            let test = self.pattern_test(cond.value.ty()?, &subject, pattern)?;
+                            self.w.open(&format!("if (!({}))", test));
+                            self.w.line("break;");
+                            self.w.close();
+                            self.gen_pattern_bindings(cond.value.ty()?, &subject, pattern, body)?;
+                            self.gen_pass(body)?;
+                        }
                     }
-                    Some(pattern) => {
-                        self.w.open("while (1)");
-                        let subject = self.gen_subject(&cond.value)?;
-                        let test = self.pattern_test(cond.value.ty()?, &subject, pattern)?;
-                        self.w.open(&format!("if (!({}))", test));
-                        self.w.line("break;");
-                        self.w.close();
-                        self.gen_pattern_bindings(cond.value.ty()?, &subject, pattern, body)?;
-                        self.gen_pass(body)?;
-                    }
+                    self.end_pass();
+                    self.w.close();
+                    self.finish_loop(finally.as_deref())?;
+                    self.leave_loop();
                 }
-                self.end_pass();
-                self.w.close();
-                self.finish_loop(finally.as_deref())?;
-                self.leave_loop();
             }
             StmtKind::Each(name, second, items, body, finally) if self.walks_map(items) => {
                 let named = self.take_loop();
@@ -6430,10 +6619,10 @@ impl Generator {
                 self.leave_loop();
                 self.w.close();
             }
-            StmtKind::Each(name, second, range, body, finally) => {
+            StmtKind::Each(raw_name, second, range, body, finally) => {
                 let named = self.take_loop();
                 let (a, b, step, inclusive) = self.gen_range(range)?;
-                let name = c_ident(name);
+                let name = c_ident(raw_name);
                 if let Some(s) = step {
                     let loc = self.location(range.span);
                     let start_var = self.fresh_temp("start");
@@ -6463,24 +6652,8 @@ impl Generator {
                     self.finish_loop(finally.as_deref())?;
                     self.leave_loop();
                     self.w.close();
-                } else if inclusive {
-                    let end = self.fresh_temp("end");
-                    let more = self.fresh_temp("more");
-                    self.w.open("");
-                    self.w
-                        .line(&format!("int64_t {} = {}, {} = {};", name, a, end, b));
-                    self.enter_loop(named, finally.is_some());
-                    self.w.open(&format!(
-                        "for (bool {0} = ({1} <= {2}); {0}; {0} = ({1} < {2}), {1} = {0} ? {1} + 1 : {1})",
-                        more, name, end
-                    ));
-                    self.gen_pass(body)?;
-                    self.end_pass();
-                    self.w.close();
-                    self.finish_loop(finally.as_deref())?;
-                    self.leave_loop();
-                    self.w.close();
                 } else {
+                    let loop_range = self.each_int_range(raw_name, range, body);
                     let plan = if !self.in_fast_fallback
                         && second.is_none()
                         && named.0.is_none()
@@ -6489,7 +6662,7 @@ impl Generator {
                         && self.active_events.is_empty()
                         && self.is_fast_range(range)
                     {
-                        self.plan_fast_each(&name, body)
+                        self.plan_fast_each(raw_name, &name, loop_range, body)
                     } else {
                         None
                     };
@@ -6506,16 +6679,23 @@ impl Generator {
                             "int64_t {} = {}, {} = {};",
                             start_var, a, end, b
                         ));
-                        self.w.line(&format!(
-                            "bool {} = ({} < {});",
-                            fast, start_var, end
-                        ));
+                        let entry_cond = if inclusive {
+                            format!("({} <= {})", start_var, end)
+                        } else {
+                            format!("({} < {})", start_var, end)
+                        };
+                        self.w.line(&format!("bool {} = {};", fast, entry_cond));
                         self.w.open(&format!("if ({})", fast));
                         let (last_var, lo_var, hi_var) = if need_bounds {
-                            let last = self.fresh_temp("last");
                             let lo = self.fresh_temp("lo");
                             let hi = self.fresh_temp("hi");
-                            self.w.line(&format!("int64_t {} = {} - 1;", last, end));
+                            let last = if inclusive {
+                                end.clone()
+                            } else {
+                                let last = self.fresh_temp("last");
+                                self.w.line(&format!("int64_t {} = {} - 1;", last, end));
+                                last
+                            };
                             self.w.line(&format!("int64_t {} = 0, {} = 0;", lo, hi));
                             (last, lo, hi)
                         } else {
@@ -6528,9 +6708,14 @@ impl Generator {
                             };
                             match &g.kind {
                                 FastIndexKind::Direct => {
+                                    let upper = if inclusive {
+                                        format!("({} < {})", end, len_expr)
+                                    } else {
+                                        format!("({} <= {})", end, len_expr)
+                                    };
                                     self.w.line(&format!(
-                                        "{0} = {0} && ({1} >= 0) && ({2} <= {3});",
-                                        fast, start_var, end, len_expr
+                                        "{0} = {0} && ({1} >= 0) && {2};",
+                                        fast, start_var, upper
                                     ));
                                 }
                                 FastIndexKind::Add(off) => {
@@ -6538,6 +6723,13 @@ impl Generator {
                                     self.w.line(&format!(
                                         "{0} = {0} && !vela__rt__add_overflows({1}, {2}, &{3}) && !vela__rt__add_overflows({1}, {4}, &{5}) && {3} >= 0 && {5} < {6};",
                                         fast, off_c, start_var, lo_var, last_var, hi_var, len_expr
+                                    ));
+                                }
+                                FastIndexKind::Sub(off) => {
+                                    let off_c = off.to_c();
+                                    self.w.line(&format!(
+                                        "{0} = {0} && !vela__rt__sub_overflows({1}, {2}, &{3}) && !vela__rt__sub_overflows({4}, {2}, &{5}) && {3} >= 0 && {5} < {6};",
+                                        fast, start_var, off_c, lo_var, last_var, hi_var, len_expr
                                     ));
                                 }
                                 FastIndexKind::SubFrom(off) => {
@@ -6550,38 +6742,125 @@ impl Generator {
                             }
                         }
                         self.w.close();
+                        let saved_range = self.push_int_range(raw_name, loop_range);
                         self.w.open(&format!("if ({})", fast));
+                        let fast_ptr_set: HashSet<*const Expr> =
+                            plan.indices.iter().map(|(ptr, _)| *ptr).collect();
+                        let mut restrict_aliases: HashMap<String, String> = HashMap::new();
+                        let slice_guard_bases: Vec<&str> = {
+                            let mut seen = HashSet::new();
+                            let mut out = Vec::new();
+                            for g in &plan.guards {
+                                if g.array_len.is_none() && seen.insert(g.base.as_str()) {
+                                    out.push(g.base.as_str());
+                                }
+                            }
+                            out
+                        };
+                        if slice_guard_bases.len() >= 2 {
+                            for base in slice_guard_bases {
+                                if self.fresh_unique_slices.contains(base)
+                                    && !self.global_vars.contains(base)
+                                    && !self.pointers.contains(base)
+                                    && !self.renames.contains_key(base)
+                                    && !self.safe_vars.contains(base)
+                                    && !self.safe_shared.contains(base)
+                                    && !stmts_use_slice_non_fast(body, base, &fast_ptr_set)
+                                    && let Some(elem_c_ty) = plan
+                                        .indices
+                                        .iter()
+                                        .find(|(_, idx)| idx.base == base && !idx.is_array)
+                                        .and_then(|(_, idx)| idx.elem_c_ty.clone())
+                                {
+                                    let alias = self.fresh_temp("restrict");
+                                    self.w.line(&format!(
+                                        "{}* restrict {} = {}.items;",
+                                        elem_c_ty,
+                                        alias,
+                                        c_ident(base)
+                                    ));
+                                    restrict_aliases.insert(base.to_string(), alias);
+                                }
+                            }
+                        }
                         let saved_fast = self.fast_indices.clone();
-                        for (ptr, entry) in plan.indices {
+                        for (ptr, mut entry) in plan.indices {
+                            if !entry.is_array
+                                && let Some(alias) = restrict_aliases.get(&entry.base)
+                            {
+                                entry.items_alias = Some(alias.clone());
+                            }
                             self.fast_indices.insert(ptr, entry);
                         }
                         self.enter_loop((None, None), false);
-                        self.w.open(&format!(
-                            "for (int64_t {} = {}; {} < {}; {}++)",
-                            name, start_var, name, end, name
-                        ));
+                        if inclusive {
+                            let more = self.fresh_temp("more");
+                            self.w.line(&format!("int64_t {} = {};", name, start_var));
+                            self.w.open(&format!(
+                                "for (bool {0} = ({1} <= {2}); {0}; {0} = ({1} < {2}), {1} = {0} ? {1} + 1 : {1})",
+                                more, name, end
+                            ));
+                        } else {
+                            self.w.open(&format!(
+                                "for (int64_t {} = {}; {} < {}; {}++)",
+                                name, start_var, name, end, name
+                            ));
+                        }
                         let fast_res = self.gen_pass(body);
                         self.end_pass();
                         self.w.close();
                         self.leave_loop();
                         self.fast_indices = saved_fast;
-                        fast_res?;
+                        if let Err(err) = fast_res {
+                            self.pop_int_range(raw_name, saved_range);
+                            return Err(err);
+                        }
                         self.w.close();
                         self.w.open("else");
                         let saved_fallback = self.in_fast_fallback;
                         self.in_fast_fallback = true;
                         self.enter_loop((None, None), false);
-                        self.w.open(&format!(
-                            "for (int64_t {} = {}; {} < {}; {}++)",
-                            name, start_var, name, end, name
-                        ));
+                        if inclusive {
+                            let more = self.fresh_temp("more");
+                            self.w.line(&format!("int64_t {} = {};", name, start_var));
+                            self.w.open(&format!(
+                                "for (bool {0} = ({1} <= {2}); {0}; {0} = ({1} < {2}), {1} = {0} ? {1} + 1 : {1})",
+                                more, name, end
+                            ));
+                        } else {
+                            self.w.open(&format!(
+                                "for (int64_t {} = {}; {} < {}; {}++)",
+                                name, start_var, name, end, name
+                            ));
+                        }
                         let slow_res = self.gen_pass(body);
                         self.end_pass();
                         self.w.close();
                         self.leave_loop();
                         self.in_fast_fallback = saved_fallback;
+                        self.pop_int_range(raw_name, saved_range);
                         slow_res?;
                         self.w.close();
+                        self.w.close();
+                    } else if inclusive {
+                        let end = self.fresh_temp("end");
+                        let more = self.fresh_temp("more");
+                        self.w.open("");
+                        self.w
+                            .line(&format!("int64_t {} = {}, {} = {};", name, a, end, b));
+                        self.enter_loop(named, finally.is_some());
+                        self.w.open(&format!(
+                            "for (bool {0} = ({1} <= {2}); {0}; {0} = ({1} < {2}), {1} = {0} ? {1} + 1 : {1})",
+                            more, name, end
+                        ));
+                        let saved_range = self.push_int_range(raw_name, loop_range);
+                        let res = self.gen_pass(body);
+                        self.pop_int_range(raw_name, saved_range);
+                        res?;
+                        self.end_pass();
+                        self.w.close();
+                        self.finish_loop(finally.as_deref())?;
+                        self.leave_loop();
                         self.w.close();
                     } else {
                         let end = self.fresh_temp("end");
@@ -6590,7 +6869,10 @@ impl Generator {
                             "for (int64_t {} = {}, {} = {}; {} < {}; {}++)",
                             name, a, end, b, name, end, name
                         ));
-                        self.gen_pass(body)?;
+                        let saved_range = self.push_int_range(raw_name, loop_range);
+                        let res = self.gen_pass(body);
+                        self.pop_int_range(raw_name, saved_range);
+                        res?;
                         self.end_pass();
                         self.w.close();
                         self.finish_loop(finally.as_deref())?;
@@ -6830,7 +7112,47 @@ impl Generator {
         }
     }
 
+    fn can_cache_swap_place(&self, e: &Expr) -> bool {
+        match &e.kind {
+            ExprKind::Var(name) => {
+                !self.safe_vars.contains(name) && !self.safe_shared.contains(name)
+            }
+            ExprKind::Field(base, _) => {
+                matches!(base.ty, Some(Type::Named(..))) && self.can_cache_swap_place(base)
+            }
+            ExprKind::Index(base, idx) => {
+                matches!(base.ty, Some(Type::Slice(..) | Type::Array(..)))
+                    && !matches!(idx.kind, ExprKind::Range(..))
+                    && changes_nothing(idx)
+                    && !has_prelude(idx)
+                    && self.can_cache_swap_place(base)
+            }
+            _ => false,
+        }
+    }
+
     fn gen_multi_assign(&mut self, targets: &[Target], values: &[Expr], span: Span) -> Result<()> {
+        if let ([Target::Place(lhs0), Target::Place(lhs1)], [rhs0, rhs1]) = (targets, values)
+            && expr_same_place(lhs0, rhs1)
+            && expr_same_place(lhs1, rhs0)
+            && self.can_cache_swap_place(lhs0)
+            && self.can_cache_swap_place(lhs1)
+        {
+            let p0 = self.gen_place(lhs0)?;
+            let ptr0 = self.fresh_temp("place");
+            self.w
+                .line(&format!("{}* {} = &{};", c_type(lhs0.ty()?), ptr0, p0));
+            let p1 = self.gen_place(lhs1)?;
+            let ptr1 = self.fresh_temp("place");
+            self.w
+                .line(&format!("{}* {} = &{};", c_type(lhs1.ty()?), ptr1, p1));
+            let tmp = self.fresh_temp("swap");
+            self.w
+                .line(&format!("{} {} = *{};", c_type(lhs0.ty()?), tmp, ptr0));
+            self.w.line(&format!("*{} = *{};", ptr0, ptr1));
+            self.w.line(&format!("*{} = {};", ptr1, tmp));
+            return Ok(());
+        }
         let mut places = Vec::new();
         for target in targets {
             let mut parts = Vec::new();
@@ -9009,6 +9331,9 @@ impl Generator {
         let saved_renames = std::mem::take(&mut self.renames);
         let saved_active_events = std::mem::take(&mut self.active_events);
         let saved_const_vars = std::mem::take(&mut self.const_vars);
+        let saved_int_ranges = std::mem::take(&mut self.int_ranges);
+        let saved_fresh_unique_slices = std::mem::take(&mut self.fresh_unique_slices);
+        let saved_unchecked_adds = std::mem::take(&mut self.unchecked_adds);
         let saved_safe_vars = std::mem::take(&mut self.safe_vars);
         let saved_safe_regions = std::mem::take(&mut self.safe_regions);
         let saved_block_safe_vars = std::mem::take(&mut self.block_safe_vars);
@@ -9088,6 +9413,9 @@ impl Generator {
         self.renames = saved_renames;
         self.active_events = saved_active_events;
         self.const_vars = saved_const_vars;
+        self.int_ranges = saved_int_ranges;
+        self.fresh_unique_slices = saved_fresh_unique_slices;
+        self.unchecked_adds = saved_unchecked_adds;
         self.safe_vars = saved_safe_vars;
         self.safe_regions = saved_safe_regions;
         self.block_safe_vars = saved_block_safe_vars;
@@ -10252,16 +10580,28 @@ impl Generator {
             if fast.is_array {
                 let array = match place {
                     Some(array) => array,
+                    None if self.pointers.contains(&fast.base) => {
+                        format!("(*{})", c_ident(&fast.base))
+                    }
                     None => c_ident(&fast.base),
                 };
                 return Ok(format!("({}).items[{}]", array, fast.index_expr));
             }
-            return Ok(format!("({}.items[{}])", c_ident(&fast.base), fast.index_expr));
+            let items = match fast.items_alias {
+                Some(alias) => alias,
+                None => format!("{}.items", c_ident(&fast.base)),
+            };
+            return Ok(format!("({}[{}])", items, fast.index_expr));
         }
         let at = self.location(e.span);
         match base.ty()? {
             Type::Array(_, count) => {
                 let constant = int_constant(index);
+                let statically_in_bounds = constant.is_none()
+                    && *count <= i64::MAX as u64
+                    && self
+                        .eval_int_range(index)
+                        .is_some_and(|(lo, hi)| lo >= 0 && (hi as u64) < *count);
                 let (array, index) = match place {
                     Some(array) => (array, self.gen_expr(index)?),
                     None => {
@@ -10274,6 +10614,7 @@ impl Generator {
                 };
                 let index = match constant {
                     Some(constant) => constant,
+                    None if statically_in_bounds => index,
                     None => format!("vela__rt__index({}, INT64_C({}), {})", index, count, at),
                 };
                 Ok(format!("({}).items[{}]", array, index))
@@ -11009,6 +11350,14 @@ impl Generator {
                     _ => format!("vela__rt__sqrt_half((double){})", parenthesized(&left)),
                 });
             }
+            if is_two_literal(r) && matches!(e.ty()?, Type::Float | Type::Float32) {
+                return Ok(match e.ty()? {
+                    Type::Float32 => {
+                        format!("vela__rt__sq_f32((float){})", parenthesized(&left))
+                    }
+                    _ => format!("vela__rt__sq((double){})", parenthesized(&left)),
+                });
+            }
             let at = self.location(e.span);
             return Ok(match e.ty()? {
                 Type::Int => format!(
@@ -11097,7 +11446,13 @@ impl Generator {
         let (left, right) = match (int_constant(l), int_constant(r)) {
             (Some(left), Some(right)) if *e.ty()? == Type::Int => (left, right),
             _ => {
-                if let Some(helper) = checked_int_helper(op, e, r)? {
+                if *e.ty()? == Type::Int
+                    && ((op == BinaryOp::Add && self.unchecked_adds.contains(&(e as *const Expr)))
+                        || (matches!(op, BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul)
+                            && self.eval_int_range(e).is_some()))
+                {
+                    (left, right)
+                } else if let Some(helper) = checked_int_helper(op, e, r)? {
                     return Ok(format!(
                         "vela__rt__{}({}, {}, {})",
                         helper,
@@ -11105,8 +11460,9 @@ impl Generator {
                         right,
                         self.location(e.span)
                     ));
+                } else {
+                    (left, right)
                 }
-                (left, right)
             }
         };
         if matches!(op, BinaryOp::Shl | BinaryOp::Shr) {
@@ -11247,12 +11603,241 @@ impl Generator {
         }
     }
 
+    fn plan_loop_induction<'a>(
+        &self,
+        cond_expr: &'a Expr,
+        body: &'a [Stmt],
+        can_version_meta: bool,
+    ) -> Option<LoopIndPlan<'a>> {
+        let ExprKind::Binary(op @ (BinaryOp::Lt | BinaryOp::Le), lhs, rhs) = &cond_expr.kind else {
+            return None;
+        };
+        let ExprKind::Var(ind_name) = &lhs.kind else {
+            return None;
+        };
+        if lhs.ty != Some(Type::Int)
+            || rhs.ty != Some(Type::Int)
+            || !self.is_plain_int_range_var(ind_name)
+        {
+            return None;
+        }
+        let inclusive = *op == BinaryOp::Le;
+        let bound_const = const_i64(rhs);
+        let bound_var = match &rhs.kind {
+            ExprKind::Var(name) if name != ind_name => Some(name.as_str()),
+            _ => None,
+        };
+        if bound_const.is_none() && bound_var.is_none() {
+            return None;
+        }
+        let (step_stmt, step_add_ptr, step_expr) = match body.last()? {
+            stmt @ Stmt {
+                kind: StmtKind::Assign(targets, values),
+                ..
+            } => {
+                let ([Target::Place(target)], [val]) = (targets.as_slice(), values.as_slice()) else {
+                    return None;
+                };
+                let ExprKind::Var(tname) = &target.kind else {
+                    return None;
+                };
+                if tname != ind_name {
+                    return None;
+                }
+                let ExprKind::Binary(BinaryOp::Add, add_l, add_r) = &val.kind else {
+                    return None;
+                };
+                if !matches!(&add_l.kind, ExprKind::Var(v) if v == ind_name) {
+                    return None;
+                }
+                if val.ty != Some(Type::Int) || add_r.ty != Some(Type::Int) {
+                    return None;
+                }
+                (stmt, val as *const Expr, add_r.as_ref())
+            }
+            _ => return None,
+        };
+        let step_const = const_i64(step_expr);
+        let step_var = match &step_expr.kind {
+            ExprKind::Var(name) if name != ind_name => Some(name.as_str()),
+            _ => None,
+        };
+        if step_const.is_none() && step_var.is_none() {
+            return None;
+        }
+        let step_stmt_ptr = step_stmt as *const Stmt;
+        if stmts_rebind(body, ind_name)
+            || stmts_mutate_var_except(body, ind_name, Some(step_stmt_ptr))
+        {
+            return None;
+        }
+        if let Some(bv) = bound_var
+            && (stmts_rebind(body, bv) || stmts_mutate_var_except(body, bv, None))
+        {
+            return None;
+        }
+        if let Some(sv) = step_var
+            && (stmts_rebind(body, sv) || stmts_mutate_var_except(body, sv, None))
+        {
+            return None;
+        }
+        if !self.in_fast_fallback && can_version_meta && self.active_events.is_empty() {
+            let mut hazards = HashSet::new();
+            if collect_loop_hazards(body, &mut hazards) {
+                let bound_ok = bound_var.is_none_or(|bv| self.is_plain_local(bv, &hazards));
+                let step_ok = step_var.is_none_or(|sv| self.is_plain_local(sv, &hazards));
+                let step_const_ok = step_const.is_none_or(|s| s > 0);
+                if bound_ok && step_ok && step_const_ok {
+                    let ind_c = c_ident(ind_name);
+                    let mut guards = Vec::new();
+                    let mut seen_guards = HashSet::new();
+                    let mut indices = Vec::new();
+                    collect_loop_ind_indices(
+                        self,
+                        ind_name,
+                        &ind_c,
+                        &hazards,
+                        body,
+                        &mut guards,
+                        &mut seen_guards,
+                        &mut indices,
+                    );
+                    if !indices.is_empty() {
+                        return Some(LoopIndPlan::Versioned {
+                            ind_name: ind_name.clone(),
+                            inclusive,
+                            bound_expr: rhs.as_ref(),
+                            step_expr,
+                            step_add_ptr,
+                            guards,
+                            indices,
+                        });
+                    }
+                }
+            }
+        }
+        if let (Some(b), Some(s)) = (bound_const, step_const)
+            && s > 0
+        {
+            let max_ind = if inclusive {
+                Some(b)
+            } else {
+                b.checked_sub(1)
+            };
+            if max_ind.and_then(|m| m.checked_add(s)).is_some() {
+                return Some(LoopIndPlan::UncheckedStep { step_add_ptr });
+            }
+        }
+        None
+    }
+
     fn is_fast_range(&self, range: &Expr) -> bool {
         matches!(
             &range.kind,
-            ExprKind::Range(a, b, None, false)
+            ExprKind::Range(a, b, None, _)
                 if a.ty == Some(Type::Int) && b.ty == Some(Type::Int)
         )
+    }
+
+    fn eval_int_range_with(
+        &self,
+        e: &Expr,
+        extra: Option<(&str, (i64, i64))>,
+    ) -> Option<(i64, i64)> {
+        match &e.kind {
+            ExprKind::IntLit(n) => Some((*n, *n)),
+            ExprKind::Macro { value, .. } => self.eval_int_range_with(value, extra),
+            ExprKind::Unary(UnaryOp::Neg, inner) => {
+                let (lo, hi) = self.eval_int_range_with(inner, extra)?;
+                Some((hi.checked_neg()?, lo.checked_neg()?))
+            }
+            ExprKind::Var(name) if e.ty == Some(Type::Int) => {
+                if let Some((extra_name, range)) = extra
+                    && name == extra_name
+                {
+                    return Some(range);
+                }
+                self.int_ranges.get(name).copied()
+            }
+            ExprKind::Binary(BinaryOp::Add, l, r) if e.ty == Some(Type::Int) => {
+                let (a0, a1) = self.eval_int_range_with(l, extra)?;
+                let (b0, b1) = self.eval_int_range_with(r, extra)?;
+                Some((a0.checked_add(b0)?, a1.checked_add(b1)?))
+            }
+            ExprKind::Binary(BinaryOp::Sub, l, r) if e.ty == Some(Type::Int) => {
+                let (a0, a1) = self.eval_int_range_with(l, extra)?;
+                let (b0, b1) = self.eval_int_range_with(r, extra)?;
+                Some((a0.checked_sub(b1)?, a1.checked_sub(b0)?))
+            }
+            ExprKind::Binary(BinaryOp::Mul, l, r) if e.ty == Some(Type::Int) => {
+                let (a0, a1) = self.eval_int_range_with(l, extra)?;
+                let (b0, b1) = self.eval_int_range_with(r, extra)?;
+                let corners = [
+                    a0.checked_mul(b0)?,
+                    a0.checked_mul(b1)?,
+                    a1.checked_mul(b0)?,
+                    a1.checked_mul(b1)?,
+                ];
+                let lo = *corners.iter().min()?;
+                let hi = *corners.iter().max()?;
+                Some((lo, hi))
+            }
+            _ => None,
+        }
+    }
+
+    fn eval_int_range(&self, e: &Expr) -> Option<(i64, i64)> {
+        self.eval_int_range_with(e, None)
+    }
+
+    fn is_plain_int_range_var(&self, name: &str) -> bool {
+        name != SHOWN
+            && !self.global_vars.contains(name)
+            && !self.escaped_locals.contains(name)
+            && !self.renames.contains_key(name)
+            && !self.pointers.contains(name)
+            && !self.hidden.contains(name)
+            && !self.safe_vars.contains(name)
+            && !self.safe_shared.contains(name)
+    }
+
+    fn each_int_range(&self, raw_name: &str, range: &Expr, body: &[Stmt]) -> Option<(i64, i64)> {
+        if !self.is_plain_int_range_var(raw_name) || stmts_rebind(body, raw_name) {
+            return None;
+        }
+        let ExprKind::Range(from, to, None, inclusive) = &range.kind else {
+            return None;
+        };
+        if from.ty != Some(Type::Int) || to.ty != Some(Type::Int) {
+            return None;
+        }
+        let (a_lo, _) = self.eval_int_range(from)?;
+        let (_, b_hi) = self.eval_int_range(to)?;
+        let hi = if *inclusive {
+            b_hi
+        } else {
+            b_hi.checked_sub(1)?
+        };
+        (a_lo <= hi).then_some((a_lo, hi))
+    }
+
+    fn push_int_range(&mut self, raw_name: &str, range: Option<(i64, i64)>) -> Option<Option<(i64, i64)>> {
+        let range = range?;
+        Some(self.int_ranges.insert(raw_name.to_string(), range))
+    }
+
+    fn pop_int_range(&mut self, raw_name: &str, saved: Option<Option<(i64, i64)>>) {
+        let Some(prev) = saved else {
+            return;
+        };
+        match prev {
+            Some(range) => {
+                self.int_ranges.insert(raw_name.to_string(), range);
+            }
+            None => {
+                self.int_ranges.remove(raw_name);
+            }
+        }
     }
 
     fn is_plain_local(&self, name: &str, hazards: &HashSet<String>) -> bool {
@@ -11267,7 +11852,22 @@ impl Generator {
             && !self.safe_shared.contains(name)
     }
 
-    fn plan_fast_each(&self, loop_var_c: &str, body: &[Stmt]) -> Option<FastLoopPlan> {
+    fn is_const_array_base(&self, name: &str) -> bool {
+        name != SHOWN
+            && !self.global_vars.contains(name)
+            && !self.renames.contains_key(name)
+            && !self.hidden.contains(name)
+            && !self.safe_vars.contains(name)
+            && !self.safe_shared.contains(name)
+    }
+
+    fn plan_fast_each(
+        &self,
+        raw_loop_var: &str,
+        loop_var_c: &str,
+        loop_range: Option<(i64, i64)>,
+        body: &[Stmt],
+    ) -> Option<FastLoopPlan> {
         let mut hazards = HashSet::new();
         if !collect_loop_hazards(body, &mut hazards) {
             return None;
@@ -11279,7 +11879,9 @@ impl Generator {
         let mut indices = Vec::new();
         let mut collector = FastIndexCollector {
             cg: self,
+            raw_loop_var,
             loop_var_c,
+            loop_range,
             hazards: &hazards,
             guards: &mut guards,
             seen_guards: &mut seen_guards,
@@ -11295,7 +11897,9 @@ impl Generator {
 
 struct FastIndexCollector<'a> {
     cg: &'a Generator,
+    raw_loop_var: &'a str,
     loop_var_c: &'a str,
+    loop_range: Option<(i64, i64)>,
     hazards: &'a HashSet<String>,
     guards: &'a mut Vec<FastGuardKey>,
     seen_guards: &'a mut HashSet<FastGuardKey>,
@@ -11360,6 +11964,12 @@ impl FastIndexCollector<'_> {
                     let expr = format!("{} - {}", off.to_c(), self.loop_var_c);
                     return Some((FastIndexKind::SubFrom(off), expr));
                 }
+                if self.is_loop_var(l)
+                    && let Some(off) = self.offset_of(r)
+                {
+                    let expr = format!("{} - {}", self.loop_var_c, off.to_c());
+                    return Some((FastIndexKind::Sub(off), expr));
+                }
                 None
             }
             _ => None,
@@ -11379,12 +11989,27 @@ impl FastIndexCollector<'_> {
         let ExprKind::Var(base_name) = &base.kind else {
             return;
         };
-        if !self.cg.is_plain_local(base_name, self.hazards) {
-            return;
-        }
-        let (is_array, array_len) = match &base.ty {
-            Some(Type::Slice(..)) => (false, None),
-            Some(Type::Array(_, count)) if *count <= i64::MAX as u64 => (true, Some(*count)),
+        let (is_array, array_len, elem_c_ty) = match &base.ty {
+            Some(Type::Slice(elem, _)) => {
+                if !self.cg.is_plain_local(base_name, self.hazards) {
+                    return;
+                }
+                (false, None, Some(c_type(elem)))
+            }
+            Some(Type::Array(_, count)) if *count <= i64::MAX as u64 => {
+                if !self.cg.is_const_array_base(base_name) {
+                    return;
+                }
+                let extra = self.loop_range.map(|r| (self.raw_loop_var, r));
+                if self
+                    .cg
+                    .eval_int_range_with(index, extra)
+                    .is_some_and(|(lo, hi)| lo >= 0 && (hi as u64) < *count)
+                {
+                    return;
+                }
+                (true, Some(*count), None)
+            }
             _ => return,
         };
         let Some((kind, index_expr)) = self.index_kind(index) else {
@@ -11403,6 +12028,8 @@ impl FastIndexCollector<'_> {
             FastIndex {
                 base: base_name.clone(),
                 is_array,
+                elem_c_ty,
+                items_alias: None,
                 index_expr,
             },
         ));
@@ -12259,10 +12886,1227 @@ fn other_side(left: &str, right: String, c_ty: &str) -> String {
     }
 }
 
+fn const_i64(e: &Expr) -> Option<i64> {
+    match &e.kind {
+        ExprKind::IntLit(n) => Some(*n),
+        ExprKind::Macro { value, .. } => const_i64(value),
+        ExprKind::Unary(UnaryOp::Neg, inner) => const_i64(inner).and_then(i64::checked_neg),
+        _ => None,
+    }
+}
+
+fn stmts_mutate_var_except(
+    stmts: &[Stmt],
+    target: &str,
+    skip: Option<*const Stmt>,
+) -> bool {
+    stmts.iter().any(|stmt| {
+        if skip == Some(stmt as *const Stmt) {
+            return false;
+        }
+        match &stmt.kind {
+            StmtKind::Assign(targets, values) => {
+                targets.iter().any(|t| target_mutates_var(t, target))
+                    || values.iter().any(|e| expr_mutates_or_escapes_var(e, target))
+            }
+            StmtKind::Step {
+                target: place,
+                value,
+                ..
+            } => {
+                matches!(&place.kind, ExprKind::Var(n) if n == target)
+                    || expr_mutates_or_escapes_var(place, target)
+                    || expr_mutates_or_escapes_var(value, target)
+            }
+            StmtKind::Expr(e) => expr_mutates_or_escapes_var(e, target),
+            StmtKind::Binding { init, .. } => {
+                init.iter().any(|e| expr_mutates_or_escapes_var(e, target))
+            }
+            StmtKind::When(arms, else_b) => {
+                arms.iter().any(|arm| {
+                    arm.cond
+                        .parts()
+                        .any(|p| expr_mutates_or_escapes_var(&p.value, target))
+                        || stmts_mutate_var_except(&arm.body, target, None)
+                }) || else_b
+                    .as_deref()
+                    .is_some_and(|b| stmts_mutate_var_except(b, target, None))
+            }
+            StmtKind::Loop(cond, body, finally) => {
+                cond.parts()
+                    .any(|p| expr_mutates_or_escapes_var(&p.value, target))
+                    || stmts_mutate_var_except(body, target, None)
+                    || finally
+                        .as_deref()
+                        .is_some_and(|f| stmts_mutate_var_except(f, target, None))
+            }
+            StmtKind::Parted(parted) => {
+                stmts_mutate_var_except(&parted.start, target, None)
+                    || parted.cond.as_ref().is_some_and(|c| {
+                        c.parts()
+                            .any(|p| expr_mutates_or_escapes_var(&p.value, target))
+                    })
+                    || stmts_mutate_var_except(&parted.step, target, None)
+                    || stmts_mutate_var_except(&parted.body, target, None)
+                    || parted
+                        .finally
+                        .as_deref()
+                        .is_some_and(|f| stmts_mutate_var_except(f, target, None))
+            }
+            StmtKind::Each(_, _, range, body, finally) => {
+                expr_mutates_or_escapes_var(range, target)
+                    || stmts_mutate_var_except(body, target, None)
+                    || finally
+                        .as_deref()
+                        .is_some_and(|f| stmts_mutate_var_except(f, target, None))
+            }
+            StmtKind::Block(body) => stmts_mutate_var_except(body, target, None),
+            StmtKind::Named(_, inner) => {
+                stmts_mutate_var_except(std::slice::from_ref(inner), target, None)
+            }
+            StmtKind::Turns(blocks) => blocks
+                .iter()
+                .any(|b| stmts_mutate_var_except(b, target, None)),
+            StmtKind::Match(subject, cases) => {
+                expr_mutates_or_escapes_var(subject, target)
+                    || cases
+                        .iter()
+                        .any(|c| stmts_mutate_var_except(&c.body, target, None))
+            }
+            StmtKind::Assert {
+                condition, message, ..
+            } => {
+                expr_mutates_or_escapes_var(condition, target)
+                    || message
+                        .as_ref()
+                        .is_some_and(|m| expr_mutates_or_escapes_var(m, target))
+            }
+            StmtKind::Send(values) | StmtKind::SetResults(_, values) => {
+                values.iter().any(|e| expr_mutates_or_escapes_var(e, target))
+            }
+            StmtKind::Break(_, value) => value
+                .as_deref()
+                .is_some_and(|e| expr_mutates_or_escapes_var(e, target)),
+            StmtKind::Continue(_) | StmtKind::Region { .. } => false,
+            StmtKind::Select(_) | StmtKind::Event(_) => true,
+        }
+    })
+}
+
+fn target_mutates_var(t: &Target, target: &str) -> bool {
+    match t {
+        Target::Discard(_) => false,
+        Target::Tuple(parts, _) => parts.iter().any(|p| target_mutates_var(p, target)),
+        Target::Place(e) => {
+            matches!(&e.kind, ExprKind::Var(n) if n == target)
+                || expr_mutates_or_escapes_var(e, target)
+        }
+    }
+}
+
+fn expr_mutates_or_escapes_var(e: &Expr, target: &str) -> bool {
+    match &e.kind {
+        ExprKind::Ref(inner) => {
+            root_var(inner) == Some(target) || expr_mutates_or_escapes_var(inner, target)
+        }
+        ExprKind::Closure { places, .. } => {
+            places.iter().any(|p| p.name == target && p.passing.is_ref())
+        }
+        ExprKind::SafeBlock(_)
+        | ExprKind::Doing(_)
+        | ExprKind::PlanB { .. }
+        | ExprKind::Choice(_)
+        | ExprKind::LoopValue(_)
+        | ExprKind::Edit { .. } => true,
+        ExprKind::IntLit(_)
+        | ExprKind::FloatLit(_)
+        | ExprKind::CharLit(_)
+        | ExprKind::BoolLit(_)
+        | ExprKind::TextLit(_)
+        | ExprKind::NoneLit
+        | ExprKind::Macro { .. }
+        | ExprKind::Var(_)
+        | ExprKind::TaskValue(_)
+        | ExprKind::RegionAfter(_)
+        | ExprKind::TypeOf(_)
+        | ExprKind::Shared { .. } => false,
+        ExprKind::Spread(inner)
+        | ExprKind::Field(inner, _)
+        | ExprKind::Unary(_, inner)
+        | ExprKind::Deref(inner)
+        | ExprKind::Own(inner)
+        | ExprKind::ChanRecv(inner)
+        | ExprKind::Fail(inner)
+        | ExprKind::Wrap(inner)
+        | ExprKind::Widen(inner)
+        | ExprKind::Pipe(inner)
+        | ExprKind::Piped(inner)
+        | ExprKind::Try(inner)
+        | ExprKind::Kept { value: inner, .. }
+        | ExprKind::New { value: inner, .. }
+        | ExprKind::Shortcut { value: inner, .. }
+        | ExprKind::ToText { value: inner, .. }
+        | ExprKind::ToJson { value: inner, .. }
+        | ExprKind::Copy { value: inner, .. } => expr_mutates_or_escapes_var(inner, target),
+        ExprKind::Index(a, b)
+        | ExprKind::Lookup(a, b)
+        | ExprKind::ChanSend(a, b)
+        | ExprKind::Binary(_, a, b)
+        | ExprKind::ErrPipe {
+            value: a, step: b, ..
+        }
+        | ExprKind::Repeat { value: a, count: b } => {
+            expr_mutates_or_escapes_var(a, target) || expr_mutates_or_escapes_var(b, target)
+        }
+        ExprKind::Range(a, b, step, _) => {
+            expr_mutates_or_escapes_var(a, target)
+                || expr_mutates_or_escapes_var(b, target)
+                || step
+                    .as_deref()
+                    .is_some_and(|s| expr_mutates_or_escapes_var(s, target))
+        }
+        ExprKind::Array(items) | ExprKind::Tuple(items) => items
+            .iter()
+            .any(|i| expr_mutates_or_escapes_var(i, target)),
+        ExprKind::Pairs(pairs) => pairs.iter().any(|(k, v)| {
+            expr_mutates_or_escapes_var(k, target) || expr_mutates_or_escapes_var(v, target)
+        }),
+        ExprKind::Invoke { callee, args } => {
+            expr_mutates_or_escapes_var(callee, target)
+                || args
+                    .iter()
+                    .any(|a| expr_mutates_or_escapes_var(a, target))
+        }
+        ExprKind::Call { args, .. }
+        | ExprKind::Spawn { args, .. }
+        | ExprKind::Construct { args, .. }
+        | ExprKind::Scan { args, .. }
+        | ExprKind::Join { parts: args, .. } => args
+            .iter()
+            .any(|a| expr_mutates_or_escapes_var(a, target)),
+        ExprKind::MapOp { map, key, .. } => {
+            expr_mutates_or_escapes_var(map, target)
+                || key
+                    .as_deref()
+                    .is_some_and(|k| expr_mutates_or_escapes_var(k, target))
+        }
+        ExprKind::StructInit { fields, .. } => fields
+            .iter()
+            .any(|f| expr_mutates_or_escapes_var(&f.value, target)),
+        ExprKind::MethodCall { value, args, .. } => {
+            expr_mutates_or_escapes_var(value, target)
+                || args
+                    .iter()
+                    .any(|a| expr_mutates_or_escapes_var(a, target))
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn collect_loop_ind_indices(
+    cg: &Generator,
+    ind_name: &str,
+    ind_c: &str,
+    hazards: &HashSet<String>,
+    stmts: &[Stmt],
+    guards: &mut Vec<(String, Option<u64>)>,
+    seen_guards: &mut HashSet<(String, Option<u64>)>,
+    indices: &mut Vec<(*const Expr, FastIndex)>,
+) {
+    for stmt in stmts {
+        match &stmt.kind {
+            StmtKind::Expr(e) => {
+                collect_ind_expr(cg, ind_name, ind_c, hazards, e, guards, seen_guards, indices);
+            }
+            StmtKind::Binding { init, .. } => {
+                for v in init {
+                    collect_ind_expr(cg, ind_name, ind_c, hazards, v, guards, seen_guards, indices);
+                }
+            }
+            StmtKind::Assign(targets, values) => {
+                for t in targets {
+                    collect_ind_target(cg, ind_name, ind_c, hazards, t, guards, seen_guards, indices);
+                }
+                for v in values {
+                    collect_ind_expr(cg, ind_name, ind_c, hazards, v, guards, seen_guards, indices);
+                }
+            }
+            StmtKind::When(arms, else_b) => {
+                for arm in arms {
+                    for p in arm.cond.parts() {
+                        collect_ind_expr(
+                            cg,
+                            ind_name,
+                            ind_c,
+                            hazards,
+                            &p.value,
+                            guards,
+                            seen_guards,
+                            indices,
+                        );
+                    }
+                    collect_loop_ind_indices(
+                        cg,
+                        ind_name,
+                        ind_c,
+                        hazards,
+                        &arm.body,
+                        guards,
+                        seen_guards,
+                        indices,
+                    );
+                }
+                if let Some(eb) = else_b {
+                    collect_loop_ind_indices(
+                        cg,
+                        ind_name,
+                        ind_c,
+                        hazards,
+                        eb,
+                        guards,
+                        seen_guards,
+                        indices,
+                    );
+                }
+            }
+            StmtKind::Block(body) => {
+                collect_loop_ind_indices(
+                    cg,
+                    ind_name,
+                    ind_c,
+                    hazards,
+                    body,
+                    guards,
+                    seen_guards,
+                    indices,
+                );
+            }
+            StmtKind::Loop(cond, body, finally) => {
+                for p in cond.parts() {
+                    collect_ind_expr(
+                        cg,
+                        ind_name,
+                        ind_c,
+                        hazards,
+                        &p.value,
+                        guards,
+                        seen_guards,
+                        indices,
+                    );
+                }
+                collect_loop_ind_indices(
+                    cg,
+                    ind_name,
+                    ind_c,
+                    hazards,
+                    body,
+                    guards,
+                    seen_guards,
+                    indices,
+                );
+                if let Some(f) = finally {
+                    collect_loop_ind_indices(
+                        cg,
+                        ind_name,
+                        ind_c,
+                        hazards,
+                        f,
+                        guards,
+                        seen_guards,
+                        indices,
+                    );
+                }
+            }
+            StmtKind::Each(_, _, range, body, finally) => {
+                collect_ind_expr(cg, ind_name, ind_c, hazards, range, guards, seen_guards, indices);
+                collect_loop_ind_indices(
+                    cg,
+                    ind_name,
+                    ind_c,
+                    hazards,
+                    body,
+                    guards,
+                    seen_guards,
+                    indices,
+                );
+                if let Some(f) = finally {
+                    collect_loop_ind_indices(
+                        cg,
+                        ind_name,
+                        ind_c,
+                        hazards,
+                        f,
+                        guards,
+                        seen_guards,
+                        indices,
+                    );
+                }
+            }
+            StmtKind::Match(subject, cases) => {
+                collect_ind_expr(cg, ind_name, ind_c, hazards, subject, guards, seen_guards, indices);
+                for case in cases {
+                    collect_loop_ind_indices(
+                        cg,
+                        ind_name,
+                        ind_c,
+                        hazards,
+                        &case.body,
+                        guards,
+                        seen_guards,
+                        indices,
+                    );
+                }
+            }
+            StmtKind::Assert {
+                condition, message, ..
+            } => {
+                collect_ind_expr(cg, ind_name, ind_c, hazards, condition, guards, seen_guards, indices);
+                if let Some(m) = message {
+                    collect_ind_expr(cg, ind_name, ind_c, hazards, m, guards, seen_guards, indices);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn collect_ind_target(
+    cg: &Generator,
+    ind_name: &str,
+    ind_c: &str,
+    hazards: &HashSet<String>,
+    t: &Target,
+    guards: &mut Vec<(String, Option<u64>)>,
+    seen_guards: &mut HashSet<(String, Option<u64>)>,
+    indices: &mut Vec<(*const Expr, FastIndex)>,
+) {
+    match t {
+        Target::Discard(_) => {}
+        Target::Tuple(parts, _) => {
+            for p in parts {
+                collect_ind_target(cg, ind_name, ind_c, hazards, p, guards, seen_guards, indices);
+            }
+        }
+        Target::Place(e) => {
+            collect_ind_expr(cg, ind_name, ind_c, hazards, e, guards, seen_guards, indices);
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn collect_ind_expr(
+    cg: &Generator,
+    ind_name: &str,
+    ind_c: &str,
+    hazards: &HashSet<String>,
+    e: &Expr,
+    guards: &mut Vec<(String, Option<u64>)>,
+    seen_guards: &mut HashSet<(String, Option<u64>)>,
+    indices: &mut Vec<(*const Expr, FastIndex)>,
+) {
+    match &e.kind {
+        ExprKind::Index(base, idx) => {
+            if !cg.fast_indices.contains_key(&(e as *const Expr))
+                && !matches!(idx.kind, ExprKind::Range(..))
+                && matches!(&idx.kind, ExprKind::Var(name) if name == ind_name)
+                && idx.ty == Some(Type::Int)
+                && let ExprKind::Var(base_name) = &base.kind
+            {
+                let info = match &base.ty {
+                    Some(Type::Slice(elem, _)) if cg.is_plain_local(base_name, hazards) => {
+                        Some((false, None, Some(c_type(elem))))
+                    }
+                    Some(Type::Array(_, count))
+                        if *count <= i64::MAX as u64 && cg.is_const_array_base(base_name) =>
+                    {
+                        Some((true, Some(*count), None))
+                    }
+                    _ => None,
+                };
+                if let Some((is_array, array_len, elem_c_ty)) = info {
+                    let key = (base_name.clone(), array_len);
+                    if seen_guards.insert(key.clone()) {
+                        guards.push(key);
+                    }
+                    indices.push((
+                        e as *const Expr,
+                        FastIndex {
+                            base: base_name.clone(),
+                            is_array,
+                            elem_c_ty,
+                            items_alias: None,
+                            index_expr: ind_c.to_string(),
+                        },
+                    ));
+                }
+            }
+            collect_ind_expr(cg, ind_name, ind_c, hazards, base, guards, seen_guards, indices);
+            collect_ind_expr(cg, ind_name, ind_c, hazards, idx, guards, seen_guards, indices);
+        }
+        ExprKind::Ref(_) => {}
+        ExprKind::Spread(inner)
+        | ExprKind::Field(inner, _)
+        | ExprKind::Unary(_, inner)
+        | ExprKind::Deref(inner)
+        | ExprKind::Own(inner)
+        | ExprKind::ChanRecv(inner)
+        | ExprKind::Doing(inner)
+        | ExprKind::Fail(inner)
+        | ExprKind::Wrap(inner)
+        | ExprKind::Widen(inner)
+        | ExprKind::Pipe(inner)
+        | ExprKind::Piped(inner)
+        | ExprKind::Try(inner)
+        | ExprKind::Kept { value: inner, .. }
+        | ExprKind::New { value: inner, .. }
+        | ExprKind::Shortcut { value: inner, .. }
+        | ExprKind::ToText { value: inner, .. }
+        | ExprKind::ToJson { value: inner, .. }
+        | ExprKind::Copy { value: inner, .. } => {
+            collect_ind_expr(cg, ind_name, ind_c, hazards, inner, guards, seen_guards, indices);
+        }
+        ExprKind::Lookup(a, b)
+        | ExprKind::ChanSend(a, b)
+        | ExprKind::Binary(_, a, b)
+        | ExprKind::ErrPipe {
+            value: a, step: b, ..
+        }
+        | ExprKind::Repeat { value: a, count: b } => {
+            collect_ind_expr(cg, ind_name, ind_c, hazards, a, guards, seen_guards, indices);
+            collect_ind_expr(cg, ind_name, ind_c, hazards, b, guards, seen_guards, indices);
+        }
+        ExprKind::Array(items) | ExprKind::Tuple(items) => {
+            for item in items {
+                collect_ind_expr(cg, ind_name, ind_c, hazards, item, guards, seen_guards, indices);
+            }
+        }
+        ExprKind::Invoke { callee, args } => {
+            collect_ind_expr(cg, ind_name, ind_c, hazards, callee, guards, seen_guards, indices);
+            for arg in args {
+                collect_ind_expr(cg, ind_name, ind_c, hazards, arg, guards, seen_guards, indices);
+            }
+        }
+        ExprKind::Call { args, .. }
+        | ExprKind::Spawn { args, .. }
+        | ExprKind::Construct { args, .. }
+        | ExprKind::Scan { args, .. }
+        | ExprKind::Join { parts: args, .. } => {
+            for arg in args {
+                collect_ind_expr(cg, ind_name, ind_c, hazards, arg, guards, seen_guards, indices);
+            }
+        }
+        ExprKind::MethodCall { value, args, .. } => {
+            collect_ind_expr(cg, ind_name, ind_c, hazards, value, guards, seen_guards, indices);
+            for arg in args {
+                collect_ind_expr(cg, ind_name, ind_c, hazards, arg, guards, seen_guards, indices);
+            }
+        }
+        ExprKind::StructInit { fields, .. } => {
+            for f in fields {
+                collect_ind_expr(cg, ind_name, ind_c, hazards, &f.value, guards, seen_guards, indices);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn expr_same_place(a: &Expr, b: &Expr) -> bool {
+    match (&a.kind, &b.kind) {
+        (ExprKind::Var(x), ExprKind::Var(y)) => x == y,
+        (ExprKind::IntLit(x), ExprKind::IntLit(y)) => x == y,
+        (ExprKind::Macro { name: x, .. }, ExprKind::Macro { name: y, .. }) => x == y,
+        (ExprKind::Field(ax, af), ExprKind::Field(bx, bf)) => {
+            af == bf && expr_same_place(ax, bx)
+        }
+        (ExprKind::Index(ax, ai), ExprKind::Index(bx, bi)) => {
+            expr_same_place(ax, bx) && expr_same_place(ai, bi)
+        }
+        (ExprKind::Unary(ao, ax), ExprKind::Unary(bo, bx)) => {
+            ao == bo && expr_same_place(ax, bx)
+        }
+        (ExprKind::Binary(ao, al, ar), ExprKind::Binary(bo, bl, br)) => {
+            ao == bo && expr_same_place(al, bl) && expr_same_place(ar, br)
+        }
+        _ => false,
+    }
+}
+
+fn is_fresh_slice_init(e: &Expr) -> bool {
+    matches!(
+        &e.kind,
+        ExprKind::New { ty, value, .. }
+            if matches!(ty.as_ref(), Type::Slice(elem, _) if !matches!(elem.as_ref(), Type::Safe(_)))
+                && matches!(value.kind, ExprKind::Array(_) | ExprKind::Repeat { .. })
+    )
+}
+
+fn collect_fresh_unique_slices(stmts: &[Stmt]) -> HashSet<String> {
+    let mut counts: HashMap<String, usize> = HashMap::new();
+    let mut candidates: HashSet<String> = HashSet::new();
+    let mut disqualified: HashSet<String> = HashSet::new();
+    scan_fresh_slices_stmts(stmts, &mut counts, &mut candidates, &mut disqualified);
+    candidates
+        .into_iter()
+        .filter(|name| counts.get(name) == Some(&1) && !disqualified.contains(name))
+        .collect()
+}
+
+fn scan_fresh_slices_stmts(
+    stmts: &[Stmt],
+    counts: &mut HashMap<String, usize>,
+    candidates: &mut HashSet<String>,
+    disqualified: &mut HashSet<String>,
+) {
+    for stmt in stmts {
+        match &stmt.kind {
+            StmtKind::Binding {
+                names,
+                reference,
+                safe,
+                init,
+                ..
+            } => {
+                for bound in names {
+                    for leaf in bound.leaves() {
+                        *counts.entry(leaf.name.clone()).or_insert(0) += 1;
+                    }
+                }
+                if !*reference
+                    && !*safe
+                    && let ([bound], [rhs]) = (names.as_slice(), init.as_slice())
+                    && bound.parts.is_empty()
+                    && bound.name != DISCARD
+                    && is_fresh_slice_init(rhs)
+                {
+                    candidates.insert(bound.name.clone());
+                }
+                for value in init {
+                    scan_fresh_slices_expr(value, disqualified);
+                }
+            }
+            StmtKind::Assign(targets, values) => {
+                for target in targets {
+                    scan_fresh_slices_target(target, disqualified);
+                }
+                for value in values {
+                    scan_fresh_slices_expr(value, disqualified);
+                }
+            }
+            StmtKind::Step { target, value, .. } => {
+                scan_fresh_slices_place(target, disqualified);
+                scan_fresh_slices_expr(value, disqualified);
+            }
+            StmtKind::Expr(e) => scan_fresh_slices_expr(e, disqualified),
+            StmtKind::When(arms, else_b) => {
+                for arm in arms {
+                    for part in arm.cond.parts() {
+                        if let Some(pat) = &part.pattern {
+                            let mut binds = HashSet::new();
+                            collect_pattern_bindings(pat, &mut binds);
+                            for b in binds {
+                                *counts.entry(b).or_insert(0) += 1;
+                            }
+                        }
+                        scan_fresh_slices_expr(&part.value, disqualified);
+                    }
+                    scan_fresh_slices_stmts(&arm.body, counts, candidates, disqualified);
+                }
+                if let Some(else_b) = else_b {
+                    scan_fresh_slices_stmts(else_b, counts, candidates, disqualified);
+                }
+            }
+            StmtKind::Loop(cond, body, finally) => {
+                for part in cond.parts() {
+                    if let Some(pat) = &part.pattern {
+                        let mut binds = HashSet::new();
+                        collect_pattern_bindings(pat, &mut binds);
+                        for b in binds {
+                            *counts.entry(b).or_insert(0) += 1;
+                        }
+                    }
+                    scan_fresh_slices_expr(&part.value, disqualified);
+                }
+                scan_fresh_slices_stmts(body, counts, candidates, disqualified);
+                if let Some(finally) = finally {
+                    scan_fresh_slices_stmts(finally, counts, candidates, disqualified);
+                }
+            }
+            StmtKind::Parted(parted) => {
+                scan_fresh_slices_stmts(&parted.start, counts, candidates, disqualified);
+                if let Some(cond) = &parted.cond {
+                    for part in cond.parts() {
+                        if let Some(pat) = &part.pattern {
+                            let mut binds = HashSet::new();
+                            collect_pattern_bindings(pat, &mut binds);
+                            for b in binds {
+                                *counts.entry(b).or_insert(0) += 1;
+                            }
+                        }
+                        scan_fresh_slices_expr(&part.value, disqualified);
+                    }
+                }
+                scan_fresh_slices_stmts(&parted.step, counts, candidates, disqualified);
+                scan_fresh_slices_stmts(&parted.body, counts, candidates, disqualified);
+                if let Some(finally) = &parted.finally {
+                    scan_fresh_slices_stmts(finally, counts, candidates, disqualified);
+                }
+            }
+            StmtKind::Each(name, second, range, body, finally) => {
+                *counts.entry(name.clone()).or_insert(0) += 1;
+                if let Some((sec, _)) = second {
+                    *counts.entry(sec.clone()).or_insert(0) += 1;
+                }
+                scan_fresh_slices_expr(range, disqualified);
+                scan_fresh_slices_stmts(body, counts, candidates, disqualified);
+                if let Some(finally) = finally {
+                    scan_fresh_slices_stmts(finally, counts, candidates, disqualified);
+                }
+            }
+            StmtKind::Block(body) => {
+                scan_fresh_slices_stmts(body, counts, candidates, disqualified);
+            }
+            StmtKind::Named(_, inner) => {
+                scan_fresh_slices_stmts(std::slice::from_ref(inner), counts, candidates, disqualified);
+            }
+            StmtKind::Turns(blocks) => {
+                for block in blocks {
+                    scan_fresh_slices_stmts(block, counts, candidates, disqualified);
+                }
+            }
+            StmtKind::Match(subject, cases) => {
+                scan_fresh_slices_expr(subject, disqualified);
+                for case in cases {
+                    let mut binds = HashSet::new();
+                    collect_pattern_bindings(&case.pattern, &mut binds);
+                    for b in binds {
+                        *counts.entry(b).or_insert(0) += 1;
+                    }
+                    scan_fresh_slices_stmts(&case.body, counts, candidates, disqualified);
+                }
+            }
+            StmtKind::Send(values) | StmtKind::SetResults(_, values) => {
+                for value in values {
+                    scan_fresh_slices_expr(value, disqualified);
+                }
+            }
+            StmtKind::Break(_, value) => {
+                if let Some(value) = value {
+                    scan_fresh_slices_expr(value, disqualified);
+                }
+            }
+            StmtKind::Assert {
+                condition, message, ..
+            } => {
+                scan_fresh_slices_expr(condition, disqualified);
+                if let Some(message) = message {
+                    scan_fresh_slices_expr(message, disqualified);
+                }
+            }
+            StmtKind::Select(sel) => {
+                for arm in &sel.arms {
+                    match &arm.kind {
+                        SelectArmKind::Recv { name, chan, .. } => {
+                            *counts.entry(name.clone()).or_insert(0) += 1;
+                            scan_fresh_slices_expr(chan, disqualified);
+                        }
+                        SelectArmKind::RecvNone { chan } => {
+                            scan_fresh_slices_expr(chan, disqualified);
+                        }
+                        SelectArmKind::Send { value, chan } => {
+                            scan_fresh_slices_expr(value, disqualified);
+                            scan_fresh_slices_expr(chan, disqualified);
+                        }
+                        SelectArmKind::After { ms } => {
+                            scan_fresh_slices_expr(ms, disqualified);
+                        }
+                    }
+                    scan_fresh_slices_stmts(&arm.body, counts, candidates, disqualified);
+                }
+                if let Some(otherwise) = &sel.otherwise {
+                    scan_fresh_slices_stmts(otherwise, counts, candidates, disqualified);
+                }
+            }
+            StmtKind::Event(ev) => {
+                for (name, _, _) in &ev.captures {
+                    disqualified.insert(name.clone());
+                }
+                if let Some(cond) = &ev.cond {
+                    for part in cond.parts() {
+                        scan_fresh_slices_expr(&part.value, disqualified);
+                    }
+                }
+                scan_fresh_slices_stmts(&ev.body, counts, candidates, disqualified);
+            }
+            StmtKind::Continue(_) | StmtKind::Region { .. } => {}
+        }
+    }
+}
+
+fn scan_fresh_slices_target(target: &Target, disqualified: &mut HashSet<String>) {
+    match target {
+        Target::Discard(_) => {}
+        Target::Tuple(parts, _) => {
+            for part in parts {
+                scan_fresh_slices_target(part, disqualified);
+            }
+        }
+        Target::Place(expr) => scan_fresh_slices_place(expr, disqualified),
+    }
+}
+
+fn scan_fresh_slices_place(expr: &Expr, disqualified: &mut HashSet<String>) {
+    match &expr.kind {
+        ExprKind::Index(base, idx)
+            if matches!(&base.kind, ExprKind::Var(_))
+                && !matches!(idx.kind, ExprKind::Range(..)) =>
+        {
+            scan_fresh_slices_expr(idx, disqualified);
+        }
+        _ => scan_fresh_slices_expr(expr, disqualified),
+    }
+}
+
+fn scan_fresh_slices_expr(e: &Expr, disqualified: &mut HashSet<String>) {
+    match &e.kind {
+        ExprKind::Var(name) => {
+            disqualified.insert(name.clone());
+        }
+        ExprKind::Index(base, idx)
+            if matches!(&base.kind, ExprKind::Var(_))
+                && !matches!(idx.kind, ExprKind::Range(..)) =>
+        {
+            scan_fresh_slices_expr(idx, disqualified);
+        }
+        ExprKind::Field(base, field)
+            if matches!(&base.kind, ExprKind::Var(_)) && field == "len" => {}
+        ExprKind::IntLit(_)
+        | ExprKind::FloatLit(_)
+        | ExprKind::CharLit(_)
+        | ExprKind::BoolLit(_)
+        | ExprKind::TextLit(_)
+        | ExprKind::NoneLit
+        | ExprKind::Macro { .. }
+        | ExprKind::TaskValue(_)
+        | ExprKind::RegionAfter(_)
+        | ExprKind::TypeOf(_)
+        | ExprKind::Shared { .. } => {}
+        ExprKind::Closure { places, .. } => {
+            for place in places {
+                disqualified.insert(place.name.clone());
+            }
+        }
+        ExprKind::Spread(inner)
+        | ExprKind::Field(inner, _)
+        | ExprKind::Unary(_, inner)
+        | ExprKind::Deref(inner)
+        | ExprKind::Ref(inner)
+        | ExprKind::Own(inner)
+        | ExprKind::ChanRecv(inner)
+        | ExprKind::Doing(inner)
+        | ExprKind::Fail(inner)
+        | ExprKind::Wrap(inner)
+        | ExprKind::Widen(inner)
+        | ExprKind::Pipe(inner)
+        | ExprKind::Piped(inner)
+        | ExprKind::Try(inner)
+        | ExprKind::Kept { value: inner, .. }
+        | ExprKind::New { value: inner, .. }
+        | ExprKind::Shortcut { value: inner, .. }
+        | ExprKind::ToText { value: inner, .. }
+        | ExprKind::ToJson { value: inner, .. }
+        | ExprKind::Copy { value: inner, .. } => scan_fresh_slices_expr(inner, disqualified),
+        ExprKind::Index(a, b)
+        | ExprKind::Lookup(a, b)
+        | ExprKind::ChanSend(a, b)
+        | ExprKind::Binary(_, a, b)
+        | ExprKind::ErrPipe {
+            value: a, step: b, ..
+        }
+        | ExprKind::Repeat { value: a, count: b } => {
+            scan_fresh_slices_expr(a, disqualified);
+            scan_fresh_slices_expr(b, disqualified);
+        }
+        ExprKind::Range(a, b, step, _) => {
+            scan_fresh_slices_expr(a, disqualified);
+            scan_fresh_slices_expr(b, disqualified);
+            if let Some(step) = step {
+                scan_fresh_slices_expr(step, disqualified);
+            }
+        }
+        ExprKind::Array(items) | ExprKind::Tuple(items) => {
+            for item in items {
+                scan_fresh_slices_expr(item, disqualified);
+            }
+        }
+        ExprKind::Pairs(pairs) => {
+            for (k, v) in pairs {
+                scan_fresh_slices_expr(k, disqualified);
+                scan_fresh_slices_expr(v, disqualified);
+            }
+        }
+        ExprKind::Invoke { callee, args } => {
+            scan_fresh_slices_expr(callee, disqualified);
+            for arg in args {
+                scan_fresh_slices_expr(arg, disqualified);
+            }
+        }
+        ExprKind::Call { args, .. }
+        | ExprKind::Spawn { args, .. }
+        | ExprKind::Construct { args, .. }
+        | ExprKind::Scan { args, .. }
+        | ExprKind::Join { parts: args, .. } => {
+            for arg in args {
+                scan_fresh_slices_expr(arg, disqualified);
+            }
+        }
+        ExprKind::MapOp { map, key, .. } => {
+            scan_fresh_slices_expr(map, disqualified);
+            if let Some(key) = key {
+                scan_fresh_slices_expr(key, disqualified);
+            }
+        }
+        ExprKind::StructInit { fields, .. } => {
+            for field in fields {
+                scan_fresh_slices_expr(&field.value, disqualified);
+            }
+        }
+        ExprKind::MethodCall { value, args, .. } => {
+            scan_fresh_slices_expr(value, disqualified);
+            for arg in args {
+                scan_fresh_slices_expr(arg, disqualified);
+            }
+        }
+        ExprKind::SafeBlock(sb) => {
+            let mut dummy_counts = HashMap::new();
+            let mut dummy_cands = HashSet::new();
+            scan_fresh_slices_stmts(&sb.body, &mut dummy_counts, &mut dummy_cands, disqualified);
+        }
+        ExprKind::PlanB { value, body, .. } => {
+            scan_fresh_slices_expr(value, disqualified);
+            let mut dummy_counts = HashMap::new();
+            let mut dummy_cands = HashSet::new();
+            scan_fresh_slices_stmts(body, &mut dummy_counts, &mut dummy_cands, disqualified);
+        }
+        ExprKind::Choice(choice) => {
+            let mut dummy_counts = HashMap::new();
+            let mut dummy_cands = HashSet::new();
+            scan_fresh_slices_stmts(
+                std::slice::from_ref(choice),
+                &mut dummy_counts,
+                &mut dummy_cands,
+                disqualified,
+            );
+        }
+        ExprKind::LoopValue(vl) => {
+            let mut dummy_counts = HashMap::new();
+            let mut dummy_cands = HashSet::new();
+            scan_fresh_slices_stmts(
+                std::slice::from_ref(&vl.stmt),
+                &mut dummy_counts,
+                &mut dummy_cands,
+                disqualified,
+            );
+        }
+        ExprKind::Edit { items, args, .. } => {
+            scan_fresh_slices_expr(items, disqualified);
+            for arg in args {
+                scan_fresh_slices_expr(arg, disqualified);
+            }
+        }
+    }
+}
+
+fn stmts_use_slice_non_fast(stmts: &[Stmt], target: &str, fast: &HashSet<*const Expr>) -> bool {
+    stmts.iter().any(|stmt| match &stmt.kind {
+        StmtKind::Expr(e) => expr_uses_slice_non_fast(e, target, fast),
+        StmtKind::Binding { init, .. } => init
+            .iter()
+            .any(|e| expr_uses_slice_non_fast(e, target, fast)),
+        StmtKind::Assign(targets, values) => {
+            targets.iter().any(|t| target_uses_slice_non_fast(t, target, fast))
+                || values
+                    .iter()
+                    .any(|e| expr_uses_slice_non_fast(e, target, fast))
+        }
+        StmtKind::Step {
+            target: place,
+            value,
+            ..
+        } => {
+            expr_uses_slice_non_fast(place, target, fast)
+                || expr_uses_slice_non_fast(value, target, fast)
+        }
+        StmtKind::When(arms, else_b) => {
+            arms.iter().any(|arm| {
+                arm.cond
+                    .parts()
+                    .any(|p| expr_uses_slice_non_fast(&p.value, target, fast))
+                    || stmts_use_slice_non_fast(&arm.body, target, fast)
+            }) || else_b
+                .as_deref()
+                .is_some_and(|b| stmts_use_slice_non_fast(b, target, fast))
+        }
+        StmtKind::Loop(cond, body, finally) => {
+            cond.parts()
+                .any(|p| expr_uses_slice_non_fast(&p.value, target, fast))
+                || stmts_use_slice_non_fast(body, target, fast)
+                || finally
+                    .as_deref()
+                    .is_some_and(|f| stmts_use_slice_non_fast(f, target, fast))
+        }
+        StmtKind::Parted(parted) => {
+            stmts_use_slice_non_fast(&parted.start, target, fast)
+                || parted.cond.as_ref().is_some_and(|c| {
+                    c.parts()
+                        .any(|p| expr_uses_slice_non_fast(&p.value, target, fast))
+                })
+                || stmts_use_slice_non_fast(&parted.step, target, fast)
+                || stmts_use_slice_non_fast(&parted.body, target, fast)
+                || parted
+                    .finally
+                    .as_deref()
+                    .is_some_and(|f| stmts_use_slice_non_fast(f, target, fast))
+        }
+        StmtKind::Block(body) => stmts_use_slice_non_fast(body, target, fast),
+        StmtKind::Each(_, _, range, body, finally) => {
+            expr_uses_slice_non_fast(range, target, fast)
+                || stmts_use_slice_non_fast(body, target, fast)
+                || finally
+                    .as_deref()
+                    .is_some_and(|f| stmts_use_slice_non_fast(f, target, fast))
+        }
+        StmtKind::Match(subject, cases) => {
+            expr_uses_slice_non_fast(subject, target, fast)
+                || cases
+                    .iter()
+                    .any(|case| stmts_use_slice_non_fast(&case.body, target, fast))
+        }
+        StmtKind::Assert {
+            condition, message, ..
+        } => {
+            expr_uses_slice_non_fast(condition, target, fast)
+                || message
+                    .as_ref()
+                    .is_some_and(|m| expr_uses_slice_non_fast(m, target, fast))
+        }
+        _ => true,
+    })
+}
+
+fn target_uses_slice_non_fast(
+    t: &Target,
+    target: &str,
+    fast: &HashSet<*const Expr>,
+) -> bool {
+    match t {
+        Target::Discard(_) => false,
+        Target::Tuple(parts, _) => parts
+            .iter()
+            .any(|p| target_uses_slice_non_fast(p, target, fast)),
+        Target::Place(e) => expr_uses_slice_non_fast(e, target, fast),
+    }
+}
+
+fn expr_uses_slice_non_fast(e: &Expr, target: &str, fast: &HashSet<*const Expr>) -> bool {
+    match &e.kind {
+        ExprKind::Index(base, idx) => {
+            if fast.contains(&(e as *const Expr)) {
+                expr_uses_slice_non_fast(idx, target, fast)
+            } else {
+                expr_uses_slice_non_fast(base, target, fast)
+                    || expr_uses_slice_non_fast(idx, target, fast)
+            }
+        }
+        ExprKind::Var(name) => name == target,
+        ExprKind::IntLit(_)
+        | ExprKind::FloatLit(_)
+        | ExprKind::CharLit(_)
+        | ExprKind::BoolLit(_)
+        | ExprKind::TextLit(_)
+        | ExprKind::NoneLit
+        | ExprKind::Macro { .. }
+        | ExprKind::TaskValue(_)
+        | ExprKind::RegionAfter(_)
+        | ExprKind::TypeOf(_)
+        | ExprKind::Shared { .. } => false,
+        ExprKind::Spread(inner)
+        | ExprKind::Field(inner, _)
+        | ExprKind::Unary(_, inner)
+        | ExprKind::Deref(inner)
+        | ExprKind::Ref(inner)
+        | ExprKind::Own(inner)
+        | ExprKind::ChanRecv(inner)
+        | ExprKind::Doing(inner)
+        | ExprKind::Fail(inner)
+        | ExprKind::Wrap(inner)
+        | ExprKind::Widen(inner)
+        | ExprKind::Pipe(inner)
+        | ExprKind::Piped(inner)
+        | ExprKind::Try(inner)
+        | ExprKind::Kept { value: inner, .. }
+        | ExprKind::New { value: inner, .. }
+        | ExprKind::Shortcut { value: inner, .. }
+        | ExprKind::ToText { value: inner, .. }
+        | ExprKind::ToJson { value: inner, .. }
+        | ExprKind::Copy { value: inner, .. } => expr_uses_slice_non_fast(inner, target, fast),
+        ExprKind::Lookup(a, b)
+        | ExprKind::ChanSend(a, b)
+        | ExprKind::Binary(_, a, b)
+        | ExprKind::ErrPipe {
+            value: a, step: b, ..
+        }
+        | ExprKind::Repeat { value: a, count: b } => {
+            expr_uses_slice_non_fast(a, target, fast) || expr_uses_slice_non_fast(b, target, fast)
+        }
+        ExprKind::Range(a, b, step, _) => {
+            expr_uses_slice_non_fast(a, target, fast)
+                || expr_uses_slice_non_fast(b, target, fast)
+                || step
+                    .as_deref()
+                    .is_some_and(|s| expr_uses_slice_non_fast(s, target, fast))
+        }
+        ExprKind::Array(items) | ExprKind::Tuple(items) => items
+            .iter()
+            .any(|i| expr_uses_slice_non_fast(i, target, fast)),
+        ExprKind::Pairs(pairs) => pairs.iter().any(|(k, v)| {
+            expr_uses_slice_non_fast(k, target, fast) || expr_uses_slice_non_fast(v, target, fast)
+        }),
+        ExprKind::Invoke { callee, args } => {
+            expr_uses_slice_non_fast(callee, target, fast)
+                || args
+                    .iter()
+                    .any(|a| expr_uses_slice_non_fast(a, target, fast))
+        }
+        ExprKind::Call { args, .. }
+        | ExprKind::Spawn { args, .. }
+        | ExprKind::Construct { args, .. }
+        | ExprKind::Scan { args, .. }
+        | ExprKind::Join { parts: args, .. } => args
+            .iter()
+            .any(|a| expr_uses_slice_non_fast(a, target, fast)),
+        ExprKind::MapOp { map, key, .. } => {
+            expr_uses_slice_non_fast(map, target, fast)
+                || key
+                    .as_deref()
+                    .is_some_and(|k| expr_uses_slice_non_fast(k, target, fast))
+        }
+        ExprKind::StructInit { fields, .. } => fields
+            .iter()
+            .any(|f| expr_uses_slice_non_fast(&f.value, target, fast)),
+        ExprKind::MethodCall { value, args, .. } => {
+            expr_uses_slice_non_fast(value, target, fast)
+                || args
+                    .iter()
+                    .any(|a| expr_uses_slice_non_fast(a, target, fast))
+        }
+        _ => true,
+    }
+}
+
+fn bound_rebinds(names: &[Bound], target: &str) -> bool {
+    names
+        .iter()
+        .any(|b| b.leaves().iter().any(|leaf| leaf.name == target))
+}
+
+fn names_rebind(names: &Names, target: &str) -> bool {
+    if names.parts.is_empty() {
+        names.name == target
+    } else {
+        names.parts.iter().any(|part| names_rebind(part, target))
+    }
+}
+
+fn pattern_rebinds(pat: &Pattern, target: &str) -> bool {
+    match &pat.kind {
+        PatternKind::Value(names) | PatternKind::Fail(names) | PatternKind::Tuple(names) => {
+            names_rebind(names, target)
+        }
+        PatternKind::Variant { binds, .. } => binds.iter().any(|n| names_rebind(n, target)),
+        PatternKind::Typed { form, .. } => match form {
+            TypedForm::Only => false,
+            TypedForm::Named(names) | TypedForm::Value(names) => names_rebind(names, target),
+        },
+        PatternKind::None | PatternKind::Any => false,
+    }
+}
+
+fn stmts_rebind(stmts: &[Stmt], target: &str) -> bool {
+    stmts.iter().any(|stmt| match &stmt.kind {
+        StmtKind::Binding { names, .. } => bound_rebinds(names, target),
+        StmtKind::Each(name, second, _, body, finally) => {
+            name == target
+                || second.as_ref().is_some_and(|(sec, _)| sec == target)
+                || stmts_rebind(body, target)
+                || finally.as_deref().is_some_and(|f| stmts_rebind(f, target))
+        }
+        StmtKind::When(arms, else_b) => {
+            arms.iter().any(|arm| {
+                arm.cond
+                    .parts()
+                    .any(|p| p.pattern.as_ref().is_some_and(|pat| pattern_rebinds(pat, target)))
+                    || stmts_rebind(&arm.body, target)
+            }) || else_b.as_deref().is_some_and(|b| stmts_rebind(b, target))
+        }
+        StmtKind::Loop(cond, body, finally) => {
+            cond.parts()
+                .any(|p| p.pattern.as_ref().is_some_and(|pat| pattern_rebinds(pat, target)))
+                || stmts_rebind(body, target)
+                || finally.as_deref().is_some_and(|f| stmts_rebind(f, target))
+        }
+        StmtKind::Parted(parted) => {
+            stmts_rebind(&parted.start, target)
+                || parted.cond.as_ref().is_some_and(|c| {
+                    c.parts()
+                        .any(|p| p.pattern.as_ref().is_some_and(|pat| pattern_rebinds(pat, target)))
+                })
+                || stmts_rebind(&parted.step, target)
+                || stmts_rebind(&parted.body, target)
+                || parted
+                    .finally
+                    .as_deref()
+                    .is_some_and(|f| stmts_rebind(f, target))
+        }
+        StmtKind::Block(body) => stmts_rebind(body, target),
+        StmtKind::Named(_, inner) => stmts_rebind(std::slice::from_ref(inner), target),
+        StmtKind::Turns(blocks) => blocks.iter().any(|b| stmts_rebind(b, target)),
+        StmtKind::Match(_, cases) => cases
+            .iter()
+            .any(|case| pattern_rebinds(&case.pattern, target) || stmts_rebind(&case.body, target)),
+        StmtKind::Select(sel) => {
+            sel.arms.iter().any(|arm| {
+                matches!(&arm.kind, SelectArmKind::Recv { name, .. } if name == target)
+                    || stmts_rebind(&arm.body, target)
+            }) || sel.otherwise.as_deref().is_some_and(|b| stmts_rebind(b, target))
+        }
+        StmtKind::Region { names, .. } => names.iter().any(|r| r.name == target),
+        StmtKind::Event(ev) => stmts_rebind(&ev.body, target),
+        StmtKind::Expr(_)
+        | StmtKind::Assign(..)
+        | StmtKind::Step { .. }
+        | StmtKind::Break(..)
+        | StmtKind::Continue(_)
+        | StmtKind::Send(_)
+        | StmtKind::SetResults(..)
+        | StmtKind::Assert { .. } => false,
+    })
+}
+
 fn is_half_literal(e: &Expr) -> bool {
     match &e.kind {
         ExprKind::FloatLit(value) => value.to_bits() == 0.5_f64.to_bits(),
         ExprKind::Macro { value, .. } => is_half_literal(value),
+        _ => false,
+    }
+}
+
+fn is_two_literal(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::FloatLit(value) => value.to_bits() == 2.0_f64.to_bits(),
+        ExprKind::IntLit(2) => true,
+        ExprKind::Widen(inner) => is_two_literal(inner),
+        ExprKind::Macro { value, .. } => is_two_literal(value),
         _ => false,
     }
 }

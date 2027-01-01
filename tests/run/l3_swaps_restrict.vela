@@ -1,0 +1,59 @@
+; L3: cached swap place pointers (4 -> 2 bounds checks) and strictly proven
+; C11 `restrict` on fresh non-escaping local slices only.
+
+task swap_checks() -> int
+    region r
+    flex xs = new [int]([10, 20, 30, 40, 50]) at r
+    xs[0], xs[4] = xs[4], xs[0]
+    flex i = 0
+    xs[i + 1], xs[3] = xs[3], xs[i + 1]
+    xs[2], xs[2] = xs[2], xs[2]
+    <- xs[0] * 10000 + xs[1] * 1000 + xs[2] * 100 + xs[3] * 10 + xs[4]
+fi
+
+task matmul_local(n: int) -> int
+    region r
+    fixed size = n * n
+    flex a = new [float]([0.0 # size]) at r
+    flex b = new [float]([0.0 # size]) at r
+    flex c = new [float]([0.0 # size]) at r
+    each i in 0..n
+        fixed row = i * n
+        each j in 0..n
+            a[row + j] = float(i + j + 1)
+            b[row + j] = float(i * 2 + j + 1)
+        fi
+    fi
+    each i in 0..n
+        fixed row = i * n
+        each k in 0..n
+            fixed av = a[row + k]
+            fixed brow = k * n
+            each j in 0..n
+                c[row + j] += av * b[brow + j]
+            fi
+        fi
+    fi
+    flex tr = 0.0
+    each i in 0..n
+        tr += c[i * n + i]
+    fi
+    <- int(tr)
+fi
+
+; Parameters may alias (`b` and `out` passed the same slice); must NOT emit `restrict`.
+task accumulate_aliased(a: [int]@r, b: [int]@r, flex out: [int]@r, n: int)
+    each i in 0..n
+        out[i] += a[i] * b[i]
+    fi
+fi
+
+task main()
+    show(swap_checks())
+    show(matmul_local(4))
+    region r
+    flex a = new [int]([1, 2, 3, 4]) at r
+    flex b = new [int]([2, 3, 4, 5]) at r
+    accumulate_aliased(a, b, b, 4)
+    show(b[0], " ", b[1], " ", b[2], " ", b[3])
+fi
