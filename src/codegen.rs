@@ -379,6 +379,84 @@ impl Generator {
         let used = UsedTypes::collect(items);
 
         self.w = CWriter::default();
+        let selective = filtered.is_some();
+        let mut needs_safeblocks =
+            used.uses_safeblocks || !self.safe_shared.is_empty() || !self.safe_params.is_empty();
+        let mut needs_files = false;
+        let mut needs_int512 = false;
+        let mut needs_sockets = false;
+        let mut needs_text_extra = false;
+        let mut needs_sys = used.uses_sys;
+        let mut needs_time = false;
+        let mut needs_random = false;
+        let mut needs_gui = false;
+        let mut needs_sched = used.uses_sched
+            || !used.channels.is_empty()
+            || !used.commitments.is_empty()
+            || !used.maybe_commitments.is_empty();
+        for item in items {
+            match item {
+                Item::Actor(_) => needs_sched = true,
+                Item::Shape(s) if s.types.is_empty() => {
+                    if s.shared.iter().any(|m| m.safe) {
+                        needs_safeblocks = true;
+                    }
+                }
+                Item::Task(t) if t.native => {
+                    if t.name.starts_with("std/files.") {
+                        needs_files = true;
+                    } else if t.name.starts_with("std/int512.") {
+                        needs_int512 = true;
+                    } else if t.name.starts_with("std/web.") {
+                        needs_sockets = true;
+                    } else if t.name.starts_with("std/txt.") {
+                        needs_text_extra = true;
+                    } else if t.name.starts_with("std/sys.") {
+                        needs_sys = true;
+                    } else if t.name.starts_with("std/time.") {
+                        needs_time = true;
+                    } else if t.name.starts_with("std/random.") {
+                        needs_random = true;
+                    } else if t.name.starts_with("std/gui.") {
+                        needs_gui = true;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if selective {
+            self.w.line("#define VELA_RT_SELECTIVE 1");
+            if needs_safeblocks {
+                self.w.line("#define VELA_RT_NEED_SAFEBLOCKS 1");
+            }
+            if needs_files {
+                self.w.line("#define VELA_RT_NEED_FILES 1");
+            }
+            if needs_int512 {
+                self.w.line("#define VELA_RT_NEED_INT512 1");
+            }
+            if needs_sockets {
+                self.w.line("#define VELA_RT_NEED_SOCKETS 1");
+            }
+            if needs_text_extra {
+                self.w.line("#define VELA_RT_NEED_TEXT_EXTRA 1");
+            }
+            if needs_sys {
+                self.w.line("#define VELA_RT_NEED_SYS 1");
+            }
+            if needs_time {
+                self.w.line("#define VELA_RT_NEED_TIME 1");
+            }
+            if needs_random {
+                self.w.line("#define VELA_RT_NEED_RANDOM 1");
+            }
+            if needs_gui {
+                self.w.line("#define VELA_RT_NEED_GUI 1");
+            }
+            if needs_sched {
+                self.w.line("#define VELA_RT_NEED_SCHED 1");
+            }
+        }
         self.w.line("#include \"vela_rt.h\"");
         self.w.blank();
 
@@ -728,7 +806,9 @@ impl Generator {
             for t in &tests {
                 self.w.line(&format!("puts(\"{}\");", escape_c_string(&t.name)));
             }
-            self.w.line("vela__rt__sched_stop();");
+            if !selective || needs_sched {
+                self.w.line("vela__rt__sched_stop();");
+            }
             self.w.line("return 0;");
             self.w.close();
             self.w.open("if (argc >= 2 && strncmp(argv[1], \"--run=\", 6) == 0)");
@@ -777,10 +857,14 @@ impl Generator {
                     self.w.line(&format!("{}();", Self::event_fn_name(&ev)));
                 }
             }
-            self.w.line("vela__rt__sched_stop();");
+            if !selective || needs_sched {
+                self.w.line("vela__rt__sched_stop();");
+            }
             self.w.line("return test_status;");
             self.w.close();
-            self.w.line("vela__rt__sched_stop();");
+            if !selective || needs_sched {
+                self.w.line("vela__rt__sched_stop();");
+            }
             self.w.line("return 2;");
             self.w.close();
         } else if has_main {
@@ -853,7 +937,9 @@ impl Generator {
                     self.w.line(&format!("{}();", Self::event_fn_name(&ev)));
                 }
             }
-            self.w.line("vela__rt__sched_stop();");
+            if !selective || needs_sched {
+                self.w.line("vela__rt__sched_stop();");
+            }
             self.w.line("return 0;");
             self.w.close();
         }
@@ -12671,6 +12757,8 @@ struct UsedTypes {
     maybe_commitments: Vec<(Type, Type)>,
     current_err: Option<Type>,
     uses_sys: bool,
+    uses_safeblocks: bool,
+    uses_sched: bool,
     sys_flags: TypeList,
     sys_env_parsed: TypeList,
     sys_envs: TypeList,
@@ -12810,6 +12898,8 @@ impl UsedTypes {
             maybe_commitments: Vec::new(),
             current_err: None,
             uses_sys: false,
+            uses_safeblocks: false,
+            uses_sched: false,
             sys_flags: TypeList::default(),
             sys_env_parsed: TypeList::default(),
             sys_envs: TypeList::default(),
@@ -12954,6 +13044,7 @@ impl UsedTypes {
                     }
                 }
                 Item::Actor(a) => {
+                    used.uses_sched = true;
                     let msg_ty = Type::Named(format!("{}Msg", a.name), None);
                     used.channels.insert(msg_ty.clone());
                     used.add(&msg_ty);
@@ -13058,6 +13149,7 @@ impl UsedTypes {
                 }
             }
             Type::Safe(inner) => {
+                self.uses_safeblocks = true;
                 self.add(inner);
                 if !self.compounds.contains(ty) {
                     self.compounds.insert(ty.clone());
@@ -13076,6 +13168,7 @@ impl UsedTypes {
                 self.compounds.insert(ty.clone());
             }
             Type::Chan(inner) => {
+                self.uses_sched = true;
                 let payload = match inner.as_ref() {
                     Type::Own(p) => p.as_ref(),
                     other => other,
@@ -13085,6 +13178,7 @@ impl UsedTypes {
                 note(&mut self.channels, payload);
             }
             Type::Commitment(inner) => {
+                self.uses_sched = true;
                 let payload = match inner.as_ref() {
                     Type::Own(p) => p.as_ref(),
                     other => other,
@@ -13230,8 +13324,15 @@ impl UsedTypes {
                 StmtKind::Send(values) | StmtKind::SetResults(_, values) => {
                     values.iter().for_each(|value| self.expr(value))
                 }
-                StmtKind::Region { .. } => {}
+                StmtKind::Region { names } => {
+                    if names.iter().any(|decl| decl.safe) {
+                        self.uses_safeblocks = true;
+                    }
+                }
                 StmtKind::Binding { names, safe, init, .. } => {
+                    if *safe {
+                        self.uses_safeblocks = true;
+                    }
                     names.iter().for_each(|bound| {
                         self.bound(bound);
                         if *safe
@@ -13292,6 +13393,7 @@ impl UsedTypes {
                     cases.iter().for_each(|case| self.block(&case.body));
                 }
                 StmtKind::Select(sel) => {
+                    self.uses_sched = true;
                     for arm in &sel.arms {
                         match &arm.kind {
                             SelectArmKind::Recv { chan, .. } | SelectArmKind::RecvNone { chan } => {
@@ -13366,8 +13468,13 @@ impl UsedTypes {
             | ExprKind::RegionAfter(_)
             | ExprKind::Shared { .. }
             | ExprKind::TypeOf(_) => {}
-            ExprKind::Spread(inner) | ExprKind::ChanRecv(inner) => self.expr(inner),
+            ExprKind::Spread(inner) => self.expr(inner),
+            ExprKind::ChanRecv(inner) => {
+                self.uses_sched = true;
+                self.expr(inner);
+            }
             ExprKind::Doing(inner) => {
+                self.uses_sched = true;
                 fn note_regional(used: &mut UsedTypes, ty: Option<&Type>) {
                     if let Some(ty) = ty
                         && !matches!(ty, Type::Task(_) | Type::Closure(_) | Type::Region)
@@ -13803,6 +13910,7 @@ impl UsedTypes {
                 args.iter().for_each(|arg| self.expr(arg));
             }
             ExprKind::Spawn { actor, args, .. } => {
+                self.uses_sched = true;
                 let msg_ty = Type::Named(format!("{}Msg", actor), None);
                 self.channels.insert(msg_ty.clone());
                 self.add(&msg_ty);
@@ -13811,6 +13919,7 @@ impl UsedTypes {
                 }
             }
             ExprKind::SafeBlock(sb) => {
+                self.uses_safeblocks = true;
                 if let Some(ty) = &e.ty {
                     self.add(ty);
                 }
