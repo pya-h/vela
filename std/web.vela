@@ -671,7 +671,7 @@ shape RouteEntry
     pattern: text = ""
     handler: maybe (Request@r, @r) -> Response@r ~ WebError@r = none
     ws_handler: maybe (WebSocket, Request@r, @r) -> nothing = none
-    rpc_server: maybe RpcServer = none
+    rpc_slot: int = -1
     rpc_ws: bool = false
     folder: text = ""
     prefix: text = ""
@@ -680,6 +680,8 @@ fi
 shape Router
     count: int = 0
     routes: [RouteEntry#128] = [RouteEntry {}#128]
+    rpc_count: int = 0
+    rpc_servers: [RpcServer#16] = [RpcServer {}#16]
     error_handler: maybe (WebError@r, Request@r, @r) -> Response@r = none
 
     shared new() -> Router
@@ -736,16 +738,22 @@ shape Router
     fi
 
     alters rpc(pattern: text, srv: RpcServer) -> Router@this
-        when .count < 128
-            .routes[.count] = RouteEntry { method_code: 2, pattern: pattern, rpc_server: srv }
+        when .count < 128 and .rpc_count < 16
+            fixed slot = .rpc_count
+            .rpc_servers[slot] = srv
+            .rpc_count++
+            .routes[.count] = RouteEntry { method_code: 2, pattern: pattern, rpc_slot: slot }
             .count++
         fi
         <- .this
     fi
 
     alters ws_rpc(pattern: text, srv: RpcServer) -> Router@this
-        when .count < 128
-            .routes[.count] = RouteEntry { method_code: 1, pattern: pattern, rpc_server: srv, rpc_ws: true }
+        when .count < 128 and .rpc_count < 16
+            fixed slot = .rpc_count
+            .rpc_servers[slot] = srv
+            .rpc_count++
+            .routes[.count] = RouteEntry { method_code: 1, pattern: pattern, rpc_slot: slot, rpc_ws: true }
             .count++
         fi
         <- .this
@@ -762,7 +770,8 @@ shape Router
                 when entry.method_code == 0 or entry.method_code == method_code(req.method)
                     when entry.folder != ""
                         <- serve_file_request(entry.folder, entry.prefix, req, r)
-                    else when entry.rpc_server is {srv}
+                    else when entry.rpc_slot >= 0 and entry.rpc_slot < .rpc_count
+                        fixed srv = .rpc_servers[entry.rpc_slot]
                         when entry.rpc_ws
                             fixed ws = req.upgrade_websocket(r)!
                             srv.handle_ws(ws, req, r)
@@ -808,6 +817,8 @@ fi
 shape DefaultRouter
     shared flex count: int = 0
     shared flex routes: [RouteEntry#128] = [RouteEntry {}#128]
+    shared flex rpc_count: int = 0
+    shared flex rpc_servers: [RpcServer#16] = [RpcServer {}#16]
     shared flex error_handler: maybe (WebError@r, Request@r, @r) -> Response@r = none
 
     shared on_error(handler: (WebError@r, Request@r, @r) -> Response@r)
@@ -834,6 +845,7 @@ shape DefaultRouter
 
     shared clear()
         DefaultRouter.count = 0
+        DefaultRouter.rpc_count = 0
         DefaultRouter.error_handler = none
     fi
 
@@ -848,7 +860,8 @@ shape DefaultRouter
                 when entry.method_code == 0 or entry.method_code == method_code(req.method)
                     when entry.folder != ""
                         <- serve_file_request(entry.folder, entry.prefix, req, r)
-                    else when entry.rpc_server is {srv}
+                    else when entry.rpc_slot >= 0 and entry.rpc_slot < DefaultRouter.rpc_count
+                        fixed srv = DefaultRouter.rpc_servers[entry.rpc_slot]
                         when entry.rpc_ws
                             fixed ws = req.upgrade_websocket(r)!
                             srv.handle_ws(ws, req, r)
@@ -898,15 +911,21 @@ shape DefaultRouter
     fi
 
     shared rpc(pattern: text, srv: RpcServer)
-        when DefaultRouter.count < 128
-            DefaultRouter.routes[DefaultRouter.count] = RouteEntry { method_code: 2, pattern: pattern, rpc_server: srv }
+        when DefaultRouter.count < 128 and DefaultRouter.rpc_count < 16
+            fixed slot = DefaultRouter.rpc_count
+            DefaultRouter.rpc_servers[slot] = srv
+            DefaultRouter.rpc_count++
+            DefaultRouter.routes[DefaultRouter.count] = RouteEntry { method_code: 2, pattern: pattern, rpc_slot: slot }
             DefaultRouter.count++
         fi
     fi
 
     shared ws_rpc(pattern: text, srv: RpcServer)
-        when DefaultRouter.count < 128
-            DefaultRouter.routes[DefaultRouter.count] = RouteEntry { method_code: 1, pattern: pattern, rpc_server: srv, rpc_ws: true }
+        when DefaultRouter.count < 128 and DefaultRouter.rpc_count < 16
+            fixed slot = DefaultRouter.rpc_count
+            DefaultRouter.rpc_servers[slot] = srv
+            DefaultRouter.rpc_count++
+            DefaultRouter.routes[DefaultRouter.count] = RouteEntry { method_code: 1, pattern: pattern, rpc_slot: slot, rpc_ws: true }
             DefaultRouter.count++
         fi
     fi

@@ -760,40 +760,11 @@ impl Generator {
             }
             if let Some(Item::GlobalRegion(g)) = items.iter().find(|i| matches!(i, Item::GlobalRegion(_))) {
                 for stmt in &g.stmts {
-                    if let StmtKind::Binding { names, safe, init, .. } = &stmt.kind {
-                        let values = self.gen_value_list(names.len(), init, stmt.span)?;
-                        for (bound, value) in names.iter().zip(values) {
-                            if *safe {
-                                self.w.line(&format!(
-                                    "vela__rt__safelock_init(&{}.lock);",
-                                    c_ident(&bound.name)
-                                ));
-                                self.w
-                                    .line(&format!("{}.value = {};", c_ident(&bound.name), value));
-                            } else {
-                                self.w.line(&format!("{} = {};", c_ident(&bound.name), value));
-                            }
-                        }
-                    }
+                    self.gen_global_binding_init(stmt)?;
                 }
             }
             for (name, member) in &shared {
-                let Some(value) = &member.field.default else {
-                    return Err(Error::internal_at(
-                        member.field.span,
-                        "a shared field without its first value",
-                    ));
-                };
-                self.place = member.start.clone();
-                let value = self.gen_expr(value)?;
-                self.place = None;
-                if member.safe {
-                    self.w
-                        .line(&format!("vela__rt__safelock_init(&{}.lock);", name));
-                    self.w.line(&format!("{}.value = {};", name, value));
-                } else {
-                    self.w.line(&format!("{} = {};", name, value));
-                }
+                self.gen_shared_member_init(name, member)?;
             }
             for item in items {
                 if let Item::Task(t) = item
@@ -884,40 +855,11 @@ impl Generator {
             }
             if let Some(Item::GlobalRegion(g)) = items.iter().find(|i| matches!(i, Item::GlobalRegion(_))) {
                 for stmt in &g.stmts {
-                    if let StmtKind::Binding { names, safe, init, .. } = &stmt.kind {
-                        let values = self.gen_value_list(names.len(), init, stmt.span)?;
-                        for (bound, value) in names.iter().zip(values) {
-                            if *safe {
-                                self.w.line(&format!(
-                                    "vela__rt__safelock_init(&{}.lock);",
-                                    c_ident(&bound.name)
-                                ));
-                                self.w
-                                    .line(&format!("{}.value = {};", c_ident(&bound.name), value));
-                            } else {
-                                self.w.line(&format!("{} = {};", c_ident(&bound.name), value));
-                            }
-                        }
-                    }
+                    self.gen_global_binding_init(stmt)?;
                 }
             }
             for (name, member) in &shared {
-                let Some(value) = &member.field.default else {
-                    return Err(Error::internal_at(
-                        member.field.span,
-                        "a shared field without its first value",
-                    ));
-                };
-                self.place = member.start.clone();
-                let value = self.gen_expr(value)?;
-                self.place = None;
-                if member.safe {
-                    self.w
-                        .line(&format!("vela__rt__safelock_init(&{}.lock);", name));
-                    self.w.line(&format!("{}.value = {};", name, value));
-                } else {
-                    self.w.line(&format!("{} = {};", name, value));
-                }
+                self.gen_shared_member_init(name, member)?;
             }
             for item in items {
                 if let Item::Task(t) = item
@@ -945,6 +887,97 @@ impl Generator {
         }
 
         Ok(std::mem::take(&mut self.w.out))
+    }
+
+    fn gen_repeat_fill_inplace(&mut self, dest: &str, ty: &Type, item: &Expr) -> Result<bool> {
+        let Type::Array(elem, count) = ty else {
+            return Ok(false);
+        };
+        if matches!(elem.as_ref(), Type::Safe(_)) {
+            return Ok(false);
+        }
+        let val = self.gen_expr(item)?;
+        let val_tmp = self.fresh_temp("fill");
+        self.w
+            .line(&format!("{} {} = {};", c_type(elem), val_tmp, val));
+        self.w.open(&format!(
+            "for (int64_t vela__fi = 0; vela__fi < INT64_C({}); vela__fi++)",
+            count
+        ));
+        self.w.line(&format!("{}.items[vela__fi] = {};", dest, val_tmp));
+        self.w.close();
+        Ok(true)
+    }
+
+    fn gen_global_binding_init(&mut self, stmt: &Stmt) -> Result<()> {
+        let StmtKind::Binding { names, safe, init, .. } = &stmt.kind else {
+            return Ok(());
+        };
+        if let ([bound], [init_expr]) = (names.as_slice(), init.as_slice())
+            && let ExprKind::Repeat { value: item, .. } = &init_expr.kind
+            && let Some(ty) = init_expr.ty.as_ref()
+            && !matches!(ty, Type::Array(elem, _) if matches!(elem.as_ref(), Type::Safe(_)))
+            && matches!(ty, Type::Array(_, _))
+        {
+            let name = c_ident(&bound.name);
+            let dest = if *safe {
+                self.w.line(&format!("vela__rt__safelock_init(&{}.lock);", name));
+                format!("{}.value", name)
+            } else {
+                name
+            };
+            self.gen_repeat_fill_inplace(&dest, ty, item)?;
+            return Ok(());
+        }
+        let values = self.gen_value_list(names.len(), init, stmt.span)?;
+        for (bound, value) in names.iter().zip(values) {
+            if *safe {
+                self.w.line(&format!(
+                    "vela__rt__safelock_init(&{}.lock);",
+                    c_ident(&bound.name)
+                ));
+                self.w
+                    .line(&format!("{}.value = {};", c_ident(&bound.name), value));
+            } else {
+                self.w.line(&format!("{} = {};", c_ident(&bound.name), value));
+            }
+        }
+        Ok(())
+    }
+
+    fn gen_shared_member_init(&mut self, name: &str, member: &SharedField) -> Result<()> {
+        let Some(value_expr) = &member.field.default else {
+            return Err(Error::internal_at(
+                member.field.span,
+                "a shared field without its first value",
+            ));
+        };
+        self.place = member.start.clone();
+        if let ExprKind::Repeat { value: item, .. } = &value_expr.kind
+            && let Some(ty) = value_expr.ty.as_ref()
+            && !matches!(ty, Type::Array(elem, _) if matches!(elem.as_ref(), Type::Safe(_)))
+            && matches!(ty, Type::Array(_, _))
+        {
+            let dest = if member.safe {
+                self.w.line(&format!("vela__rt__safelock_init(&{}.lock);", name));
+                format!("{}.value", name)
+            } else {
+                name.to_string()
+            };
+            self.gen_repeat_fill_inplace(&dest, ty, item)?;
+            self.place = None;
+            return Ok(());
+        }
+        let value = self.gen_expr(value_expr)?;
+        self.place = None;
+        if member.safe {
+            self.w
+                .line(&format!("vela__rt__safelock_init(&{}.lock);", name));
+            self.w.line(&format!("{}.value = {};", name, value));
+        } else {
+            self.w.line(&format!("{} = {};", name, value));
+        }
+        Ok(())
     }
 
     fn hidden_of_type(&self, task: &TaskType) -> Vec<bool> {
@@ -2659,7 +2692,7 @@ impl Generator {
             }
             let ctype = c_type(array);
             self.w.open(&format!(
-                "static {0} {1}({2} value)",
+                "VELA__RT__MAYBE_UNUSED static {0} {1}({2} value)",
                 ctype,
                 item_helper("fill", array),
                 c_type(items)
@@ -5842,6 +5875,29 @@ impl Generator {
                         }
                         _ => {}
                     }
+                    return Ok(());
+                }
+                if !*safe
+                    && let ([bound], [init_expr]) = (names.as_slice(), init.as_slice())
+                    && bound.parts.is_empty()
+                    && bound.name != DISCARD
+                    && let Some(ty @ Type::Array(elem, count)) = bound.ty.as_ref()
+                    && !matches!(elem.as_ref(), Type::Safe(_))
+                    && let ExprKind::Repeat { value: item, .. } = &init_expr.kind
+                {
+                    let val = self.gen_expr(item)?;
+                    let val_tmp = self.fresh_temp("fill");
+                    let cname = c_ident(&bound.name);
+                    self.w
+                        .line(&format!("{} {} = {};", c_type(elem), val_tmp, val));
+                    self.w.line(&format!("{} {};", c_type(ty), cname));
+                    self.w.open(&format!(
+                        "for (int64_t vela__fi = 0; vela__fi < INT64_C({}); vela__fi++)",
+                        count
+                    ));
+                    self.w
+                        .line(&format!("{}.items[vela__fi] = {};", cname, val_tmp));
+                    self.w.close();
                     return Ok(());
                 }
                 let values = self.gen_value_list(names.len(), init, stmt.span)?;
