@@ -1009,7 +1009,7 @@ entities.remove(player)                              <span class="comment">; bum
         <strong>Vela's C runtime already uses this exact pattern!</strong>
         You don't have to look far to see generational pools working in production inside Vela:
         <ul>
-          <li><strong><code>File</code> handles</strong> (<code>vela__rt__file_slot</code> in <code>runtime/vela_rt.h</code>) pack a 32-bit slot index and 32-bit generation counter so reused or region-closed file handles cleanly report <code>NotOpen</code>.</li>
+          <li><strong><code>File</code> handles</strong> (<code>vela__rt__file_slot</code> in <code>runtime/vela_rt.h</code>) use the same paged (<code>4096 &times; 256</code>) lock-free table with atomic packed 31-bit generation (<code>1..0x7fffffff</code>), <code>DESTROYING</code> handoff bit, 32-bit atomic pin counts, and <code>_Thread_local</code> status (Wave 2 <code>T3</code>) so reused or region-closed file handles cleanly report <code>NotOpen</code>.</li>
           <li><strong><code>Chan[T]</code> handles</strong> (<code>vela__rt__chan_slot</code> in <code>runtime/vela_rt.h</code>) pack a slot index and atomic 32-bit generation counter (plus pin counts during teardown) so copied handles across threads never race with channel destruction and never need atomic refcounts.</li>
         </ul>
       </div>

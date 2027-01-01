@@ -958,7 +958,7 @@ add 'Player.alive' to its alters list: 'alters(.shield, .alive)'</code></pre>
               Shared/auto/listened drop hooks run at scope exit; see <a href="#drop">open copy/slice cases</a>.</td></tr>
             <tr><td><code>on change</code></td><td>any field of a value changes</td><td><span class="badge b-user">Implemented</span>
               Fires per field assignment on watched fields (or <code>shared on change</code> for any <code>shared flex</code> field).</td></tr>
-            <tr><td><code>shared onchange</code></td><td>any <code>shared flex</code> field of the shape changes</td><td><span class="badge b-user">Author</span>
+            <tr><td><code>shared event ... on change</code></td><td>any <code>shared flex</code> field of the shape changes</td><td><span class="badge b-user">Implemented</span>
               The shared version of <code>onchange</code>.</td></tr>
           </tbody>
         </table>
@@ -1237,7 +1237,7 @@ record.paused       <span class="comment">; true or false</span></code></pre>
         </div>
         <div class="card">
           <h4>Events only in debug builds</h4>
-          <p><code>debug event trace on call save</code> could exist in a debug build and disappear entirely from a
+          <p><code>debug event trace before save</code> could exist in a debug build and disappear entirely from a
             release build. That gives logging and profiling hooks that cost nothing when shipped.</p>
         </div>
         <div class="card">

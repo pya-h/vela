@@ -708,8 +708,9 @@
         <div class="mini-card">
           <h4>1. M:N Worker Thread Pool</h4>
           <p>
-            On first actor dispatch, <code>runtime/vela_rt.h</code> lazily creates a pool of detached POSIX threads
-            (<code>pthread_create</code>) sized to the machine's online cores (up to 31, defaulting to 4).
+            On first actor or <code>rush</code> dispatch, <code>runtime/vela_rt.h</code> initializes a lazy pool of detached POSIX threads
+            (<code>pthread_create</code>) capped at online cores (up to 32, defaulting to 4) and spawns workers <em>on demand</em>
+            (<code>W7</code>) with a bounded <code>extra_helpers</code> overflow pool (up to 128) and pooled <code>sched_task</code> nodes (<code>C5</code>, cap 256).
             When <code>main()</code> exits, generated C calls <code>vela__rt__sched_stop()</code> to stop workers cleanly.
           </p>
         </div>
@@ -828,7 +829,7 @@
         </p>
         <ul>
           <li><strong>Preventing dangling pointers across threads:</strong> In Vela, a region lives on the stack of the block that opened it and frees all of its allocations at <code>fi</code>. Because an actor or receiving thread can easily outlive the sender's block, allowing <code>@r</code> pointers across threads would cause use-after-free bugs as soon as the sender leaves scope.</li>
-          <li><strong>True $O(1)$ region transfer requires linear region ownership:</strong> To safely hand off a whole arena without copying, the compiler must track the <code>region</code> handle itself as linearly moved (<code>own r</code>) and prove that no leftover pointers into <code>@r</code> remain readable in the sender. Deferring <code>Chan[own region]</code> keeps memory safety airtight until linear region moves are built.</li>
+          <li><strong>True <em>O(1)</em> region transfer requires linear region ownership:</strong> To safely hand off a whole arena without copying, the compiler must track the <code>region</code> handle itself as linearly moved (<code>own r</code>) and prove that no leftover pointers into <code>@r</code> remain readable in the sender. Deferring <code>Chan[own region]</code> keeps memory safety airtight until linear region moves are built.</li>
         </ul>
       </div>
 
@@ -920,7 +921,7 @@
       </table>
 
       <div class="note">
-        <strong>Channel Runtime Status (C1 + C2):</strong> Channel handle lookup now runs through a lock-free pinned slot table (<code>C1</code>), and channel waits use an atomic ring buffer with adaptive bounded spin before a Linux <code>futex</code> wait (portable pthread condvar fallback) (<code>C2</code>). See <a href="benchmarks.html#improvements">Benchmarks Track A</a> for details; user-space M:N fibers (<code>C3</code>) and direct <code>sudog</code> stack handoff (<code>C4</code>) remain future work.
+        <strong>Channel Runtime Status (C1 + C2 + C5 + W7):</strong> Channel handle lookup runs through a lock-free pinned slot table (<code>C1</code>), waits use an atomic ring buffer with adaptive bounded spin before a Linux <code>futex</code> wait (portable pthread condvar fallback) (<code>C2</code>), hot atomics are separated by 64-byte spacer arrays with pooled <code>sched_task</code> nodes (<code>C5</code>), and workers scale lazily on demand (<code>W7</code>). Token Ring hits <strong>28.5 ms</strong> (<code>1.6 MB</code> RSS, <strong>8.85x faster than C pthreads</strong>); user-space M:N fibers (<code>C3</code>) and direct <code>sudog</code> stack handoff (<code>C4</code>) remain deferred in <a href="benchmarks.html#improvements">Benchmarks Track A</a>.
       </div>
 
       <div class="note">

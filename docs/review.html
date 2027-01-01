@@ -830,8 +830,7 @@
       <div class="entry">
         <h3>The checker and the C writer have grown past one file <span class="badge b-warn">watch</span></h3>
         <p>
-          <code>src/check.rs</code> is about eleven thousand lines and <code>src/codegen.rs</code> about five
-          thousand; the parser is near four thousand, and the lexer and AST near one and two thousand, which reads well. The pipeline
+          <code>src/check.rs</code> is ~31,800 lines and <code>src/codegen.rs</code> ~18,000 lines; the parser is ~6,900, AST ~2,900, and lexer ~1,200 (as of v0.1.5). The pipeline
           (lexer &rarr; parser &rarr; checker &rarr; C) is the right shape; the passes themselves could now be split
           the way the checker already splits its <em>work</em> (headers, statements, expressions, regions,
           generics, monomorphization), as private modules behind the same public functions. Nothing about the
