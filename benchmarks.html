@@ -1894,12 +1894,12 @@ double* vela__place__23 = &amp;(*vela__at__slice__float(
 
     <!-- 4. OPTIMIZATION CATALOG -->
     <section id="improvements">
-      <h2><span class="sec-num">4</span>Engineering Optimization Catalog (Concurrency, Web, Loops &amp; Memory)</h2>
+      <h2><span class="sec-num">4</span>Engineering Optimization Catalog (7 Tracks, 34 Improvements)</h2>
       <p>
-        Twenty targeted improvements across Vela's C runtime, <code>std/web</code>, SafeBlocks, and compiler codegen. Every card preserves Vela's region isolation and safety checks without unsafe global toggles.
+        Thirty-four targeted improvements across seven tracks covering Vela's C runtime, <code>std/web</code>, <code>std/json</code>, SafeBlocks, compiler codegen, and C backend emission (14 shipped in the Jan 1 baseline; 20 open). Every card preserves Vela's region isolation and safety checks without unsafe global toggles.
       </p>
 
-      <h3>Track A: Concurrency &amp; Channels (C1+C2 Implemented; C3/C4 Remaining)</h3>
+      <h3>Track A: Concurrency &amp; Channels (C1+C2 Implemented; C3&ndash;C5 Remaining)</h3>
       <div class="imp-grid cols-2">
         <div class="imp-card">
           <div>
@@ -1936,10 +1936,19 @@ double* vela__place__23 = &amp;(*vela__at__slice__float(
           </div>
           <div class="imp-meta"><span>Est. Impact: <strong>+20%&ndash;25%</strong> throughput</span><span>Ideal for unbuffered / cap=1 ping-pong</span></div>
         </div>
+
+        <div class="imp-card">
+          <div>
+            <div class="imp-top"><span class="imp-id">C5</span><span class="badge-tag tag-win">Runtime &bull; Low Risk</span></div>
+            <div class="imp-name">Pool Scheduler Task Nodes &amp; Align Channel Hot Cache Lines</div>
+            <p class="imp-desc"><strong>How &amp; Why:</strong> <code>vela__rt__sched_submit</code> (<code>runtime/vela_rt.h:7884</code>) currently calls <code>malloc</code>/<code>free</code> under <code>global_sched_pool.lock</code> on every <code>rush</code> spawn and idle-actor wakeup, and <code>vela__rt__chan</code> (<code>runtime/vela_rt.h:7916</code>) packs <code>enqueue_pos</code>, <code>dequeue_pos</code>, <code>gate</code>, <code>data_epoch</code>, and <code>space_epoch</code> into a single cache line. Add an intrusive freelist for task nodes and pad hot atomic fields to 64 B cache lines.<br><strong>Consequences:</strong> stays 100% inside the thin 1:1 pthread model; tradeoff is +128&ndash;256 B per channel struct.</p>
+          </div>
+          <div class="imp-meta"><span>Est. Impact: <strong>~5%&ndash;15%</strong> MPMC / spawn</span><span>Zero scheduler rewrite risk</span></div>
+        </div>
       </div>
 
-      <h3>Track B: Web Servers &amp; <code>std/web</code> (W1&ndash;W3 Implemented &amp; Measured)</h3>
-      <div class="imp-grid cols-3">
+      <h3>Track B: Web Servers &amp; <code>std/web</code> (W1&ndash;W3 Implemented; W4&ndash;W5 Remaining)</h3>
+      <div class="imp-grid cols-2">
         <div class="imp-card">
           <div>
             <div class="imp-top"><span class="imp-id">W1</span><span class="badge-tag tag-win">Implemented &bull; Measured</span></div>
@@ -1966,9 +1975,27 @@ double* vela__place__23 = &amp;(*vela__at__slice__float(
           </div>
           <div class="imp-meta"><span>Status: <strong>Implemented &amp; measured</strong></span><span>Beats Rust (70.5k) &amp; Zig (70.2k)</span></div>
         </div>
+
+        <div class="imp-card">
+          <div>
+            <div class="imp-top"><span class="imp-id">W4</span><span class="badge-tag tag-win">std/web &bull; High ROI</span></div>
+            <div class="imp-name">Zero-Map HTTP Request/Response Fast Path &amp; Stack Header Formatter</div>
+            <p class="imp-desc"><strong>How &amp; Why:</strong> Every request in <code>std/web.vela</code> allocates fresh <code>new [text: text]() at r</code> maps for <code>req.headers</code>, <code>req.params</code>, and <code>Response.json</code>/<code>text</code> headers (each triggering 5&ndash;6 <code>malloc</code>/<code>free</code> calls via <code>M3</code>), plus <code>snprintf</code> for <code>Content-Length</code> and hash lookups in <code>put_response</code>. Make <code>params</code> and single-header responses lazy/inline with a stack header formatter.<br><strong>Consequences:</strong> explains most of the <code>89.5k</code> vs C <code>111.7k</code> / Rust <code>110.1k</code> / Zig <code>105.3k</code> gap; pair after <code>M5</code> to measure cleanly without breaking public <code>req.headers</code> / <code>resp.headers</code> APIs.</p>
+          </div>
+          <div class="imp-meta"><span>Est. Impact: <strong>~105&ndash;120k req/s</strong> (+18%&ndash;35%)</span><span>Closes close-mode gap to C/Rust/Zig</span></div>
+        </div>
+
+        <div class="imp-card">
+          <div>
+            <div class="imp-top"><span class="imp-id">W5</span><span class="badge-tag tag-info">std/web &bull; C10K Scaling</span></div>
+            <div class="imp-name">O(ready) Event Loop Dispatch &amp; Timer Wheel in <code>event_loop_tick_dyn</code></div>
+            <p class="imp-desc"><strong>How &amp; Why:</strong> Runtime <code>epoll</code> already fills <code>ready_indices</code> in <em>O(ready)</em> (<code>runtime/vela_rt.h:4844</code>), yet <code>event_loop_tick_dyn</code> (<code>std/web.vela:1347</code>) still linearly scans <code>0..conns.len</code> twice per tick (timeout sweep + readiness checks &mdash; 20,000 checks/tick at C10K). Expose <code>native_poll_ready_count()</code> / <code>native_poll_ready_at(i)</code> plus a coarse timer wheel.<br><strong>Consequences:</strong> zero change on <code>serve_concurrent</code> (<code>07_web_server</code>), but unlocks true end-to-end <em>O(ready)</em> scaling in <code>Server.serve()</code>.</p>
+          </div>
+          <div class="imp-meta"><span>Est. Impact: <strong>5&times;&ndash;50&times; less CPU</strong> at C10K</span><span>For <code>Server.serve()</code> idle connections</span></div>
+        </div>
       </div>
 
-      <h3>Track C: Compiler Loop Codegen &amp; Math (Fixing N-Body, Matmul &amp; Sieve)</h3>
+      <h3>Track C: Compiler Loop Codegen &amp; Math (L1&ndash;L2 Implemented; L3&ndash;L5 Remaining)</h3>
       <div class="imp-grid cols-2">
         <div class="imp-card">
           <div>
@@ -1992,22 +2019,31 @@ double* vela__place__23 = &amp;(*vela__at__slice__float(
           <div>
             <div class="imp-top"><span class="imp-id">L3</span><span class="badge-tag tag-win">Codegen &bull; Quick Win</span></div>
             <div class="imp-name">Cached Place Updates, Non-Aliasing Pointers &amp; Cold Traps</div>
-            <p class="imp-desc"><strong>How &amp; Why:</strong> Hoist/cache the base address for repeated compound updates (including shape fields such as <code>b[i].vx</code>) so index and overflow checks happen once; mark trap branches cold with <code>__builtin_expect(..., 0)</code>; emit <code>__restrict</code> only when disjointness is proven (fresh non-escaping slices or region-disjoint buffers).<br><strong>Consequences:</strong> unconditional <code>__restrict</code> would be UB for overlapping views or aliased slices. Prefer proof-based annotations or compiler loop versioning; otherwise GCC's runtime alias checks still trade a small guard for vectorization.</p>
+            <p class="imp-desc"><strong>How &amp; Why:</strong> Hoist/cache the base address for repeated compound updates (e.g. <code>b[i].vx -= ...</code> from 2&rarr;1 checks) and tuple swaps (<code>--emit-c qsort.vela</code> shows <code>items[i], items[j] = items[j], items[i]</code> emits <strong>4</strong> <code>vela__at__slice__int</code> calls instead of 2); mark trap branches cold with <code>__builtin_expect(..., 0)</code>; emit <code>__restrict</code> only when disjointness is proven (fresh non-escaping slices or region-disjoint buffers).<br><strong>Consequences:</strong> unconditional <code>__restrict</code> would be UB for overlapping views or aliased slices. Prefer proof-based annotations or compiler loop versioning.</p>
           </div>
-          <div class="imp-meta"><span>Est. Impact: <strong>+10%&ndash;25%</strong> N-Body/Matmul</span><span>Enables register/FMA unrolling without weakening checks</span></div>
+          <div class="imp-meta"><span>Est. Impact: <strong>+5%&ndash;15%</strong> Matmul/N-Body/Qsort</span><span>Enables register/FMA unrolling without weakening checks</span></div>
         </div>
 
         <div class="imp-card">
           <div>
             <div class="imp-top"><span class="imp-id">L4</span><span class="badge-tag tag-info">Compiler &bull; Medium</span></div>
             <div class="imp-name">While-Loop Induction Proofs, Strength Reduction &amp; Reduction Vectorization</div>
-            <p class="imp-desc"><strong>How &amp; Why:</strong> Extend range/overflow analysis to <code>loop</code> conditions and stepped updates such as Sieve's <code>p * p &lt; limit</code> and <code>multiple += p</code>: prove the iteration range and overflow bound once, replace repeated checked arithmetic with pointer/index walks, and let the final count loop vectorize.<br><strong>Consequences:</strong> while-loop proofs are harder than affine <code>each</code> loops and edge cases like <code>p * p</code> overflow must remain checked via a guarded version. Local prototype gains were modest and noisy, so this is lower priority than L1&ndash;L3.</p>
+            <p class="imp-desc"><strong>How &amp; Why:</strong> Extend range/overflow analysis to <code>loop</code> conditions and stepped updates such as Sieve's <code>p * p &lt; limit</code> / <code>multiple += p</code>, Quicksort's <code>loop j &lt; high</code>, and Mandelbrot's <code>while (iter &lt; 50)</code> (which still emits checked <code>vela__rt__add(iter, 1)</code> per pixel iteration): prove the iteration range and overflow bound once, replace repeated checked arithmetic with pointer/index walks, and keep checked fallbacks.<br><strong>Consequences:</strong> while-loop proofs are harder than affine <code>each</code> loops and edge cases like <code>p * p</code> overflow must remain guarded.</p>
           </div>
-          <div class="imp-meta"><span>Est. Impact: 125.6 ms &rarr; ~98&ndash;108 ms</span><span>Closes gap to C/Rust/Zig</span></div>
+          <div class="imp-meta"><span>Est. Impact: Sieve <strong>137 &rarr; ~108&ndash;118 ms</strong></span><span>Also helps Quicksort &amp; Mandelbrot</span></div>
+        </div>
+
+        <div class="imp-card">
+          <div>
+            <div class="imp-top"><span class="imp-id">L5</span><span class="badge-tag tag-win">Codegen &bull; High ROI</span></div>
+            <div class="imp-name">Static Constant-Bounds Elision (<code>flex&amp;</code> <code>[T#N]</code>), Extended <code>each</code> &amp; <code>x ** 2.0</code></div>
+            <p class="imp-desc"><strong>How &amp; Why:</strong> <code>--emit-c nbody.vela</code> shows <code>advance(flex&amp; b: [Body#5], dt)</code> emits <strong>24</strong> <code>vela__rt__index(..., 5)</code> calls per pair because <code>L2b</code> skips <code>self.pointers</code> (<code>flex&amp;</code> params) and <code>(i + 1)..5</code> start expressions. Static interval bounds on fixed arrays <code>[T#N]</code> eliminate all 24 checks with zero runtime guard. Also covers inclusive <code>..=</code>, <code>j - k</code>, and exact IEEE 754 <code>x ** 2.0 &rarr; vela__rt__sq(x)</code>.<br><strong>Consequences:</strong> zero soundness risk when interval endpoints are statically bounded; <code>x ** 2.0</code> uses a single-eval inline helper (10&ndash;30&times; faster in scientific code).</p>
+          </div>
+          <div class="imp-meta"><span>Est. Impact: N-Body <strong>172 &rarr; ~150&ndash;158 ms</strong></span><span>Matches C (155.8 ms) with 0 runtime guards</span></div>
         </div>
       </div>
 
-      <h3>Track D: Memory, Regions &amp; Hash Maps (M1&ndash;M4 Implemented &amp; Measured)</h3>
+      <h3>Track D: Memory, Regions &amp; Hash Maps (M1&ndash;M4 Implemented; M5&ndash;M6 Remaining)</h3>
       <div class="imp-grid cols-2">
         <div class="imp-card">
           <div>
@@ -2043,6 +2079,24 @@ double* vela__place__23 = &amp;(*vela__at__slice__float(
             <p class="imp-desc"><strong>What Shipped:</strong> Matches pure <code>m[k] = ... m[#k] { default } ...</code> patterns in <code>StmtKind::Assign</code> and lowers them to a single hash + <code>map_slot</code> probe, updating <code>m-&gt;values[idx]</code> in place on hit and calling <code>map_insert_new</code> with the precomputed hash on miss.</p>
           </div>
           <div class="imp-meta"><span>Speed: <strong>78.4 &rarr; 65.9 ms (#4 &rarr; #1)</strong></span><span>Eliminates 5M duplicate hash/probe passes</span></div>
+        </div>
+
+        <div class="imp-card">
+          <div>
+            <div class="imp-top"><span class="imp-id">M5</span><span class="badge-tag tag-win">Runtime &bull; High ROI</span></div>
+            <div class="imp-name">Single-Block / Small-Map Allocation (Cut 5&ndash;6 <code>malloc</code>s &rarr; 1)</div>
+            <p class="imp-desc"><strong>How &amp; Why:</strong> After <code>M3</code>, each non-global map makes 5&ndash;6 separate <code>malloc</code>/<code>free</code> calls via <code>vela__rt__map_alloc</code> (<code>runtime/vela_rt.h:2097</code>) for <code>keys</code>, <code>values</code>, <code>alive</code>, <code>ctrl</code>, <code>slots</code>, plus <code>hashes</code>. Pack backing arrays into one aligned heap block (or keep tiny &le;7-key maps inside the owning region until growth).<br><strong>Consequences:</strong> huge win for short-lived maps in <code>std/web</code> and <code>std/json</code>; minimal effect on <code>06_hashmap</code> (1 large map).</p>
+          </div>
+          <div class="imp-meta"><span>Est. Impact: <strong>+5%&ndash;15%</strong> HTTP/JSON</span><span>Do before <code>W4</code> to measure cleanly</span></div>
+        </div>
+
+        <div class="imp-card">
+          <div>
+            <div class="imp-top"><span class="imp-id">M6</span><span class="badge-tag tag-info">Runtime &bull; Long-Lived RSS</span></div>
+            <div class="imp-name">Reclaimable Large-Slice Growth Buffers</div>
+            <p class="imp-desc"><strong>How &amp; Why:</strong> In <code>vela__rt__items_insert</code> (<code>runtime/vela_rt.h:2255</code>), whenever other allocations sit at the region chunk tip, slice <code>add()</code> allocates a fresh 2&times; buffer in the region and retains all superseded buffers (~2&times; peak memory) until region exit &mdash; the same retention pattern <code>M3</code> solved for maps.<br><strong>Consequences:</strong> prevents RSS blowup in long-lived regions interleaving slice appends with text/node allocations; zero change on <code>02_binary_trees</code> or <code>04_quicksort</code>.</p>
+          </div>
+          <div class="imp-meta"><span>Est. Impact: <strong>~50% less RSS</strong> on growing slices</span><span>Real-world memory safety win</span></div>
         </div>
       </div>
 
@@ -2091,6 +2145,84 @@ double* vela__place__23 = &amp;(*vela__at__slice__float(
             <p class="imp-desc"><strong>How &amp; Why:</strong> Blindly padding every <code>safe</code> value to 64 B would bloat <code>Safe&lt;int&gt;</code> from 16 B to 64 B and hurt L1D density on lightly-contended arrays like <code>10_safeblock</code> (256 accounts, 4 threads). An opt-in padding or lock-striping attribute would isolate false sharing only for small sets of intensely-written hot locks.<br><strong>Consequences:</strong> deferred until profiling shows a false-sharing bottleneck on a real high-contention workload; requires careful memory-footprint documentation.</p>
           </div>
           <div class="imp-meta"><span>Est. Impact: <strong>Workload-dependent</strong></span><span>Avoids global 4&times;&ndash;8&times; struct bloat</span></div>
+        </div>
+      </div>
+
+      <h3>Track F: Build Speed, Binary Size &amp; C Backend Emission (B1&ndash;B4 Open)</h3>
+      <div class="imp-grid cols-2">
+        <div class="imp-card">
+          <div>
+            <div class="imp-top"><span class="imp-id">B1</span><span class="badge-tag tag-win">Codegen &bull; Huge ROI</span></div>
+            <div class="imp-name"><code>static</code> Task Linkage + Reachability Dead-Code Elimination</div>
+            <p class="imp-desc"><strong>How &amp; Why:</strong> <code>--emit-c benchmarks/07_web_server/web.vela</code> emits <strong>8,124 lines of C</strong> from a 16-line server (unused <code>std/files</code>, <code>std/json</code>, and <code>std/web</code> RPC/Router/Client/WS) with external linkage, driving <code>3.105 s</code> compile time (41&times; C's <code>75.3 ms</code>, slower than Rust LTO <code>1.843 s</code>) and a <code>246.4 KB</code> binary. Mark generated Vela tasks <code>static</code> and tree-shake from <code>main</code> / <code>#test</code> / active event hooks.<br><strong>Consequences:</strong> unlocks GCC cross-function IPA/inlining (+3%&ndash;10% runtime on stdlib-heavy code) with zero language changes.</p>
+          </div>
+          <div class="imp-meta"><span>Est. Impact: Web compile <strong>3.1 s &rarr; ~0.4&ndash;0.8 s</strong></span><span>Binary <strong>246 &rarr; ~50&ndash;90 KB</strong> (3&ndash;4&times; smaller)</span></div>
+        </div>
+
+        <div class="imp-card">
+          <div>
+            <div class="imp-top"><span class="imp-id">B2</span><span class="badge-tag tag-win">Runtime &bull; Build Speed</span></div>
+            <div class="imp-name">Feature-Gated Modular <code>runtime/vela_rt.h</code> (<code>VELA_RT_NEED_*</code>)</div>
+            <p class="imp-desc"><strong>How &amp; Why:</strong> Every Vela compile currently parses all <strong>9,260 lines / 508 functions</strong> of <code>runtime/vela_rt.h</code> plus 19 system headers (sockets, <code>epoll</code>, <code>dlfcn</code>, <code>futex</code>), making even 78-line <code>01_mandelbrot</code> take <code>131 ms</code> (vs C <code>46.5 ms</code>). Gate subsystems (<code>SOCKETS</code>, <code>CHANNELS</code>, <code>SAFEBLOCKS</code>, <code>FILES</code>, <code>GUI</code>, <code>SCHED</code>) via defines emitted after <code>B1</code> reachability.<br><strong>Consequences:</strong> must verify all feature-flag combinations under strict ISO C11 and cross-compilation.</p>
+          </div>
+          <div class="imp-meta"><span>Est. Impact: Small builds <strong>-35%&ndash;55%</strong></span><span>Matches C compile-time responsiveness</span></div>
+        </div>
+
+        <div class="imp-card">
+          <div>
+            <div class="imp-top"><span class="imp-id">B3</span><span class="badge-tag tag-win">Runtime &bull; Zero-Risk First</span></div>
+            <div class="imp-name">Cold-Path Trap Annotations (<code>noinline, cold</code> + <code>UNLIKELY</code>) &amp; Outlined <code>map_remake</code></div>
+            <p class="imp-desc"><strong>How &amp; Why:</strong> <code>runtime/vela_rt.h</code> currently has <strong>0</strong> <code>__builtin_expect</code>, <code>cold</code>, or <code>noinline</code> annotations. Every trap helper (<code>int_trap</code>, <code>index</code>, <code>empty_trap</code>, <code>no_key</code>, <code>out_of_memory</code>, <code>safeblock_trap</code>) is <code>static inline</code>, and <code>map_remake</code> is inlined at every map site (<code>06_hashmap</code> compile time: <code>380 ms</code>). Add portable GCC/Clang branch/cold macros and outline <code>map_remake</code>.<br><strong>Consequences:</strong> zero semantic change; improves I-cache locality and branch prediction across all checked-loop workloads.</p>
+          </div>
+          <div class="imp-meta"><span>Est. Impact: <strong>+2%&ndash;8%</strong> checked loops</span><span>Map compile <strong>380 &rarr; ~180&ndash;220 ms</strong></span></div>
+        </div>
+
+        <div class="imp-card">
+          <div>
+            <div class="imp-top"><span class="imp-id">B4</span><span class="badge-tag tag-info">Driver &bull; Low Priority</span></div>
+            <div class="imp-name">Linker Section GC &amp; Precompiled Runtime Object</div>
+            <p class="imp-desc"><strong>How &amp; Why:</strong> <code>src/driver.rs:582</code> invokes <code>cc -std=c11 -O2</code> without <code>-ffunction-sections -fdata-sections -Wl,--gc-sections</code> and recompiles runtime code on every build. Caching a precompiled runtime object and enabling dead-section GC removes residual dead code.<br><strong>Consequences:</strong> platform-specific linker flags (GNU ld vs Mach-O <code>-dead_strip</code>); modest benefit once <code>B1</code> + <code>B2</code> land.</p>
+          </div>
+          <div class="imp-meta"><span>Est. Impact: <strong>Minor</strong> after B1+B2</span><span>Small polish for very large apps</span></div>
+        </div>
+      </div>
+
+      <h3>Track G: Text, JSON, Serialization &amp; File I/O Runtime (T1&ndash;T4 Open)</h3>
+      <div class="imp-grid cols-2">
+        <div class="imp-card">
+          <div>
+            <div class="imp-top"><span class="imp-id">T1</span><span class="badge-tag tag-win">Runtime &bull; Tiny &amp; Safe</span></div>
+            <div class="imp-name">Fast Integer-to-Text Formatting (Replace <code>snprintf("%lld")</code>)</div>
+            <p class="imp-desc"><strong>How &amp; Why:</strong> <code>vela__rt__int_str</code>, <code>uint_str</code>, <code>int_view</code>, and <code>uint_view</code> (<code>runtime/vela_rt.h:2362&ndash;2399</code>) all call locale-aware <code>snprintf("%lld")</code> on every <code>"{n}"</code>, <code>str(n)</code>, HTTP <code>Content-Length</code>, and JSON integer. Replace with a ~30-line base-10 digit loop (handling <code>INT64_MIN</code> cleanly).<br><strong>Consequences:</strong> exact identical ASCII output, zero locale overhead, zero risk.</p>
+          </div>
+          <div class="imp-meta"><span>Est. Impact: <strong>5&times;&ndash;10&times; faster</strong> int formatting</span><span>Helps HTTP, JSON &amp; string interpolation</span></div>
+        </div>
+
+        <div class="imp-card">
+          <div>
+            <div class="imp-top"><span class="imp-id">T2</span><span class="badge-tag tag-win">std/json + RT &bull; Massive Real-World</span></div>
+            <div class="imp-name">Fix JSON <em>O(N&sup2;)</em> Stringify, Redundant <code>val.copy()</code> &amp; Direct Writer</div>
+            <p class="imp-desc"><strong>How &amp; Why:</strong> Three verified bugs in <code>std/json.vela</code> &amp; <code>runtime/vela_rt.h</code>: (1) <code>out = "{out}{stringify(item, r)}" at r</code> (<code>std/json.vela:540&ndash;558</code>) defeats <code>vela__rt__join</code>'s <code>at_tip</code> check because <code>stringify</code> allocates after <code>out</code>, causing <strong><em>O(N&sup2;)</em></strong> time/memory; (2) <code>props[key] = val.copy() at r</code> (<code>std/json.vela:455</code>) deep-copies values already in region <code>r</code> (<em>O(D&middot;N)</em>); (3) <code>vela__rt__built</code> (<code>runtime/vela_rt.h:2534</code>) does heap <code>realloc</code> &rarr; region <code>memcpy</code> &rarr; <code>free</code>, and <code>json_float_view</code> loops <code>snprintf</code>+<code>strtod</code> up to 4&times; per float.<br><strong>Consequences:</strong> huge real-world JSON win without affecting existing batch benchmarks.</p>
+          </div>
+          <div class="imp-meta"><span>Est. Impact: <strong>10&times;&ndash;100&times; faster</strong> large JSON</span><span>Eliminates quadratic stringify &amp; copy</span></div>
+        </div>
+
+        <div class="imp-card">
+          <div>
+            <div class="imp-top"><span class="imp-id">T3</span><span class="badge-tag tag-lag">Runtime &bull; Bug Fix + Speed</span></div>
+            <div class="imp-name">Thread-Safe Paged <em>O(1)</em> File Table &amp; Drop Global <code>fflush(stdout)</code></div>
+            <p class="imp-desc"><strong>How &amp; Why:</strong> <code>vela__rt__files()</code> (<code>runtime/vela_rt.h:3073&ndash;3210</code>) uses an unsynchronized global <code>static vela__rt__file_table</code> (data race under concurrent <code>rush</code> file I/O + shared global <code>status</code>), an <em>O(N)</em> linear free-slot scan, and calls <code>fflush(stdout)</code> on every read/write in <code>vela__rt__files_ready</code>. Reuse the <code>C1</code>/<code>W2</code> paged lock-free pinned table with <code>_Thread_local</code> status.<br><strong>Consequences:</strong> fixes a real concurrent soundness bug and eliminates syscall flushes on every file op.</p>
+          </div>
+          <div class="imp-meta"><span>Est. Impact: <strong>Fixes data race</strong> + faster I/O</span><span>Reuses proven C1/W2 table pattern</span></div>
+        </div>
+
+        <div class="imp-card">
+          <div>
+            <div class="imp-top"><span class="imp-id">T4</span><span class="badge-tag tag-info">Runtime &bull; Optional Polish</span></div>
+            <div class="imp-name">SWAR / Table-Driven Fast String Escaping &amp; Scanning</div>
+            <p class="imp-desc"><strong>How &amp; Why:</strong> <code>vela__rt__put_quoted</code>, <code>vela__rt__put_json_text</code> (<code>runtime/vela_rt.h:2470&ndash;2570</code>), and <code>std/json.vela:114</code> (<code>parse_string</code>) scan strings one byte at a time through switch branches. Use an 8-byte SWAR / 256-byte lookup table fast-scan to copy plain runs via <code>memcpy</code>.<br><strong>Consequences:</strong> clean portable C11; best paired after <code>T2</code>.</p>
+          </div>
+          <div class="imp-meta"><span>Est. Impact: <strong>2&times;&ndash;4&times; faster</strong> long string scan</span><span>Helps JSON, logging &amp; text formatting</span></div>
         </div>
       </div>
     </section>
@@ -2180,22 +2312,21 @@ double* vela__place__23 = &amp;(*vela__at__slice__float(
           </ul>
         </div>
         <div class="phase-card">
-          <div class="phase-num">Phase 2 &bull; Done (Maps &amp; Locks) / Loops Next</div>
-          <h4>Maps, Locks &amp; Channels Done; L3/L4 Open</h4>
+          <div class="phase-num">Phase 2 &bull; Shipped Core / Next Waves</div>
+          <h4>Build Speed, JSON Safety &amp; Remaining Loops</h4>
           <ul>
-            <li>Lock-free atomic channel table (<code>C1</code>) &amp; Vyukov ring + adaptive spin/futex (<code>C2</code>) &mdash; <strong>done</strong> (<strong>31.0 ms</strong>, 7.46x C)</li>
-            <li>SafeBlock fast paths, 8-byte futex rwlock, &amp; LIFO TLS stack (<code>S1&ndash;S3</code>) &mdash; <strong>done</strong> (<strong>6.2 ms</strong>, #1 outright)</li>
-            <li>SoA SWAR map, growth reclamation, update fusion, &amp; TLS chunk cache (<code>M1&ndash;M4</code>) &mdash; <strong>done</strong> (<strong>65.9 ms / 5.9 MB</strong>, #1 speed &amp; RSS)</li>
-            <li><strong>Remaining:</strong> while-loop proofs (<code>L4</code>) &amp; cached place updates/proven <code>__restrict</code> (<code>L3</code>) for Sieve/Quicksort/Matmul.</li>
+            <li>Core runtime shipped: <code>C1&ndash;C2</code> (<strong>31.0 ms</strong>), <code>S1&ndash;S3</code> (<strong>6.2 ms, #1</strong>), and <code>M1&ndash;M4</code> (<strong>65.9 ms / 5.9 MB, #1</strong>)</li>
+            <li><strong>Wave 1&ndash;2 (next):</strong> cold traps &amp; <code>map_remake</code> (<code>B3</code>), <code>static</code> DCE (<code>B1</code>), gated <code>vela_rt.h</code> (<code>B2</code>), fast ints (<code>T1</code>), thread-safe file table (<code>T3</code>), &amp; <code>std/json</code> fixes (<code>T2</code>)</li>
+            <li><strong>Wave 3:</strong> static <code>[T#N]</code> bounds (<code>L5</code>), cached places/<code>__restrict</code> (<code>L3</code>), while-loop proofs (<code>L4</code>), single-block maps (<code>M5</code>), &amp; zero-map HTTP (<code>W4</code>).</li>
           </ul>
         </div>
         <div class="phase-card">
           <div class="phase-num">Phase 3 &bull; Architectural Milestone</div>
-          <h4>Full M:N Fibers &amp; io_uring Reactor</h4>
+          <h4>C10K Polish, M:N Fibers &amp; Deferred Tracks</h4>
           <ul>
-            <li>Work-stealing user-space fibers + direct <code>sudog</code> handoff (<code>C3</code>, <code>C4</code>)</li>
-            <li>Thread-local <code>epoll</code> + dynamic loop done (<code>W2</code>); fiber integration &amp; optional <code>io_uring</code> remain</li>
-            <li><strong>Target:</strong> Go-tier oversubscribed channels (~15 ms), C10K idle keep-alive across N cores, and tiny 14&ndash;238 KB binaries.</li>
+            <li>Optional polish: <em>O(ready)</em> event loop + timer wheel (<code>W5</code>), pooled <code>sched_task</code> &amp; cache-aligned channels (<code>C5</code>), SWAR escaping (<code>T4</code>), reclaimable slices (<code>M6</code>), linker GC (<code>B4</code>)</li>
+            <li>Strategic rewrite: work-stealing user-space fibers + <code>sudog</code> handoff (<code>C3</code>, <code>C4</code>), <code>W2</code> fiber reactor &amp; optional <code>io_uring</code></li>
+            <li><strong>Target:</strong> Go-tier oversubscribed channels (~15 ms), C10K idle keep-alive across N cores, and tiny 14&ndash;90 KB binaries.</li>
           </ul>
         </div>
       </div>
@@ -2620,33 +2751,40 @@ double* vela__place__23 = &amp;(*vela__at__slice__float(
     const OPTS = [
       { id: 'L1', done: true, group: 'Track C: Compiler & Loops (L1–L2 Done)', name: 'L1: Lower ** 0.5 to hardware sqrt()', sub: 'Included in Jan 1 baseline (N-Body: 708.2 → 171.8 ms)' },
       { id: 'L2', done: true, group: 'Track C: Compiler & Loops (L1–L2 Done)', name: 'L2: Loop-Header Bounds & Overflow Hoisting', sub: 'Included in Jan 1 baseline (Matmul: 688.5 → 180.8 ms)' },
-      { id: 'L3', group: 'Track C: Compiler & Loops (L1–L2 Done)', name: 'L3: Cached Place Updates & Proven Non-Aliasing', sub: 'Single-check compound updates, cold traps, and restricted only when proven' },
-      { id: 'L4', group: 'Track C: Compiler & Loops (L1–L2 Done)', name: 'L4: While-Loop Proofs & Reduction Vectorization', sub: 'Induction/overflow checks for Sieve/Quicksort hot loops' },
+      { id: 'L5', group: 'Track C: Compiler & Loops (L1–L2 Done)', name: 'L5: Static [T#N] Bounds Elision & Extended each', sub: 'Removes 24 checks/pair in N-Body advance(); adds ..=, j-k, x**2.0' },
+      { id: 'L3', group: 'Track C: Compiler & Loops (L1–L2 Done)', name: 'L3: Cached Place Updates & Proven Non-Aliasing', sub: 'Single-check compound updates, 4→2 swaps, and proven __restrict' },
+      { id: 'L4', group: 'Track C: Compiler & Loops (L1–L2 Done)', name: 'L4: While-Loop Proofs & Reduction Vectorization', sub: 'Induction/overflow checks for Sieve, Quicksort & Mandelbrot' },
 
       { id: 'C1', done: true, group: 'Track A: Concurrency & Channels (C1–C2 Done)', name: 'C1: Lock-Free Channel Handle Table', sub: 'Included in Jan 1 baseline (no global chan_table.lock)' },
       { id: 'C2', done: true, group: 'Track A: Concurrency & Channels (C1–C2 Done)', name: 'C2: Atomic Ring Buffer + Adaptive Spin / Futex', sub: 'Included in Jan 1 baseline (Token Ring: 539.0 → 31.0 ms)' },
+      { id: 'C5', group: 'Track A: Concurrency & Channels (C1–C2 Done)', name: 'C5: Pooled sched_task & Cache-Aligned Channels', sub: 'Removes malloc/free per spawn & pads hot channel atomics (1:1 safe)' },
       { id: 'C3', group: 'Track A: Concurrency & Channels (C1–C2 Done)', name: 'C3: True M:N User-Space Fibers + Work-Stealing', sub: '20ns user-space fiber swaps for Go-tier oversubscription' },
       { id: 'C4', group: 'Track A: Concurrency & Channels (C1–C2 Done)', name: 'C4: Direct sudog Stack Handoff & LIFO Slot', sub: 'Writes straight to waiting fiber slot on cap=1/unbuffered channels' },
 
       { id: 'W1', done: true, group: 'Track B: Web Servers & std/web (W1–W3 Done)', name: 'W1: SO_REUSEPORT Per-Worker Listeners', sub: 'Included in Jan 1 baseline (Web: 35.9k → 89.5k req/s)' },
       { id: 'W2', done: true, group: 'Track B: Web Servers & std/web (W1–W3 Done)', name: 'W2: Thread-Local epoll / Dynamic Event Loop', sub: 'Included in Jan 1 baseline (io_uring & fiber integration deferred)' },
       { id: 'W3', done: true, group: 'Track B: Web Servers & std/web (W1–W3 Done)', name: 'W3: Zero-Copy Scan, Keep-Alive & sendmsg()', sub: 'Included in Jan 1 baseline (RFC 9112 §6.3 checks included)' },
+      { id: 'W4', group: 'Track B: Web Servers & std/web (W1–W3 Done)', name: 'W4: Zero-Map HTTP Fast Path & Stack Header Format', sub: 'Lazy req.params/headers & stack Content-Length formatting' },
 
       { id: 'M1', done: true, group: 'Track D: Memory & Hash Maps (M1–M4 Done)', name: 'M1: Order-Preserving SoA Control-Byte Map', sub: 'Included in Jan 1 baseline (06_hashmap: 78.4 → 65.9 ms, #1)' },
       { id: 'M2', done: true, group: 'Track D: Memory & Hash Maps (M1–M4 Done)', name: 'M2: TLS Ordinary Region Chunk Freelist', sub: 'Included in Jan 1 baseline (4 KB–128 KB, max 448 KB/thread)' },
       { id: 'M3', done: true, group: 'Track D: Memory & Hash Maps (M1–M4 Done)', name: 'M3: Reclaim Old Map Growth Tables', sub: 'Included in Jan 1 baseline (RSS: 15.9 → 5.9 MB, -62.9%)' },
       { id: 'M4', done: true, group: 'Track D: Memory & Hash Maps (M1–M4 Done)', name: 'M4: Fuse Same-Key Map Read-Modify-Write', sub: 'Included in Jan 1 baseline (single hash/probe update path)' },
+      { id: 'M5', group: 'Track D: Memory & Hash Maps (M1–M4 Done)', name: 'M5: Single-Block / Small-Map Allocation', sub: 'Cuts 5–6 malloc/free calls per map → 1 (helps HTTP/JSON)' },
 
       { id: 'S1', done: true, group: 'Track E: SafeBlocks & Locking (S1–S3 Done)', name: 'S1: Specialized Single/Dual-Lock SafeBlock Fast Path', sub: 'Included in Jan 1 baseline (SafeBlocks: 34.4 → 6.2 ms, #1)' },
       { id: 'S2', done: true, group: 'Track E: SafeBlocks & Locking (S1–S3 Done)', name: 'S2: Compact 8-Byte Atomic + Linux Futex RwLock', sub: 'Included in Jan 1 baseline (64 B → 8 B; beats Rust/Zig/C/Go)' },
-      { id: 'S3', done: true, group: 'Track E: SafeBlocks & Locking (S1–S3 Done)', name: 'S3: LIFO Held-Lock Stack & Single TLS Lookup', sub: 'Included in Jan 1 baseline (3→1 TLS lookups, O(1) LIFO pop)' }
+      { id: 'S3', done: true, group: 'Track E: SafeBlocks & Locking (S1–S3 Done)', name: 'S3: LIFO Held-Lock Stack & Single TLS Lookup', sub: 'Included in Jan 1 baseline (3→1 TLS lookups, O(1) LIFO pop)' },
+
+      { id: 'B3', group: 'Track F: Build & C Backend (B1–B4 Open)', name: 'B3: Cold Traps, UNLIKELY & Outlined map_remake', sub: 'Portable branch hints, I-cache layout & faster map builds' },
+      { id: 'B1', group: 'Track F: Build & C Backend (B1–B4 Open)', name: 'B1: static Linkage & Reachability DCE', sub: '8,124 → ~1,500 lines C; 4–7× faster web builds & GCC IPA' }
     ];
 
     const PRESETS = [
       { label: 'Current Baseline (Jan 1)', ids: [] },
-      { label: '+ Loops (L3–L4)', ids: ['L3','L4'] },
-      { label: '+ M:N Fibers (C3–C4)', ids: ['C3','C4'] },
-      { label: '+ Full Ideal (C3–C4, L3–L4)', ids: ['C3','C4','L3','L4'] }
+      { label: '+ Safe Quick Wins (B1, B3, L5, M5)', ids: ['B1','B3','L5','M5'] },
+      { label: '+ Loops & Web (B1, B3, L3–L5, M5, W4)', ids: ['B1','B3','L3','L4','L5','M5','W4'] },
+      { label: '+ Full Ideal (All Pending)', ids: ['B1','B3','L3','L4','L5','M5','W4','C5','C3','C4'] }
     ];
 
     const BENCH_MODEL = [
@@ -2655,8 +2793,10 @@ double* vela__place__23 = &amp;(*vela__at__slice__float(
         peers: [{ label: 'C', val: 164.5, color: '#3b82f6' }, { label: 'Zig', val: 175.4, color: '#eab308' }, { label: 'Rust', val: 175.7, color: '#f97316' }, { label: 'Go', val: 182.3, color: '#06b6d4' }],
         calc: on => {
           let t = 176.3;
-          if (on('L3')) t *= 0.96;
-          return t;
+          if (on('B3')) t *= 0.98;
+          if (on('L4')) t *= 0.96;
+          if (on('L3')) t *= 0.98;
+          return Math.max(162.0, t);
         }
       },
       {
@@ -2669,6 +2809,7 @@ double* vela__place__23 = &amp;(*vela__at__slice__float(
         peers: [{ label: 'Go', val: 16.0, color: '#06b6d4' }, { label: 'Zig', val: 213.0, color: '#eab308' }, { label: 'Rust (mpsc)', val: 226.0, color: '#f97316' }, { label: 'C (pthread)', val: 231.4, color: '#3b82f6' }],
         calc: on => {
           let t = 31.0;
+          if (on('C5')) t *= 0.95;
           if (on('C3')) t *= 0.62;
           if (on('C4')) t *= 0.80;
           return Math.max(15.0, t);
@@ -2679,9 +2820,11 @@ double* vela__place__23 = &amp;(*vela__at__slice__float(
         peers: [{ label: 'Rust', val: 142.0, color: '#f97316' }, { label: 'Zig', val: 144.5, color: '#eab308' }, { label: 'C', val: 158.7, color: '#3b82f6' }, { label: 'Go', val: 170.9, color: '#06b6d4' }],
         calc: on => {
           let t = 166.6;
-          if (on('L4')) t *= 0.90;
-          if (on('L3')) t *= 0.95;
-          return Math.max(140.0, t);
+          if (on('B3')) t *= 0.97;
+          if (on('B1')) t *= 0.98;
+          if (on('L4')) t *= 0.91;
+          if (on('L3')) t *= 0.94;
+          return Math.max(138.0, t);
         }
       },
       {
@@ -2689,6 +2832,7 @@ double* vela__place__23 = &amp;(*vela__at__slice__float(
         peers: [{ label: 'Zig', val: 107.7, color: '#eab308' }, { label: 'Rust', val: 110.3, color: '#f97316' }, { label: 'C', val: 117.8, color: '#3b82f6' }, { label: 'Go', val: 122.3, color: '#06b6d4' }],
         calc: on => {
           let t = 137.4;
+          if (on('B3')) t *= 0.97;
           if (on('L4')) t *= 0.84;
           return Math.max(105.0, t);
         }
@@ -2696,15 +2840,23 @@ double* vela__place__23 = &amp;(*vela__at__slice__float(
       {
         id: '06_hashmap', title: '06 Hash Map (5M Ops)', unit: 'ms', higher: false, base: 65.9,
         peers: [{ label: 'Zig', val: 66.9, color: '#eab308' }, { label: 'C', val: 70.7, color: '#3b82f6' }, { label: 'Rust', val: 76.2, color: '#f97316' }, { label: 'Go', val: 89.2, color: '#06b6d4' }],
-        calc: () => 65.9
+        calc: on => {
+          let t = 65.9;
+          if (on('M5')) t *= 0.99;
+          if (on('B3')) t *= 0.99;
+          return Math.max(63.0, t);
+        }
       },
       {
         id: '07_web_server', title: '07 HTTP Web Server', unit: 'req/s', higher: true, base: 89520,
         peers: [{ label: 'C', val: 111708, color: '#3b82f6' }, { label: 'Rust', val: 110074, color: '#f97316' }, { label: 'Zig', val: 105270, color: '#eab308' }, { label: 'Go', val: 51322, color: '#06b6d4' }],
         calc: on => {
           let rps = 89520;
-          if (on('C3')) rps *= 1.15;
-          return Math.round(rps);
+          if (on('B1')) rps *= 1.05;
+          if (on('M5')) rps *= 1.04;
+          if (on('W4')) rps *= 1.18;
+          if (on('C3')) rps *= 1.08;
+          return Math.min(125000, Math.round(rps));
         }
       },
       {
@@ -2712,8 +2864,10 @@ double* vela__place__23 = &amp;(*vela__at__slice__float(
         peers: [{ label: 'Rust', val: 142.2, color: '#f97316' }, { label: 'Zig', val: 146.3, color: '#eab308' }, { label: 'C', val: 155.8, color: '#3b82f6' }, { label: 'Go', val: 279.3, color: '#06b6d4' }],
         calc: on => {
           let t = 171.8;
-          if (on('L3')) t *= 0.93;
-          return Math.max(140.0, t);
+          if (on('B3')) t *= 0.98;
+          if (on('L5')) t *= 0.90;
+          if (on('L3')) t *= 0.96;
+          return Math.max(142.0, t);
         }
       },
       {
@@ -2721,6 +2875,7 @@ double* vela__place__23 = &amp;(*vela__at__slice__float(
         peers: [{ label: 'C', val: 162.6, color: '#3b82f6' }, { label: 'Rust', val: 177.0, color: '#f97316' }, { label: 'Zig', val: 254.7, color: '#eab308' }, { label: 'Go', val: 527.9, color: '#06b6d4' }],
         calc: on => {
           let t = 180.8;
+          if (on('B3')) t *= 0.99;
           if (on('L3')) t *= 0.91;
           return Math.max(158.0, t);
         }
@@ -2730,8 +2885,9 @@ double* vela__place__23 = &amp;(*vela__at__slice__float(
         peers: [{ label: 'Rust', val: 6.5, color: '#f97316' }, { label: 'Zig', val: 9.2, color: '#eab308' }, { label: 'C', val: 9.3, color: '#3b82f6' }, { label: 'Go', val: 10.9, color: '#06b6d4' }],
         calc: on => {
           let t = 6.2;
-          if (on('L4')) t *= 0.94;
-          if (on('L3')) t *= 0.96;
+          if (on('B3')) t *= 0.98;
+          if (on('L4')) t *= 0.95;
+          if (on('L3')) t *= 0.97;
           return Math.max(5.5, t);
         }
       }
