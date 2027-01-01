@@ -4205,7 +4205,7 @@ impl Generator {
                     .w
                     .line(&format!("return {};", self.own_str_call(owner, "r")?)),
                 _ => {
-                    self.w.line("vela__rt__writer w = VELA__RT__BUILDER;");
+                    self.w.line("vela__rt__writer w = VELA__RT__BUILDER_IN(r);");
                     match ty {
                         Type::Ptr(..) => self.w.line("vela__rt__put_address(&w, v);"),
                         Type::Task(_) | Type::Closure(_) => self.w.line(&format!(
@@ -4465,7 +4465,7 @@ impl Generator {
                     .w
                     .line(&format!("return {};", self.own_json_call(owner, "r")?)),
                 _ => {
-                    self.w.line("vela__rt__writer w = VELA__RT__BUILDER;");
+                    self.w.line("vela__rt__writer w = VELA__RT__BUILDER_IN(r);");
                     self.w.line(&format!("{}(&w, v);", json_write_helper(ty)));
                     self.w.line("return vela__rt__built(&w, r);");
                 }

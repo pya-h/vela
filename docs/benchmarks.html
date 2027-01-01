@@ -2700,6 +2700,447 @@ double* vela__place__23 = &amp;(*vela__at__slice__float(
           '<strong>W7 (Wave 1):</strong> Lazy scheduler worker scaling dropped Peak RSS from <code>1.8 → 1.6 MB</code> (tying C) and compile time from <code>439.4 → 411.7 ms</code>.'
         ],
         note: 'Jan 2 Wave 1 capture (load 1.01, EPP performance): Vela ties Rust for #1 at 6.2 ms (±49.4 µs), beating C (8.9 ms), Zig (9.0 ms), and Go (10.8 ms).'
+      },
+      'rss:03_concurrency': {
+        title: '03 Token Ring — Peak RSS (W7)',
+        badge: 'W7 Shipped',
+        partial: false,
+        shortTag: 'Δ W7',
+        oldDate: 'Jan 1',
+        newDate: 'Jan 2',
+        oldLabel: '1.8 MB',
+        newLabel: '1.6 MB',
+        delta: '-11.1% RSS (ties C)',
+        normDelta: '1.13x C → 1.00x C (#1 tied w/ C)',
+        oldSub: 'Jan 1 • Eager 20-thread pool',
+        newSub: 'Jan 2 Wave 1 • Lazy worker scaling • Ties C',
+        rows: [
+          ['Peak RSS (VmHWM)', '1.8 MB', '1.6 MB (#1 tied)', '-0.2 MB (-11.1%)'],
+          ['vs C pthreads', '1.13x C (1.6 MB)', 'Tied 1.6 MB', 'Matches C footprint'],
+          ['vs Rust / Go / Zig', '1.8 vs 2.2–2.7 MB', '1.6 vs 2.2–2.8 MB', '27–43% smaller'],
+          ['Speed / Compile', '31.0 ms / 383.1 ms', '31.1 ms / 356.9 ms', '-6.8% build time']
+        ],
+        reasons: [
+          '<strong>W7 — Lazy Scheduler Worker Pool Scaling:</strong> Replaced eager startup of <code>min(nprocs, 32)</code> OS threads on first <code>rush</code> with on-demand spawning in <code>sched_submit()</code>. The token ring only needs 4 worker threads instead of spinning up 20 idle pthread stacks.'
+        ],
+        note: 'Jan 2 Wave 1 capture (load 1.01, EPP performance): Vela ties C at 1.6 MB RSS while running 8.11x faster than C pthreads.'
+      },
+      'rss:06_hashmap': {
+        title: '06 Hash Map — Peak RSS (M1–M4)',
+        badge: 'M1–M4 Shipped',
+        partial: false,
+        shortTag: 'Δ M1–M4',
+        oldDate: 'Dec 31',
+        newDate: 'Jan 2',
+        oldLabel: '15.9 MB',
+        newLabel: '5.9 MB',
+        delta: '-62.9% RSS (#1 lowest)',
+        normDelta: '0.82x C → 0.31x C (3.27x < C)',
+        oldSub: 'Dec 31 (pre-Track D) • 78.4 ms',
+        newSub: 'Jan 2 Wave 1 • 63.9 ms • #1 speed & #1 RSS',
+        rows: [
+          ['Peak RSS (VmHWM)', '15.9 MB', '5.9 MB (#1 lowest)', '-10.0 MB (-62.9%)'],
+          ['vs C', '1.22x slower / 15.9 MB', '3.27x smaller (C 19.3 MB)', 'Lowest RSS of all 5'],
+          ['vs Zig / Rust / Go', '15.9 vs 8.1–8.7 MB', '5.9 vs 8.1–8.7 MB', '27–32% smaller'],
+          ['Binary / Compile', '26.2 KB / 380.0 ms (Jan 1)', '18.2 KB / 211.3 ms', '-30.5% bin / -44.4% build']
+        ],
+        reasons: [
+          '<strong>M1 — Compact Order-Preserving SoA + 8-Byte SWAR:</strong> Replaced bloated <code>alive</code> + bucket metadata with packed <code>ctrl[]</code> bytes at 7/8 load.',
+          '<strong>M3 — Reclaimable Non-Global Map Tables:</strong> Freed superseded backing tables on growth and region exit instead of stranding dead hash buffers in the region arena until task return.'
+        ],
+        note: 'Jan 2 Wave 1 capture (load 1.01, EPP performance): Vela holds #1 outright in both speed (63.9 ms) and Peak RSS (5.9 MB).'
+      },
+      'rss:07_web_server': {
+        title: '07 Web Server — Peak RSS (W6 + W7 + B1)',
+        badge: 'W6 + W7 + B1',
+        partial: false,
+        shortTag: 'Δ W6+W7',
+        oldDate: 'Jan 1',
+        newDate: 'Jan 2',
+        oldLabel: '3.3 MB',
+        newLabel: '2.0 MB',
+        delta: '-39.4% RSS (< Rust/Zig)',
+        normDelta: '1.94x C → 1.18x C (beats Rust 2.3 & Zig 3.0)',
+        oldSub: 'Jan 1 • 21 OS threads • 538 KB stack temp',
+        newSub: 'Jan 2 Wave 1 • 4 OS threads • 98.3 KB bin',
+        rows: [
+          ['Peak RSS (VmHWM)', '3.3 MB', '2.0 MB (#2 of 5)', '-1.3 MB (-39.4%)'],
+          ['vs Rust / Zig / Go', 'Larger than Rust (2.3) & Zig (3.0)', 'Beats Rust, Zig & Go (14.7)', '7.35x < Go RSS'],
+          ['vs C', '1.94x C (1.7 MB)', '1.18x C (1.7 MB)', 'Within 0.3 MB of C'],
+          ['OS Threads / .bss', '21 threads / 604.6 KB .bss', '4 threads / 65.8 KB .bss', '-89.1% .bss'],
+          ['Speed / Binary', '89,520 req/s / 246.4 KB', '91,190 req/s / 98.3 KB', '+1.9% RPS / -60.1% bin']
+        ],
+        reasons: [
+          '<strong>W6 — Compact <code>RouteEntry</code> + In-Place Array Fill:</strong> Moved inline <code>RpcServer</code> behind <code>rpc_slot</code> (<code>RouteEntry</code> <code>4,208 → 104 B</code>, <code>Router</code> <code>538.6 → 79.0 KB</code>) and eliminated the 538 KB by-value stack temporary in <code>main()</code>.',
+          '<strong>W7 — Lazy Scheduler Worker Scaling:</strong> Spawned OS threads on demand instead of eagerly allocating 20 worker stacks at startup (<code>21 → 4</code> threads on this 20-core host).',
+          '<strong>B1 — Reachability DCE:</strong> Dropped unused <code>DefaultRouter</code> globals and dead <code>std/web</code> code, cutting file-backed RSS and <code>.bss</code> by <code>89.1%</code>.'
+        ],
+        note: 'Jan 2 Wave 1 capture (load 1.01, EPP performance): Next RSS/cache win is W8 (stack-first socket reads, 16 → 4 KB per-worker chunks).'
+      },
+      'rss:10_safeblock': {
+        title: '10 SafeBlocks — Peak RSS (W7)',
+        badge: 'W7 Shipped',
+        partial: false,
+        shortTag: 'Δ W7',
+        oldDate: 'Jan 1',
+        newDate: 'Jan 2',
+        oldLabel: '1.8 MB',
+        newLabel: '1.6 MB',
+        delta: '-11.1% RSS (ties C)',
+        normDelta: '1.13x C → 1.00x C (#1 tied w/ C)',
+        oldSub: 'Jan 1 • Eager 20-thread pool',
+        newSub: 'Jan 2 Wave 1 • Lazy worker scaling • Ties C',
+        rows: [
+          ['Peak RSS (VmHWM)', '1.8 MB', '1.6 MB (#1 tied)', '-0.2 MB (-11.1%)'],
+          ['vs C / Rust / Zig / Go', '1.13x C (1.6 MB)', 'Ties C; < Rust (2.3), Zig (2.8), Go (2.2)', 'Smallest footprint'],
+          ['Speed / Compile', '6.2 ms / 439.4 ms', '6.2 ms ± 49.4 µs / 411.7 ms', '-6.3% build time']
+        ],
+        reasons: [
+          '<strong>W7 — Lazy Scheduler Worker Pool Scaling:</strong> Avoids spawning 16 extra idle OS threads and their stacks when the sharded ledger only needs 4 concurrent workers.'
+        ],
+        note: 'Jan 2 Wave 1 capture (load 1.01, EPP performance): Vela ties Rust for #1 in speed (6.2 ms) and ties C for #1 in Peak RSS (1.6 MB).'
+      },
+      'size:06_hashmap': {
+        title: '06 Hash Map — Stripped Binary Size (B3 + B2 + B1)',
+        badge: 'B3 + B2 + B1',
+        partial: false,
+        shortTag: 'Δ B1–B3',
+        oldDate: 'Jan 1',
+        newDate: 'Jan 2',
+        oldLabel: '26.2 KB',
+        newLabel: '18.2 KB',
+        delta: '-30.5% binary',
+        normDelta: '1.86x C → 1.29x C (18.8x < Rust)',
+        oldSub: 'Jan 1 • Inlined map_remake & full runtime',
+        newSub: 'Jan 2 Wave 1 • Outlined map_remake & gated slices',
+        rows: [
+          ['Stripped Binary', '26.2 KB', '18.2 KB', '-8.0 KB (-30.5%)'],
+          ['vs C (14.1 KB)', '1.86x C', '1.29x C', 'Within 4.1 KB of C'],
+          ['vs Zig / Rust / Go', '26.2 KB', '10.1x < Zig, 18.8x < Rust, 85.5x < Go', 'Tiny footprint'],
+          ['Compile Time', '380.0 ms', '211.3 ms', '-44.4% build time']
+        ],
+        reasons: [
+          '<strong>B3 — Outlined <code>map_remake</code> + Cold Traps:</strong> Stopped duplicating resize logic into every map insertion call site, cutting both binary size and GCC compile time dramatically.',
+          '<strong>B1 + B2 — Reachability DCE &amp; Gated Runtime:</strong> Emitted only reachable helpers with <code>static</code> linkage and dropped unused runtime slices.'
+        ],
+        note: 'Jan 2 Wave 1 capture (load 1.01, EPP performance): 18.2 KB stripped executable vs C 14.1 KB, Zig 184.2 KB, Rust 342.8 KB, Go 1.52 MB.'
+      },
+      'size:07_web_server': {
+        title: '07 Web Server — Stripped Binary Size (B1 + B2 + B3 + T1 + W6)',
+        badge: 'Wave 1 Shipped',
+        partial: false,
+        shortTag: 'Δ B1–B3',
+        oldDate: 'Jan 1',
+        newDate: 'Jan 2',
+        oldLabel: '246.4 KB',
+        newLabel: '98.3 KB',
+        delta: '-60.1% binary (2.51x smaller)',
+        normDelta: '1.34x Zig → 0.54x Zig (1.87x < Zig, 3.69x < Rust)',
+        oldSub: 'Jan 1 • 8,124 lines C • 456 funcs',
+        newSub: 'Jan 2 Wave 1 • 2,064 lines C • Beats Zig & Rust',
+        rows: [
+          ['Stripped Binary', '246.4 KB', '98.3 KB (#2 of 5)', '-148.1 KB (-60.1%)'],
+          ['vs Zig (183.6 KB)', '1.34x larger than Zig', '1.87x smaller than Zig', 'Flipped to big win'],
+          ['vs Rust (363.1 KB)', '1.47x smaller than Rust', '3.69x smaller than Rust', 'Massive margin'],
+          ['vs Go (5.68 MB)', '23.1x smaller', '57.8x smaller', 'Tiny server binary'],
+          ['Generated C / .bss', '8,124 lines / 604.6 KB', '2,064 lines / 65.8 KB', '-74.6% C / -89.1% .bss']
+        ],
+        reasons: [
+          '<strong>B1 — Reachability DCE &amp; <code>static</code> Linkage:</strong> Dropped unused <code>std/files</code>, <code>std/json</code>, and <code>std/web</code> Router/RPC/Client/WS code, shrinking generated C from <code>8,124 → 2,064</code> lines.',
+          '<strong>B2 + B3 — Gated Runtime &amp; Cold Traps:</strong> Kept only the needed runtime slices and marked trap paths cold/noinline.',
+          '<strong>T1 + W6 — Outlined Int Formatter &amp; Compact Routes:</strong> Kept <code>fmt_u64</code>/<code>fmt_i64</code> <code>static</code> (saving <code>8.2 KB</code> over inline expansion) and removed oversized inline <code>RpcServer</code> entries.'
+        ],
+        note: 'Jan 2 Wave 1 capture (load 1.01, EPP performance): Next pure binary win is W10 (replace select in stop_requested, outline cold WS/streaming branches).'
+      },
+      'size:08_nbody': {
+        title: '08 N-Body — Stripped Binary Size (B1 + B2 + B3)',
+        badge: 'B1–B3 Shipped',
+        partial: false,
+        shortTag: 'Δ B1–B3',
+        oldDate: 'Jan 1',
+        newDate: 'Jan 2',
+        oldLabel: '18.1 KB',
+        newLabel: '14.1 KB',
+        delta: '-22.1% binary (ties C)',
+        normDelta: '1.28x C → 1.00x C (ties C)',
+        oldSub: 'Jan 1 • Full runtime header',
+        newSub: 'Jan 2 Wave 1 • 0 optional slices • Ties C',
+        rows: [
+          ['Stripped Binary', '18.1 KB', '14.1 KB', '-4.0 KB (-22.1%)'],
+          ['vs C (14.1 KB)', '1.28x C', 'Tied 14.1 KB', 'Exact C binary size'],
+          ['vs Rust (334.5 KB)', '18.5x smaller', '23.7x smaller', 'Minimal ELF overhead'],
+          ['Compile Time', '169.5 ms', '115.3 ms', '-32.0% (ties Zig 114.3)']
+        ],
+        reasons: [
+          '<strong>B1 + B2 + B3 — DCE, Gated Header &amp; Cold Traps:</strong> Eliminated unused runtime helpers and compiled <code>08_nbody</code> with 0 optional <code>VELA_RT_NEED_*</code> slices, matching C down to the exact stripped ELF size (<code>14.1 KB</code>).'
+        ],
+        note: 'Jan 2 Wave 1 capture (load 1.01, EPP performance): Stripped binary matches C (14.1 KB).'
+      },
+      'size:09_matmul': {
+        title: '09 Matmul — Stripped Binary Size (B1 + B2 + B3)',
+        badge: 'B1–B3 Shipped',
+        partial: false,
+        shortTag: 'Δ B1–B3',
+        oldDate: 'Jan 1',
+        newDate: 'Jan 2',
+        oldLabel: '18.2 KB',
+        newLabel: '14.2 KB',
+        delta: '-22.0% binary',
+        normDelta: '1.29x C → 1.01x C (matches C)',
+        oldSub: 'Jan 1 • Full runtime header',
+        newSub: 'Jan 2 Wave 1 • 0 optional slices',
+        rows: [
+          ['Stripped Binary', '18.2 KB', '14.2 KB', '-4.0 KB (-22.0%)'],
+          ['vs C (14.1 KB)', '1.29x C', '1.01x C', 'Within 0.1 KB of C'],
+          ['vs Rust (331.7 KB)', '18.2x smaller', '23.4x smaller', 'Minimal ELF overhead'],
+          ['Compile Time', '218.4 ms', '129.0 ms', '-40.9% build time']
+        ],
+        reasons: [
+          '<strong>B1 + B2 + B3 — DCE, Gated Header &amp; Cold Traps:</strong> Stripped all unreachable code and compiled with 0 optional <code>VELA_RT_NEED_*</code> slices, matching C within ~100 bytes.'
+        ],
+        note: 'Jan 2 Wave 1 capture (load 1.01, EPP performance): Compile time dropped 40.9% (218.4 → 129.0 ms) alongside the 22.0% binary reduction.'
+      },
+      'compile:01_mandelbrot': {
+        title: '01 Mandelbrot — Compile Time (B2 + B1 + B3)',
+        badge: 'Wave 1 Shipped',
+        partial: false,
+        shortTag: 'Δ B1–B3',
+        oldDate: 'Jan 1',
+        newDate: 'Jan 2',
+        oldLabel: '131.0 ms',
+        newLabel: '84.0 ms',
+        delta: '-35.9% faster build',
+        normDelta: '1.41x Zig → 0.90x Zig (beats Zig)',
+        oldSub: 'Jan 1 • 25,782 preprocessed rt lines',
+        newSub: 'Jan 2 Wave 1 • 10,801 lines • Faster than Zig',
+        rows: [
+          ['Compile Time', '131.0 ms', '84.0 ms (#3 of 5)', '-47.0 ms (-35.9%)'],
+          ['vs Zig (93.2 ms)', 'Slower than Zig', 'Faster than Zig', 'Flipped to win'],
+          ['vs Rust (1.79 s)', '13.7x faster', '21.3x faster', 'Sub-100 ms builds'],
+          ['Binary / Speed', '14.1 KB / 176.3 ms', '14.1 KB / 176.4 ms', 'Unchanged speed']
+        ],
+        reasons: [
+          '<strong>B2 — Selective <code>VELA_RT_NEED_*</code> Gating:</strong> Cut preprocessed <code>vela_rt.h</code> by <code>58.1%</code> (<code>25,782 → 10,801</code> lines); <code>01_mandelbrot</code> enables 0 optional runtime slices.',
+          '<strong>B1 + B3 — <code>static</code> Linkage &amp; Cold Trap Hints:</strong> Reduced dead code parsed by GCC and simplified optimization passes.'
+        ],
+        note: 'Jan 2 Wave 1 capture (load 1.01, EPP performance): 84.0 ms compile time vs Zig 93.2 ms, C 40.2 ms, Go 43.4 ms, Rust 1.789 s.'
+      },
+      'compile:02_binary_trees': {
+        title: '02 Binary Trees — Compile Time (B2 + B1 + B3)',
+        badge: 'Wave 1 Shipped',
+        partial: false,
+        shortTag: 'Δ B1–B3',
+        oldDate: 'Jan 1',
+        newDate: 'Jan 2',
+        oldLabel: '257.5 ms',
+        newLabel: '186.4 ms',
+        delta: '-27.6% faster build',
+        normDelta: '1.54x C → 1.11x C (8.7x < Zig, 9.1x < Rust)',
+        oldSub: 'Jan 1 • Full runtime header',
+        newSub: 'Jan 2 Wave 1 • 0 optional slices',
+        rows: [
+          ['Compile Time', '257.5 ms', '186.4 ms (#3 of 5)', '-71.1 ms (-27.6%)'],
+          ['vs C (167.4 ms)', '1.54x C', '1.11x C', 'Within 19 ms of C'],
+          ['vs Zig / Rust', '6.3x / 6.6x faster', '8.7x / 9.1x faster', 'Big build advantage'],
+          ['Speed', '87.4 ms', '81.9 ms', '-6.3% faster runtime']
+        ],
+        reasons: [
+          '<strong>B2 + B1 + B3:</strong> Gated unused runtime slices (0 optional slices active), marked generated tasks <code>static</code>, and annotated cold traps — cutting both compile time (<code>-27.6%</code>) and runtime (<code>87.4 → 81.9 ms</code>).'
+        ],
+        note: 'Jan 2 Wave 1 capture (load 1.01, EPP performance): Vela compiles in 186.4 ms vs C 167.4 ms, Zig 1.623 s, Rust 1.700 s.'
+      },
+      'compile:03_concurrency': {
+        title: '03 Token Ring — Compile Time (B1 + B3 + W7)',
+        badge: 'Wave 1 Shipped',
+        partial: false,
+        shortTag: 'Δ B1–B3',
+        oldDate: 'Jan 1',
+        newDate: 'Jan 2',
+        oldLabel: '383.1 ms',
+        newLabel: '356.9 ms',
+        delta: '-6.8% faster build',
+        normDelta: '4.5x < Zig • 5.0x < Rust',
+        oldSub: 'Jan 1 • Full runtime header',
+        newSub: 'Jan 2 Wave 1 • SCHED slice active',
+        rows: [
+          ['Compile Time', '383.1 ms', '356.9 ms (#3 of 5)', '-26.2 ms (-6.8%)'],
+          ['vs Zig / Rust', '4.2x / 4.7x faster', '4.5x / 5.0x faster', 'Still much faster'],
+          ['Peak RSS', '1.8 MB', '1.6 MB (#1 tied)', '-11.1% (ties C)']
+        ],
+        reasons: [
+          '<strong>B1 + B2 + B3:</strong> Gated unrelated slices (<code>SOCKETS</code>, <code>FILES</code>, <code>GUI</code>, <code>SAFEBLOCKS</code>) while keeping <code>VELA_RT_NEED_SCHED</code> (which currently includes full channels/commitments).',
+          '<strong>Follow-up:</strong> Splitting <code>SCHED</code> into finer sub-slices or caching a precompiled runtime <code>.o</code> (<code>B4</code>) can shrink this further.'
+        ],
+        note: 'Jan 2 Wave 1 capture (load 1.01, EPP performance): 356.9 ms vs C 59.3 ms, Go 41.4 ms, Zig 1.602 s, Rust 1.785 s.'
+      },
+      'compile:04_quicksort': {
+        title: '04 Quicksort — Compile Time (B2 + B1 + B3)',
+        badge: 'Wave 1 Shipped',
+        partial: false,
+        shortTag: 'Δ B1–B3',
+        oldDate: 'Jan 1',
+        newDate: 'Jan 2',
+        oldLabel: '139.7 ms',
+        newLabel: '106.7 ms',
+        delta: '-23.6% faster build',
+        normDelta: '1.81x C → 1.38x C (15x < Zig/Rust)',
+        oldSub: 'Jan 1 • Full runtime header',
+        newSub: 'Jan 2 Wave 1 • 0 optional slices',
+        rows: [
+          ['Compile Time', '139.7 ms', '106.7 ms (#3 of 5)', '-33.0 ms (-23.6%)'],
+          ['vs C (77.2 ms)', '1.81x C', '1.38x C', 'Within 30 ms of C'],
+          ['vs Zig / Rust', '11.2x / 11.3x faster', '15.0x / 15.1x faster', 'Huge build margin']
+        ],
+        reasons: [
+          '<strong>B2 + B1 + B3:</strong> Compiled with 0 optional <code>VELA_RT_NEED_*</code> slices, cutting GCC parse/opt work by nearly a quarter.'
+        ],
+        note: 'Jan 2 Wave 1 capture (load 1.01, EPP performance): 106.7 ms vs C 77.2 ms, Go 37.4 ms, Zig 1.601 s, Rust 1.611 s.'
+      },
+      'compile:05_prime_sieve': {
+        title: '05 Prime Sieve — Compile Time (B2 + B1 + B3)',
+        badge: 'Wave 1 Shipped',
+        partial: false,
+        shortTag: 'Δ B1–B3',
+        oldDate: 'Jan 1',
+        newDate: 'Jan 2',
+        oldLabel: '148.0 ms',
+        newLabel: '99.6 ms',
+        delta: '-32.7% faster build',
+        normDelta: 'Sub-100 ms • 16.2x < Zig • 16.4x < Rust',
+        oldSub: 'Jan 1 • Full runtime header',
+        newSub: 'Jan 2 Wave 1 • 0 optional slices',
+        rows: [
+          ['Compile Time', '148.0 ms', '99.6 ms (#3 of 5)', '-48.4 ms (-32.7%)'],
+          ['vs C (48.1 ms)', '3.08x C', '2.07x C', 'Under 100 ms'],
+          ['vs Zig / Rust', '10.9x / 11.0x faster', '16.2x / 16.4x faster', 'Massive margin']
+        ],
+        reasons: [
+          '<strong>B2 + B1 + B3:</strong> Dropped 58.1% of preprocessed runtime headers (0 optional slices enabled) and marked cold traps out-of-line.'
+        ],
+        note: 'Jan 2 Wave 1 capture (load 1.01, EPP performance): 99.6 ms vs C 48.1 ms, Go 42.5 ms, Zig 1.615 s, Rust 1.634 s.'
+      },
+      'compile:06_hashmap': {
+        title: '06 Hash Map — Compile Time (B3 + B2 + B1)',
+        badge: 'B3 + B2 + B1',
+        partial: false,
+        shortTag: 'Δ B3',
+        oldDate: 'Jan 1',
+        newDate: 'Jan 2',
+        oldLabel: '380.0 ms',
+        newLabel: '211.3 ms',
+        delta: '-44.4% faster build',
+        normDelta: '5.75x C → 3.20x C (8.0x < Zig/Rust)',
+        oldSub: 'Jan 1 • Inlined map_remake',
+        newSub: 'Jan 2 Wave 1 • Outlined map_remake • 18.2 KB bin',
+        rows: [
+          ['Compile Time', '380.0 ms', '211.3 ms (#3 of 5)', '-168.7 ms (-44.4%)'],
+          ['vs Zig / Rust', '4.4x / 4.5x faster', '8.0x / 8.0x faster', 'Nearly 2x faster build'],
+          ['Stripped Binary', '26.2 KB', '18.2 KB', '-30.5% binary'],
+          ['Speed', '65.9 ms (#1)', '63.9 ms (#1)', 'Still #1 outright']
+        ],
+        reasons: [
+          '<strong>B3 — Outlined <code>map_remake</code>:</strong> Biggest single build win on map-heavy programs; GCC no longer re-optimizes duplicated resize logic at every call site.',
+          '<strong>B1 + B2 — DCE &amp; Gated Header:</strong> Removed dead code and unused runtime subsystems.'
+        ],
+        note: 'Jan 2 Wave 1 capture (load 1.01, EPP performance): 211.3 ms vs C 66.1 ms, Go 40.9 ms, Zig 1.684 s, Rust 1.693 s.'
+      },
+      'compile:07_web_server': {
+        title: '07 Web Server — Compile Time (B1 + B2 + B3)',
+        badge: 'Wave 1 Shipped',
+        partial: false,
+        shortTag: 'Δ B1+B2',
+        oldDate: 'Jan 1',
+        newDate: 'Jan 2',
+        oldLabel: '3.105 s',
+        newLabel: '1.387 s',
+        delta: '-55.3% faster (2.24x)',
+        normDelta: '1.90x Zig → 0.85x Zig (beats Rust & Zig)',
+        oldSub: 'Jan 1 • 8,124 lines C • slowest of 5',
+        newSub: 'Jan 2 Wave 1 • 2,064 lines C • #3 of 5',
+        rows: [
+          ['Compile Time', '3.105 s (#5 slowest)', '1.387 s (#3 of 5)', '-1.718 s (-55.3%)'],
+          ['vs Zig (1.630 s)', '1.90x slower than Zig', '1.18x faster than Zig', 'Flipped to win'],
+          ['vs Rust (1.775 s)', '1.75x slower than Rust', '1.28x faster than Rust', 'Flipped to win'],
+          ['Generated C', '8,124 lines', '2,064 lines', '-74.6% less C to compile'],
+          ['Stripped Binary', '246.4 KB', '98.3 KB', '-60.1% smaller']
+        ],
+        reasons: [
+          '<strong>B1 — Reachability DCE &amp; <code>static</code> Linkage:</strong> Eliminated ~6,060 lines of unused <code>std/files</code>, <code>std/json</code>, and <code>std/web</code> Router/RPC/Client/WS code before invoking GCC.',
+          '<strong>B2 + B3 — Gated Runtime &amp; Cold Traps:</strong> Cut unused runtime headers and prevented cold trap paths from bloating GCC optimization passes.'
+        ],
+        note: 'Jan 2 Wave 1 capture (load 1.01, EPP performance): Vela now compiles the web server faster than both Zig (1.630 s) and Rust (1.775 s).'
+      },
+      'compile:08_nbody': {
+        title: '08 N-Body — Compile Time (B2 + B1 + B3)',
+        badge: 'Wave 1 Shipped',
+        partial: false,
+        shortTag: 'Δ B1–B3',
+        oldDate: 'Jan 1',
+        newDate: 'Jan 2',
+        oldLabel: '169.5 ms',
+        newLabel: '115.3 ms',
+        delta: '-32.0% faster build',
+        normDelta: '1.48x Zig → 1.01x Zig (ties Zig)',
+        oldSub: 'Jan 1 • Full runtime header',
+        newSub: 'Jan 2 Wave 1 • 0 optional slices • 14.1 KB bin',
+        rows: [
+          ['Compile Time', '169.5 ms', '115.3 ms (#3 tied)', '-54.2 ms (-32.0%)'],
+          ['vs Zig (114.3 ms)', '1.48x Zig', '1.01x Zig', 'Effectively tied'],
+          ['vs Rust (1.631 s)', '9.6x faster', '14.1x faster', 'Huge margin'],
+          ['Stripped Binary', '18.1 KB', '14.1 KB', '-22.1% (ties C)']
+        ],
+        reasons: [
+          '<strong>B2 + B1 + B3:</strong> Compiled with 0 optional <code>VELA_RT_NEED_*</code> slices, <code>static</code> task linkage, and cold trap annotations.'
+        ],
+        note: 'Jan 2 Wave 1 capture (load 1.01, EPP performance): 115.3 ms compile time, matching Zig (114.3 ms) and 14.1x faster than Rust.'
+      },
+      'compile:09_matmul': {
+        title: '09 Matmul — Compile Time (B2 + B1 + B3)',
+        badge: 'Wave 1 Shipped',
+        partial: false,
+        shortTag: 'Δ B1–B3',
+        oldDate: 'Jan 1',
+        newDate: 'Jan 2',
+        oldLabel: '218.4 ms',
+        newLabel: '129.0 ms',
+        delta: '-40.9% faster build',
+        normDelta: '3.47x C → 2.05x C (13.1x < Rust)',
+        oldSub: 'Jan 1 • Full runtime header',
+        newSub: 'Jan 2 Wave 1 • 0 optional slices • 14.2 KB bin',
+        rows: [
+          ['Compile Time', '218.4 ms', '129.0 ms (#4 of 5)', '-89.4 ms (-40.9%)'],
+          ['vs C (63.0 ms)', '3.47x C', '2.05x C', 'Cut overhead nearly in half'],
+          ['vs Rust (1.695 s)', '7.8x faster', '13.1x faster', 'Big build advantage'],
+          ['Stripped Binary', '18.2 KB', '14.2 KB', '-22.0% binary']
+        ],
+        reasons: [
+          '<strong>B2 + B1 + B3:</strong> Removed 58.1% of preprocessed runtime headers (0 optional slices active) and simplified GCC optimization with cold trap hints.'
+        ],
+        note: 'Jan 2 Wave 1 capture (load 1.01, EPP performance): 129.0 ms compile time alongside 149.7 ms runtime (ties Rust 147.7 ms).'
+      },
+      'compile:10_safeblock': {
+        title: '10 SafeBlocks — Compile Time (B1 + B2 + B3)',
+        badge: 'Wave 1 Shipped',
+        partial: false,
+        shortTag: 'Δ B1–B3',
+        oldDate: 'Jan 1',
+        newDate: 'Jan 2',
+        oldLabel: '439.4 ms',
+        newLabel: '411.7 ms',
+        delta: '-6.3% faster build',
+        normDelta: '3.9x < Zig • 4.3x < Rust',
+        oldSub: 'Jan 1 • Full runtime header',
+        newSub: 'Jan 2 Wave 1 • SAFEBLOCKS + SCHED slices',
+        rows: [
+          ['Compile Time', '439.4 ms', '411.7 ms (#3 of 5)', '-27.7 ms (-6.3%)'],
+          ['vs Zig / Rust', '3.7x / 4.0x faster', '3.9x / 4.3x faster', 'Strong build margin'],
+          ['Peak RSS', '1.8 MB', '1.6 MB (#1 tied)', '-11.1% (ties C)']
+        ],
+        reasons: [
+          '<strong>B1 + B2 + B3:</strong> Gated unused <code>SOCKETS</code>, <code>FILES</code>, and <code>GUI</code> slices while keeping <code>SAFEBLOCKS</code> and <code>SCHED</code> enabled.',
+          '<strong>Follow-up:</strong> Splitting <code>SCHED</code> sub-slices or caching a precompiled runtime <code>.o</code> (<code>B4</code>) can shrink this further.'
+        ],
+        note: 'Jan 2 Wave 1 capture (load 1.01, EPP performance): 411.7 ms vs C 69.6 ms, Go 37.5 ms, Zig 1.606 s, Rust 1.753 s.'
       }
     };
 
@@ -2740,11 +3181,12 @@ double* vela__place__23 = &amp;(*vela__at__slice__float(
         const best = higher ? Math.max(...Object.values(vals)) : Math.min(...Object.values(vals));
         const winnerKey = LANGS.find(l => vals[l.key] === best).key;
 
-        const optInfo = execMetric === 'speed' ? OPT_DETAILS[item.id] : null;
+        const optKey = execMetric === 'speed' ? item.id : execMetric + ':' + item.id;
+        const optInfo = OPT_DETAILS[optKey] || null;
         const card = document.createElement('div');
         card.className = 'mini-bench' + (optInfo ? (' is-opt' + (optInfo.partial ? ' partial' : '')) : '');
         if (optInfo) {
-          card.setAttribute('data-opt', item.id);
+          card.setAttribute('data-opt', optKey);
           card.setAttribute('tabindex', '0');
           card.setAttribute('role', 'button');
         }

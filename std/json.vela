@@ -404,10 +404,10 @@ task parse_array(raw: text@r, flex& pos: int, r: region default) -> Json@r ~ Jso
         when pos >= raw.len
             <- fail JsonError.UnexpectedEnd(pos)
         fi
-        fixed val = parse_val(raw, &pos, r) { failure e
+        flex val = parse_val(raw, &pos, r) { failure e
             <- fail e
         }
-        items.add(val.copy() at r)
+        items.add(val)
         skip_whitespace(raw, &pos)
         when pos >= raw.len
             <- fail JsonError.UnexpectedEnd(pos)
@@ -451,10 +451,10 @@ task parse_object(raw: text@r, flex& pos: int, r: region default) -> Json@r ~ Js
         fi
         pos++
         skip_whitespace(raw, &pos)
-        fixed val = parse_val(raw, &pos, r) { failure e
+        flex val = parse_val(raw, &pos, r) { failure e
             <- fail e
         }
-        props[key] = val.copy() at r
+        props[key] = val
         skip_whitespace(raw, &pos)
         when pos >= raw.len
             <- fail JsonError.UnexpectedEnd(pos)
@@ -528,31 +528,87 @@ task escape_json_string(s: text@p, r: region default) -> text@r
     <- s.json(r)
 fi
 
+priv task stringify_parts(val: Json@p, flex& parts: [text@r]@r, r: region default)
+    match val
+    case Null
+        parts.add("null")
+    case Bool b
+        parts.add(when b "true" else "false" fi)
+    case Int n
+        parts.add("{n}" at r)
+    case BigInt d
+        parts.add("{d}" at r)
+    ; JSON has no numbers for nan and the infinities, so they are null.
+    case Float f
+        parts.add(when f - f == f - f f.json(r) else "null" fi)
+    case Str s
+        parts.add(escape_json_string(s, r))
+    case Array items
+        parts.add("[")
+        flex first = true
+        each item in items
+            when not first
+                parts.add(",")
+            fi
+            first = false
+            stringify_parts(item, &parts, r)
+        fi
+        parts.add("]")
+    case Object props
+        parts.add("\{")
+        flex first = true
+        each k, v in props
+            when not first
+                parts.add(",")
+            fi
+            first = false
+            parts.add(escape_json_string(k, r))
+            parts.add(":")
+            stringify_parts(v, &parts, r)
+        fi
+        parts.add("\}")
+    fi
+fi
+
+; Concatenating after all pieces are collected keeps the output text at the region tip (O(N)).
+priv task join_parts(parts: [text@r]@r, r: region default) -> text@r
+    flex out: text@r = ""
+    each part in parts
+        out = "{out}{part}" at r
+    fi
+    <- out
+fi
+
 task stringify_array(items: [Json]@p, r: region default) -> text@r
-    flex out: text@r = "["
+    flex parts: [text@r]@r = new [text]() at r
+    parts.add("[")
     flex first = true
     each item in items
         when not first
-            out = "{out}," at r
+            parts.add(",")
         fi
         first = false
-        out = "{out}{stringify(item, r)}" at r
+        stringify_parts(item, &parts, r)
     fi
-    <- "{out}]" at r
+    parts.add("]")
+    <- join_parts(parts, r)
 fi
 
 task stringify_object(props: [text: Json]@p, r: region default) -> text@r
-    flex out: text@r = "\{"
+    flex parts: [text@r]@r = new [text]() at r
+    parts.add("\{")
     flex first = true
     each k, v in props
         when not first
-            out = "{out}," at r
+            parts.add(",")
         fi
         first = false
-        fixed escaped_key = escape_json_string(k, r)
-        out = "{out}{escaped_key}:{stringify(v, r)}" at r
+        parts.add(escape_json_string(k, r))
+        parts.add(":")
+        stringify_parts(v, &parts, r)
     fi
-    <- "{out}\}" at r
+    parts.add("\}")
+    <- join_parts(parts, r)
 fi
 
 task stringify(val: Json@p, r: region default) -> text@r
