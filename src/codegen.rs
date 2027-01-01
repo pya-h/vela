@@ -298,6 +298,8 @@ impl Generator {
     }
 
     pub fn generate(&mut self, items: &[Item]) -> Result<String> {
+        let filtered = filter_live_items(items, self.test_harness);
+        let items = filtered.as_deref().unwrap_or(items);
         self.kinds.clear();
         self.shapes.clear();
         self.events.clear();
@@ -14478,7 +14480,12 @@ fn signature(
     } else {
         params.join(", ")
     };
-    format!("{} {}({})", c_type(&t.ret), mangle(&t.name), params)
+    let prefix = if t.name == "main" {
+        ""
+    } else {
+        "VELA__RT__MAYBE_UNUSED static "
+    };
+    format!("{}{} {}({})", prefix, c_type(&t.ret), mangle(&t.name), params)
 }
 
 // C name mangling conventions (user identifiers start ASCII and reject `__`):
@@ -15079,5 +15086,816 @@ fn trigger_matches_var(var_name: &str, e: &EventDef) -> bool {
             })
         }
         _ => false,
+    }
+}
+
+fn is_pure_shared_init(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::IntLit(_)
+        | ExprKind::FloatLit(_)
+        | ExprKind::CharLit(_)
+        | ExprKind::BoolLit(_)
+        | ExprKind::TextLit(_)
+        | ExprKind::NoneLit
+        | ExprKind::Macro { .. } => true,
+        ExprKind::Array(items) | ExprKind::Tuple(items) => items.iter().all(is_pure_shared_init),
+        ExprKind::Repeat { value, count } => {
+            is_pure_shared_init(value) && is_pure_shared_init(count)
+        }
+        ExprKind::StructInit { fields, .. } => {
+            fields.iter().all(|f| is_pure_shared_init(&f.value))
+        }
+        ExprKind::Construct { args, .. } => args.iter().all(is_pure_shared_init),
+        ExprKind::Unary(_, inner) | ExprKind::Wrap(inner) | ExprKind::Widen(inner) => {
+            is_pure_shared_init(inner)
+        }
+        ExprKind::Binary(_, a, b) => is_pure_shared_init(a) && is_pure_shared_init(b),
+        _ => false,
+    }
+}
+
+fn event_matches_task(ev: &EventDef, t: &TaskDef) -> bool {
+    let target = match &ev.trigger {
+        EventTrigger::BeforeTask(target) | EventTrigger::AfterTask(target) => target,
+        _ => return false,
+    };
+    let task_shape = t.name.rsplit_once("__on__").map(|(s, _)| s);
+    let owner_method = t.owner.as_ref().map(|o| o.name.as_str());
+    let has_this = t.params.iter().any(|p| p.name == THIS);
+    let matches = target == &t.name
+        || task_shape.zip(owner_method).is_some_and(|(s, m)| {
+            target == &format!("{}.{}", unqualified(s), m)
+                || target == &format!("{}.{}", s, m)
+        })
+        || target.strip_prefix('.').is_some_and(|clean| {
+            owner_method.is_some_and(|method| {
+                ev.owner.as_deref().is_none_or(|eo| {
+                    task_shape.is_some_and(|ts| unqualified(eo) == unqualified(ts))
+                }) && (method == clean
+                    || t.name.ends_with(&format!(".{}", clean))
+                    || t.name.ends_with(&format!("__{}", clean)))
+            })
+        });
+    matches && (ev.shared || ev.owner.is_none() || has_this)
+}
+
+/// Drops unreachable tasks, actors, events, shapes, kinds, and pure unused
+/// shared fields before C generation. Returns `None` when there is no entry
+/// point (e.g. a library fragment emitted with `--emit-c`).
+fn filter_live_items(items: &[Item], test_harness: bool) -> Option<Vec<Item>> {
+    let has_root = if test_harness {
+        items.iter().any(|i| {
+            matches!(i, Item::Task(t) if t.is_test && !t.name.contains(MODULE_SEPARATOR))
+        })
+    } else {
+        items.iter().any(|i| matches!(i, Item::Task(t) if t.name == "main" && t.types.is_empty()))
+    };
+    if !has_root {
+        return None;
+    }
+
+    let mut reach = Reachability::new(items);
+    if test_harness {
+        for item in items {
+            if let Item::Task(t) = item
+                && t.is_test
+                && !t.name.contains(MODULE_SEPARATOR)
+            {
+                reach.mark_task(&t.name);
+            }
+        }
+    } else {
+        reach.mark_task("main");
+    }
+    for item in items {
+        match item {
+            Item::Task(t) if t.types.is_empty() && is_startup(&t.name) => {
+                reach.mark_task(&t.name);
+            }
+            Item::GlobalRegion(g) => {
+                reach.visit_block(&g.stmts);
+            }
+            Item::Shape(s) if s.types.is_empty() => {
+                for member in &s.shared {
+                    if member.field.default.as_ref().is_some_and(|d| !is_pure_shared_init(d)) {
+                        reach.mark_shared(&s.name, &member.field.name);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    let root_events: Vec<usize> = reach
+        .events
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, ev)| {
+            let is_root = match &ev.trigger {
+                EventTrigger::Lifecycle(LifecycleKind::Start | LifecycleKind::End) => true,
+                EventTrigger::BeforeTask(_) | EventTrigger::AfterTask(_) => false,
+                _ => ev.owner.is_none(),
+            };
+            is_root.then_some(idx)
+        })
+        .collect();
+    for idx in root_events {
+        reach.mark_event(idx);
+    }
+    reach.drain();
+
+    let mut live_event_ptrs: HashSet<*const EventDef> = HashSet::new();
+    for idx in &reach.live_events {
+        if let Some(ev) = reach.events.get(*idx) {
+            live_event_ptrs.insert(*ev as *const EventDef);
+        }
+    }
+
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        match item {
+            Item::Macro(_) | Item::GlobalRegion(_) => out.push(item.clone()),
+            Item::Task(t) if !t.types.is_empty() => {}
+            Item::Task(t) => {
+                if reach.live_tasks.contains(t.name.as_str()) {
+                    out.push(item.clone());
+                }
+            }
+            Item::Actor(a) => {
+                if reach.live_actors.contains(a.name.as_str()) {
+                    out.push(item.clone());
+                }
+            }
+            Item::Event(e) => {
+                if live_event_ptrs.contains(&(e as *const EventDef)) {
+                    out.push(item.clone());
+                }
+            }
+            Item::Kind(k) if k.types.is_empty() => {
+                if reach.live_kinds.contains(k.name.as_str()) {
+                    out.push(item.clone());
+                }
+            }
+            Item::Kind(_) => {}
+            Item::Shape(s) if s.types.is_empty() => {
+                if reach.live_shapes.contains(s.name.as_str()) {
+                    let mut shape = s.clone();
+                    shape
+                        .shared
+                        .retain(|m| reach.live_shared.contains(&(s.name.as_str(), m.field.name.as_str())));
+                    out.push(Item::Shape(shape));
+                }
+            }
+            Item::Shape(_) => {}
+        }
+    }
+    Some(out)
+}
+
+struct Reachability<'a> {
+    tasks: HashMap<&'a str, &'a TaskDef>,
+    shapes: HashMap<&'a str, &'a ShapeDef>,
+    kinds: HashMap<&'a str, &'a KindDef>,
+    actors: HashMap<&'a str, &'a ActorDef>,
+    shared: HashMap<(&'a str, &'a str), (&'a str, &'a str, &'a SharedField)>,
+    events: Vec<&'a EventDef>,
+    shape_events: HashMap<&'a str, Vec<usize>>,
+    task_events: Vec<usize>,
+    live_tasks: HashSet<&'a str>,
+    live_shapes: HashSet<&'a str>,
+    live_kinds: HashSet<&'a str>,
+    live_actors: HashSet<&'a str>,
+    live_shared: HashSet<(&'a str, &'a str)>,
+    live_events: HashSet<usize>,
+    task_q: Vec<&'a TaskDef>,
+    shape_q: Vec<&'a ShapeDef>,
+    kind_q: Vec<&'a KindDef>,
+    actor_q: Vec<&'a ActorDef>,
+    shared_q: Vec<&'a SharedField>,
+    event_q: Vec<&'a EventDef>,
+}
+
+impl<'a> Reachability<'a> {
+    fn new(items: &'a [Item]) -> Self {
+        let mut tasks = HashMap::new();
+        let mut shapes = HashMap::new();
+        let mut kinds = HashMap::new();
+        let mut actors = HashMap::new();
+        let mut shared = HashMap::new();
+        let mut events = Vec::new();
+        let mut shape_events: HashMap<&'a str, Vec<usize>> = HashMap::new();
+        let mut task_events = Vec::new();
+
+        for item in items {
+            match item {
+                Item::Task(t) if t.types.is_empty() => {
+                    tasks.insert(t.name.as_str(), t);
+                }
+                Item::Shape(s) if s.types.is_empty() => {
+                    shapes.insert(s.name.as_str(), s);
+                    for m in &s.shared {
+                        shared.insert(
+                            (s.name.as_str(), m.field.name.as_str()),
+                            (s.name.as_str(), m.field.name.as_str(), m),
+                        );
+                    }
+                }
+                Item::Kind(k) if k.types.is_empty() => {
+                    kinds.insert(k.name.as_str(), k);
+                }
+                Item::Actor(a) => {
+                    actors.insert(a.name.as_str(), a);
+                }
+                Item::Event(e) => {
+                    let idx = events.len();
+                    events.push(e);
+                    match &e.trigger {
+                        EventTrigger::BeforeTask(_) | EventTrigger::AfterTask(_) => {
+                            task_events.push(idx);
+                        }
+                        EventTrigger::Lifecycle(LifecycleKind::Start | LifecycleKind::End) => {}
+                        _ => {
+                            if let Some(owner) = e.owner.as_deref() {
+                                shape_events
+                                    .entry(unqualified(owner))
+                                    .or_default()
+                                    .push(idx);
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        Reachability {
+            tasks,
+            shapes,
+            kinds,
+            actors,
+            shared,
+            events,
+            shape_events,
+            task_events,
+            live_tasks: HashSet::new(),
+            live_shapes: HashSet::new(),
+            live_kinds: HashSet::new(),
+            live_actors: HashSet::new(),
+            live_shared: HashSet::new(),
+            live_events: HashSet::new(),
+            task_q: Vec::new(),
+            shape_q: Vec::new(),
+            kind_q: Vec::new(),
+            actor_q: Vec::new(),
+            shared_q: Vec::new(),
+            event_q: Vec::new(),
+        }
+    }
+
+    fn mark_task(&mut self, name: &str) {
+        if let Some((key, t)) = self.tasks.get_key_value(name)
+            && self.live_tasks.insert(*key)
+        {
+            self.task_q.push(*t);
+        }
+    }
+
+    fn mark_shape(&mut self, name: &str) {
+        if let Some((key, s)) = self.shapes.get_key_value(name)
+            && self.live_shapes.insert(*key)
+        {
+            self.shape_q.push(*s);
+        }
+    }
+
+    fn mark_kind(&mut self, name: &str) {
+        if let Some((key, k)) = self.kinds.get_key_value(name)
+            && self.live_kinds.insert(*key)
+        {
+            self.kind_q.push(*k);
+        }
+    }
+
+    fn mark_actor(&mut self, name: &str) {
+        if let Some((key, a)) = self.actors.get_key_value(name)
+            && self.live_actors.insert(*key)
+        {
+            self.actor_q.push(*a);
+        }
+    }
+
+    fn mark_shared(&mut self, shape: &str, field: &str) {
+        self.mark_shape(shape);
+        if let Some(&(sk, fk, m)) = self.shared.get(&(shape, field))
+            && self.live_shared.insert((sk, fk))
+        {
+            self.shared_q.push(m);
+        }
+    }
+
+    fn mark_event(&mut self, idx: usize) {
+        if self.live_events.insert(idx)
+            && let Some(ev) = self.events.get(idx)
+        {
+            self.event_q.push(*ev);
+        }
+    }
+
+    fn mark_named(&mut self, name: &str) {
+        self.mark_shape(name);
+        self.mark_kind(name);
+        self.mark_actor(name);
+    }
+
+    fn drain(&mut self) {
+        loop {
+            if let Some(t) = self.task_q.pop() {
+                for ty in &t.given {
+                    self.visit_type(ty);
+                }
+                for p in &t.params {
+                    self.visit_type(&p.ty);
+                }
+                self.visit_type(&t.ret);
+                if t.kept.is_some() {
+                    self.mark_shape(&kept_name(&t.name));
+                }
+                if let Some(owner) = &t.owner {
+                    self.mark_named(&owner.name);
+                }
+                for i in 0..self.task_events.len() {
+                    if let Some(&idx) = self.task_events.get(i)
+                        && !self.live_events.contains(&idx)
+                        && let Some(ev) = self.events.get(idx)
+                        && event_matches_task(ev, t)
+                    {
+                        self.mark_event(idx);
+                    }
+                }
+                if !t.native {
+                    self.visit_block(&t.body);
+                }
+            } else if let Some(s) = self.shape_q.pop() {
+                for ty in &s.given {
+                    self.visit_type(ty);
+                }
+                for f in &s.fields {
+                    self.visit_type(&f.ty);
+                    if let Some(d) = &f.default {
+                        self.visit_expr(d);
+                    }
+                }
+                for (ty, _) in &s.follows {
+                    self.visit_type(ty);
+                }
+                if let Some(name) = str_task(&s.name, &s.given, |n| self.tasks.contains_key(n)) {
+                    self.mark_task(&name);
+                }
+                if let Some(name) = json_task(&s.name, &s.given, |n| self.tasks.contains_key(n)) {
+                    self.mark_task(&name);
+                }
+                let evs = self
+                    .shape_events
+                    .get(unqualified(&s.name))
+                    .cloned()
+                    .unwrap_or_default();
+                for idx in evs {
+                    self.mark_event(idx);
+                }
+            } else if let Some(k) = self.kind_q.pop() {
+                for ty in &k.given {
+                    self.visit_type(ty);
+                }
+                for v in &k.variants {
+                    for f in &v.payload {
+                        self.visit_type(&f.ty);
+                        if let Some(d) = &f.default {
+                            self.visit_expr(d);
+                        }
+                    }
+                }
+                for (ty, _) in &k.imitates {
+                    self.visit_type(ty);
+                }
+                for (ty, _) in &k.follows {
+                    self.visit_type(ty);
+                }
+                if let Some(name) = str_task(&k.name, &k.given, |n| self.tasks.contains_key(n)) {
+                    self.mark_task(&name);
+                }
+                if let Some(name) = json_task(&k.name, &k.given, |n| self.tasks.contains_key(n)) {
+                    self.mark_task(&name);
+                }
+            } else if let Some(a) = self.actor_q.pop() {
+                for f in &a.fields {
+                    self.visit_type(&f.ty);
+                    if let Some(d) = &f.default {
+                        self.visit_expr(d);
+                    }
+                }
+                for h in &a.handlers {
+                    for p in &h.params {
+                        self.visit_type(&p.ty);
+                    }
+                    self.visit_block(&h.body);
+                }
+            } else if let Some(m) = self.shared_q.pop() {
+                self.visit_type(&m.field.ty);
+                if let Some(d) = &m.field.default {
+                    self.visit_expr(d);
+                }
+            } else if let Some(ev) = self.event_q.pop() {
+                self.visit_event(ev);
+            } else {
+                break;
+            }
+        }
+    }
+
+    fn visit_event(&mut self, ev: &EventDef) {
+        if let Some(owner) = &ev.owner {
+            self.mark_named(owner);
+        }
+        if let Some(cond) = &ev.cond {
+            self.visit_cond(cond);
+        }
+        for (_, ty, _) in &ev.captures {
+            self.visit_type(ty);
+        }
+        self.visit_block(&ev.body);
+    }
+
+    fn visit_type(&mut self, ty: &Type) {
+        match ty {
+            Type::Named(name, _) => {
+                self.mark_named(name);
+            }
+            Type::Ptr(inner, _)
+            | Type::Range(inner)
+            | Type::Fail(inner)
+            | Type::Maybe(inner)
+            | Type::Array(inner, _)
+            | Type::Slice(inner, _)
+            | Type::Safe(inner)
+            | Type::Own(inner)
+            | Type::Chan(inner)
+            | Type::Commitment(inner) => self.visit_type(inner),
+            Type::Actor(inner) => {
+                if let Type::Named(name, _) = inner.as_ref() {
+                    self.mark_actor(name);
+                }
+                self.visit_type(inner);
+            }
+            Type::Or(a, b) | Type::Map(a, b, _) => {
+                self.visit_type(a);
+                self.visit_type(b);
+            }
+            Type::Tuple(items) | Type::Results(items) => {
+                for item in items {
+                    self.visit_type(item);
+                }
+            }
+            Type::Task(task) => {
+                for p in &task.params {
+                    self.visit_type(p);
+                }
+                self.visit_type(&task.ret);
+            }
+            Type::Closure(closure) => {
+                for p in &closure.task.params {
+                    self.visit_type(p);
+                }
+                self.visit_type(&closure.task.ret);
+            }
+            _ => {}
+        }
+    }
+
+    fn visit_pattern(&mut self, pat: &Pattern) {
+        match &pat.kind {
+            PatternKind::Variant { kind: Some(k), .. } => {
+                self.mark_kind(&k.0);
+            }
+            PatternKind::Typed { ty, .. } => self.visit_type(ty),
+            _ => {}
+        }
+    }
+
+    fn visit_cond(&mut self, cond: &Condition) {
+        for part in cond.parts() {
+            self.visit_expr(&part.value);
+            if let Some(pat) = &part.pattern {
+                self.visit_pattern(pat);
+            }
+        }
+    }
+
+    fn visit_target(&mut self, target: &Target) {
+        match target {
+            Target::Discard(_) => {}
+            Target::Place(e) => self.visit_expr(e),
+            Target::Tuple(parts, _) => {
+                for part in parts {
+                    self.visit_target(part);
+                }
+            }
+        }
+    }
+
+    fn visit_block(&mut self, block: &[Stmt]) {
+        for stmt in block {
+            self.visit_stmt(stmt);
+        }
+    }
+
+    fn visit_stmt(&mut self, stmt: &Stmt) {
+        match &stmt.kind {
+            StmtKind::Expr(e) => self.visit_expr(e),
+            StmtKind::Binding { names, init, .. } => {
+                for bound in names {
+                    for leaf in bound.leaves() {
+                        if let Some(ty) = &leaf.ty {
+                            self.visit_type(ty);
+                        }
+                    }
+                }
+                for e in init {
+                    self.visit_expr(e);
+                }
+            }
+            StmtKind::Assign(targets, values) => {
+                for t in targets {
+                    self.visit_target(t);
+                }
+                for v in values {
+                    self.visit_expr(v);
+                }
+            }
+            StmtKind::Step { target, value, .. } => {
+                self.visit_expr(target);
+                self.visit_expr(value);
+            }
+            StmtKind::When(arms, else_block) => {
+                for arm in arms {
+                    self.visit_cond(&arm.cond);
+                    self.visit_block(&arm.body);
+                }
+                if let Some(b) = else_block {
+                    self.visit_block(b);
+                }
+            }
+            StmtKind::Loop(cond, body, finally) => {
+                self.visit_cond(cond);
+                self.visit_block(body);
+                if let Some(b) = finally {
+                    self.visit_block(b);
+                }
+            }
+            StmtKind::Parted(parted) => {
+                self.visit_block(&parted.start);
+                if let Some(cond) = &parted.cond {
+                    self.visit_cond(cond);
+                }
+                self.visit_block(&parted.step);
+                self.visit_block(&parted.body);
+                if let Some(b) = &parted.finally {
+                    self.visit_block(b);
+                }
+            }
+            StmtKind::Block(body) => self.visit_block(body),
+            StmtKind::Each(_, _, over, body, finally) => {
+                self.visit_expr(over);
+                self.visit_block(body);
+                if let Some(b) = finally {
+                    self.visit_block(b);
+                }
+            }
+            StmtKind::Named(_, inner) => self.visit_stmt(inner),
+            StmtKind::Break(_, value) => {
+                if let Some(v) = value {
+                    self.visit_expr(v);
+                }
+            }
+            StmtKind::Continue(_) | StmtKind::Region { .. } => {}
+            StmtKind::Turns(turns) => {
+                for turn in turns {
+                    self.visit_block(turn);
+                }
+            }
+            StmtKind::Match(value, cases) => {
+                self.visit_expr(value);
+                for case in cases {
+                    self.visit_pattern(&case.pattern);
+                    self.visit_block(&case.body);
+                }
+            }
+            StmtKind::Select(sel) => {
+                for arm in &sel.arms {
+                    match &arm.kind {
+                        SelectArmKind::Recv { chan, .. }
+                        | SelectArmKind::RecvNone { chan } => self.visit_expr(chan),
+                        SelectArmKind::Send { value, chan } => {
+                            self.visit_expr(value);
+                            self.visit_expr(chan);
+                        }
+                        SelectArmKind::After { ms } => self.visit_expr(ms),
+                    }
+                    self.visit_block(&arm.body);
+                }
+                if let Some(ow) = &sel.otherwise {
+                    self.visit_block(ow);
+                }
+            }
+            StmtKind::Event(ev) => self.visit_event(ev),
+            StmtKind::Send(values) | StmtKind::SetResults(_, values) => {
+                for v in values {
+                    self.visit_expr(v);
+                }
+            }
+            StmtKind::Assert {
+                condition, message, ..
+            } => {
+                self.visit_expr(condition);
+                if let Some(m) = message {
+                    self.visit_expr(m);
+                }
+            }
+        }
+    }
+
+    fn visit_expr(&mut self, e: &Expr) {
+        if let Some(ty) = &e.ty {
+            self.visit_type(ty);
+        }
+        match &e.kind {
+            ExprKind::IntLit(_)
+            | ExprKind::FloatLit(_)
+            | ExprKind::CharLit(_)
+            | ExprKind::BoolLit(_)
+            | ExprKind::TextLit(_)
+            | ExprKind::NoneLit
+            | ExprKind::Var(_)
+            | ExprKind::RegionAfter(_) => {}
+            ExprKind::Macro { value, .. } => self.visit_expr(value),
+            ExprKind::TaskValue(name) => self.mark_task(name),
+            ExprKind::Closure { lambda, .. } => self.mark_task(lambda),
+            ExprKind::Invoke { callee, args } => {
+                self.visit_expr(callee);
+                for a in args {
+                    self.visit_expr(a);
+                }
+            }
+            ExprKind::Kept { value, .. }
+            | ExprKind::Spread(value)
+            | ExprKind::Field(value, _)
+            | ExprKind::Unary(_, value)
+            | ExprKind::Deref(value)
+            | ExprKind::Ref(value)
+            | ExprKind::Own(value)
+            | ExprKind::ChanRecv(value)
+            | ExprKind::Doing(value)
+            | ExprKind::Widen(value)
+            | ExprKind::Pipe(value)
+            | ExprKind::Piped(value)
+            | ExprKind::Try(value)
+            | ExprKind::Fail(value)
+            | ExprKind::Wrap(value) => self.visit_expr(value),
+            ExprKind::Index(a, b)
+            | ExprKind::Lookup(a, b)
+            | ExprKind::Repeat { value: a, count: b }
+            | ExprKind::Binary(_, a, b)
+            | ExprKind::ChanSend(a, b) => {
+                self.visit_expr(a);
+                self.visit_expr(b);
+            }
+            ExprKind::Array(items) | ExprKind::Tuple(items) => {
+                for item in items {
+                    self.visit_expr(item);
+                }
+            }
+            ExprKind::Pairs(pairs) => {
+                for (k, v) in pairs {
+                    self.visit_expr(k);
+                    self.visit_expr(v);
+                }
+            }
+            ExprKind::Call { name, types, args } => {
+                if types.is_empty() {
+                    self.mark_task(name);
+                } else {
+                    let given: Vec<Type> = types.iter().map(|(ty, _)| ty.clone()).collect();
+                    let called = instance_name(name, &given);
+                    self.mark_task(&called);
+                    self.mark_task(name);
+                }
+                for (ty, _) in types {
+                    self.visit_type(ty);
+                }
+                for a in args {
+                    self.visit_expr(a);
+                }
+            }
+            ExprKind::Spawn { actor, args, .. } => {
+                self.mark_actor(actor);
+                for a in args {
+                    self.visit_expr(a);
+                }
+            }
+            ExprKind::New { ty, value, .. } => {
+                self.visit_type(ty);
+                self.visit_expr(value);
+            }
+            ExprKind::Shortcut { value, .. } => self.visit_expr(value),
+            ExprKind::MapOp { map, key, .. } => {
+                self.visit_expr(map);
+                if let Some(k) = key {
+                    self.visit_expr(k);
+                }
+            }
+            ExprKind::SafeBlock(sb) => {
+                if let SafeTier::Explicit(targets) = &sb.tier {
+                    for t in targets {
+                        self.visit_expr(&t.place);
+                    }
+                }
+                if let Some(ms) = &sb.timeout_ms {
+                    self.visit_expr(ms);
+                }
+                for lock in &sb.resolved {
+                    match &lock.target {
+                        ResolvedLockTarget::Var { ty, .. }
+                        | ResolvedLockTarget::ExplicitTarget { ty, .. } => self.visit_type(ty),
+                        ResolvedLockTarget::Shared { shape, field, ty } => {
+                            self.mark_shared(shape, field);
+                            self.visit_type(ty);
+                        }
+                        ResolvedLockTarget::Region { .. } => {}
+                    }
+                }
+                self.visit_block(&sb.body);
+            }
+            ExprKind::Shared { shape, field } => self.mark_shared(shape, field),
+            ExprKind::TypeOf(ty) => self.visit_type(ty),
+            ExprKind::StructInit {
+                name,
+                types,
+                fields,
+            } => {
+                self.mark_shape(name);
+                for (ty, _) in types {
+                    self.visit_type(ty);
+                }
+                for f in fields {
+                    self.visit_expr(&f.value);
+                }
+            }
+            ExprKind::Construct {
+                kind, args, types, ..
+            } => {
+                self.mark_kind(kind);
+                for (ty, _) in types {
+                    self.visit_type(ty);
+                }
+                for a in args {
+                    self.visit_expr(a);
+                }
+            }
+            ExprKind::Range(a, b, step, _) => {
+                self.visit_expr(a);
+                self.visit_expr(b);
+                if let Some(s) = step {
+                    self.visit_expr(s);
+                }
+            }
+            ExprKind::ErrPipe { value, step, .. } => {
+                self.visit_expr(value);
+                self.visit_expr(step);
+            }
+            ExprKind::PlanB { value, body, .. } => {
+                self.visit_expr(value);
+                self.visit_block(body);
+            }
+            ExprKind::Choice(stmt) => self.visit_stmt(stmt),
+            ExprKind::LoopValue(vl) => self.visit_stmt(&vl.stmt),
+            ExprKind::Scan { args, .. } | ExprKind::Join { parts: args, .. } => {
+                for a in args {
+                    self.visit_expr(a);
+                }
+            }
+            ExprKind::ToText { value, .. }
+            | ExprKind::ToJson { value, .. }
+            | ExprKind::Copy { value, .. } => self.visit_expr(value),
+            ExprKind::MethodCall { value, args, .. } => {
+                self.visit_expr(value);
+                for a in args {
+                    self.visit_expr(a);
+                }
+            }
+            ExprKind::Edit { items, args, .. } => {
+                self.visit_expr(items);
+                for a in args {
+                    self.visit_expr(a);
+                }
+            }
+        }
     }
 }
