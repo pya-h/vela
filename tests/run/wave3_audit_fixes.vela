@@ -1,0 +1,76 @@
+; Regression tests for Wave 1-3 audit fixes:
+; - negated #MACRO integer constants promoted to int64_t (no 32-bit C overflow)
+; - pointer-escape (&x) disables L4 and fast each assumptions
+; - &a[0] and PlanB rebinding disqualify C11 restrict
+; - RFC 9112 header-name whitespace, decimal-only Content-Length, and case-insensitive chunked TE
+include std/web { parse_request }
+
+#NEG_MILLION = -1000000
+
+task check_escaped_loop_and_each() -> int
+    region r
+    flex xs = new [int]([1, 2, 3, 4, 5]) at r
+    flex alt = new [int]([90, 91]) at r
+    flex& pxs = &xs
+    flex acc = 0
+    each i in 0..2
+        acc += xs[i]
+        when i == 0
+            pxs = alt
+        fi
+    fi
+
+    flex n = 3
+    flex& pn = &n
+    flex k = 0
+    flex trips = 0
+    loop k < n
+        trips += 1
+        when k == 0
+            pn = 1
+        fi
+        k += 1
+    fi
+    <- acc * 10 + trips
+fi
+
+task check_restrict_planb_rebind() -> int
+    region r
+    flex b = new [int]([1, 2, 3, 4]) at r
+    when true
+        flex a = new [int]([0, 0, 0, 0]) at r
+        a[0] = 0
+    fi
+    flex opt: maybe int = none
+    fixed out = opt {
+        flex a = b
+        each i in 0..4
+            a[i] = b[i] + 1
+        fi
+        b[0] * 10 + b[3]
+    }
+    <- out
+fi
+
+task check_parse_reject(label: text, raw: text@r, r: region default)
+    fixed res = parse_request(raw, r) { failure _
+        show(label, ": rejected")
+        <-
+    }
+    show(label, ": accepted body=", res.body_data)
+fi
+
+task main()
+    show(NEG_MILLION * NEG_MILLION)
+    show(NEG_MILLION * 1000000)
+    show(check_escaped_loop_and_each())
+    show(check_restrict_planb_rebind())
+
+    region r default
+    check_parse_reject("cl-hex", "POST / HTTP/1.1\r\nContent-Length: 0x10\r\n\r\n", r)
+    check_parse_reject("cl-oct", "POST / HTTP/1.1\r\nContent-Length: 0o10\r\n\r\n", r)
+    check_parse_reject("cl-bin", "POST / HTTP/1.1\r\nContent-Length: 0b10\r\n\r\n", r)
+    check_parse_reject("cl-ws-before-colon", "POST / HTTP/1.1\r\nContent-Length : 5\r\n\r\nhello", r)
+    check_parse_reject("cl-leading-ws", "POST / HTTP/1.1\r\n Content-Length: 5\r\n\r\nhello", r)
+    check_parse_reject("te-upper-chunked", "POST / HTTP/1.1\r\nTransfer-Encoding: CHUNKED\r\n\r\n5\r\nhello\r\n0\r\n\r\n", r)
+fi

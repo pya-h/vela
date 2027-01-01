@@ -1366,11 +1366,16 @@ impl Generator {
     }
 
     fn macro_value(&mut self, value: &Expr) -> Result<String> {
-        Ok(match (&value.kind, value.ty()?) {
-            (ExprKind::IntLit(i64::MIN), Type::Int) => {
+        if *value.ty()? == Type::Int
+            && let Some(n) = const_i64(value)
+        {
+            return Ok(if n == i64::MIN {
                 "(-INT64_C(9223372036854775807) - 1)".to_string()
-            }
-            (ExprKind::IntLit(n), Type::Int) => format!("INT64_C({})", n),
+            } else {
+                format!("INT64_C({})", n)
+            });
+        }
+        Ok(match (&value.kind, value.ty()?) {
             (ExprKind::IntLit(n), _) => format!("((uint8_t){})", n),
             _ => self.gen_expr(value)?,
         })
@@ -1426,6 +1431,9 @@ impl Generator {
         self.block_safe_arrays.clear();
         self.safe_cleanups.clear();
         self.escaped_locals.clear();
+        self.int_ranges.clear();
+        self.fresh_unique_slices.clear();
+        self.unchecked_adds.clear();
         self.task = format!("{}__step", actor_name);
 
         self.w.open(&format!("static void {}__step(void* vela__raw_ctx)", actor_name));
@@ -11451,7 +11459,7 @@ impl Generator {
                         || (matches!(op, BinaryOp::Add | BinaryOp::Sub | BinaryOp::Mul)
                             && self.eval_int_range(e).is_some()))
                 {
-                    (left, right)
+                    (format!("(int64_t)({})", left), format!("(int64_t)({})", right))
                 } else if let Some(helper) = checked_int_helper(op, e, r)? {
                     return Ok(format!(
                         "vela__rt__{}({}, {}, {})",
@@ -12375,7 +12383,11 @@ fn collect_escaped_stmt(stmt: &Stmt, escaped: &mut HashSet<String>) {
         }
         StmtKind::Block(body) => collect_escaped_stmts(body, escaped),
         StmtKind::Each(_, _, range, body, finally) => {
-            collect_escaped_expr(range, escaped);
+            if let ExprKind::Ref(inner) = &range.kind {
+                collect_escaped_expr(inner, escaped);
+            } else {
+                collect_escaped_expr(range, escaped);
+            }
             collect_escaped_stmts(body, escaped);
             if let Some(finally) = finally {
                 collect_escaped_stmts(finally, escaped);
@@ -12472,11 +12484,16 @@ fn collect_escaped_expr(e: &Expr, escaped: &mut HashSet<String>) {
         | ExprKind::ToText { value, .. }
         | ExprKind::ToJson { value, .. }
         | ExprKind::Copy { value, .. } => collect_escaped_expr(value, escaped),
+        ExprKind::Ref(inner) => {
+            if let Some(name) = root_var(inner) {
+                escaped.insert(name.to_string());
+            }
+            collect_escaped_expr(inner, escaped);
+        }
         ExprKind::Spread(inner)
         | ExprKind::Field(inner, _)
         | ExprKind::Unary(_, inner)
         | ExprKind::Deref(inner)
-        | ExprKind::Ref(inner)
         | ExprKind::Own(inner)
         | ExprKind::ChanRecv(inner)
         | ExprKind::Doing(inner)
@@ -13124,8 +13141,21 @@ fn collect_loop_ind_indices(
                 }
             }
             StmtKind::Assign(targets, values) => {
-                for t in targets {
-                    collect_ind_target(cg, ind_name, ind_c, hazards, t, guards, seen_guards, indices);
+                let skip_lhs = matches!((targets.as_slice(), values.as_slice()), ([Target::Place(lhs)], [rhs])
+                    if (has_prelude(rhs) || !changes_nothing(rhs))
+                        && matches!(&lhs.kind, ExprKind::Index(base, _) if matches!(base.ty, Some(Type::Slice(..))))
+                        && !matches!(
+                            &rhs.kind,
+                            ExprKind::Binary(_, read, by)
+                                if read.span == lhs.span
+                                    && matches!(read.kind, ExprKind::Index(..))
+                                    && changes_nothing(by)
+                                    && !has_prelude(by)
+                        ));
+                if !skip_lhs {
+                    for t in targets {
+                        collect_ind_target(cg, ind_name, ind_c, hazards, t, guards, seen_guards, indices);
+                    }
                 }
                 for v in values {
                     collect_ind_expr(cg, ind_name, ind_c, hazards, v, guards, seen_guards, indices);
@@ -13482,22 +13512,22 @@ fn scan_fresh_slices_stmts(
                     candidates.insert(bound.name.clone());
                 }
                 for value in init {
-                    scan_fresh_slices_expr(value, disqualified);
+                    scan_fresh_slices_expr(value, counts, disqualified);
                 }
             }
             StmtKind::Assign(targets, values) => {
                 for target in targets {
-                    scan_fresh_slices_target(target, disqualified);
+                    scan_fresh_slices_target(target, counts, disqualified);
                 }
                 for value in values {
-                    scan_fresh_slices_expr(value, disqualified);
+                    scan_fresh_slices_expr(value, counts, disqualified);
                 }
             }
             StmtKind::Step { target, value, .. } => {
-                scan_fresh_slices_place(target, disqualified);
-                scan_fresh_slices_expr(value, disqualified);
+                scan_fresh_slices_place(target, counts, disqualified);
+                scan_fresh_slices_expr(value, counts, disqualified);
             }
-            StmtKind::Expr(e) => scan_fresh_slices_expr(e, disqualified),
+            StmtKind::Expr(e) => scan_fresh_slices_expr(e, counts, disqualified),
             StmtKind::When(arms, else_b) => {
                 for arm in arms {
                     for part in arm.cond.parts() {
@@ -13508,7 +13538,7 @@ fn scan_fresh_slices_stmts(
                                 *counts.entry(b).or_insert(0) += 1;
                             }
                         }
-                        scan_fresh_slices_expr(&part.value, disqualified);
+                        scan_fresh_slices_expr(&part.value, counts, disqualified);
                     }
                     scan_fresh_slices_stmts(&arm.body, counts, candidates, disqualified);
                 }
@@ -13525,7 +13555,7 @@ fn scan_fresh_slices_stmts(
                             *counts.entry(b).or_insert(0) += 1;
                         }
                     }
-                    scan_fresh_slices_expr(&part.value, disqualified);
+                    scan_fresh_slices_expr(&part.value, counts, disqualified);
                 }
                 scan_fresh_slices_stmts(body, counts, candidates, disqualified);
                 if let Some(finally) = finally {
@@ -13543,7 +13573,7 @@ fn scan_fresh_slices_stmts(
                                 *counts.entry(b).or_insert(0) += 1;
                             }
                         }
-                        scan_fresh_slices_expr(&part.value, disqualified);
+                        scan_fresh_slices_expr(&part.value, counts, disqualified);
                     }
                 }
                 scan_fresh_slices_stmts(&parted.step, counts, candidates, disqualified);
@@ -13557,7 +13587,7 @@ fn scan_fresh_slices_stmts(
                 if let Some((sec, _)) = second {
                     *counts.entry(sec.clone()).or_insert(0) += 1;
                 }
-                scan_fresh_slices_expr(range, disqualified);
+                scan_fresh_slices_expr(range, counts, disqualified);
                 scan_fresh_slices_stmts(body, counts, candidates, disqualified);
                 if let Some(finally) = finally {
                     scan_fresh_slices_stmts(finally, counts, candidates, disqualified);
@@ -13575,7 +13605,7 @@ fn scan_fresh_slices_stmts(
                 }
             }
             StmtKind::Match(subject, cases) => {
-                scan_fresh_slices_expr(subject, disqualified);
+                scan_fresh_slices_expr(subject, counts, disqualified);
                 for case in cases {
                     let mut binds = HashSet::new();
                     collect_pattern_bindings(&case.pattern, &mut binds);
@@ -13587,20 +13617,20 @@ fn scan_fresh_slices_stmts(
             }
             StmtKind::Send(values) | StmtKind::SetResults(_, values) => {
                 for value in values {
-                    scan_fresh_slices_expr(value, disqualified);
+                    scan_fresh_slices_expr(value, counts, disqualified);
                 }
             }
             StmtKind::Break(_, value) => {
                 if let Some(value) = value {
-                    scan_fresh_slices_expr(value, disqualified);
+                    scan_fresh_slices_expr(value, counts, disqualified);
                 }
             }
             StmtKind::Assert {
                 condition, message, ..
             } => {
-                scan_fresh_slices_expr(condition, disqualified);
+                scan_fresh_slices_expr(condition, counts, disqualified);
                 if let Some(message) = message {
-                    scan_fresh_slices_expr(message, disqualified);
+                    scan_fresh_slices_expr(message, counts, disqualified);
                 }
             }
             StmtKind::Select(sel) => {
@@ -13608,17 +13638,17 @@ fn scan_fresh_slices_stmts(
                     match &arm.kind {
                         SelectArmKind::Recv { name, chan, .. } => {
                             *counts.entry(name.clone()).or_insert(0) += 1;
-                            scan_fresh_slices_expr(chan, disqualified);
+                            scan_fresh_slices_expr(chan, counts, disqualified);
                         }
                         SelectArmKind::RecvNone { chan } => {
-                            scan_fresh_slices_expr(chan, disqualified);
+                            scan_fresh_slices_expr(chan, counts, disqualified);
                         }
                         SelectArmKind::Send { value, chan } => {
-                            scan_fresh_slices_expr(value, disqualified);
-                            scan_fresh_slices_expr(chan, disqualified);
+                            scan_fresh_slices_expr(value, counts, disqualified);
+                            scan_fresh_slices_expr(chan, counts, disqualified);
                         }
                         SelectArmKind::After { ms } => {
-                            scan_fresh_slices_expr(ms, disqualified);
+                            scan_fresh_slices_expr(ms, counts, disqualified);
                         }
                     }
                     scan_fresh_slices_stmts(&arm.body, counts, candidates, disqualified);
@@ -13633,7 +13663,7 @@ fn scan_fresh_slices_stmts(
                 }
                 if let Some(cond) = &ev.cond {
                     for part in cond.parts() {
-                        scan_fresh_slices_expr(&part.value, disqualified);
+                        scan_fresh_slices_expr(&part.value, counts, disqualified);
                     }
                 }
                 scan_fresh_slices_stmts(&ev.body, counts, candidates, disqualified);
@@ -13643,31 +13673,43 @@ fn scan_fresh_slices_stmts(
     }
 }
 
-fn scan_fresh_slices_target(target: &Target, disqualified: &mut HashSet<String>) {
+fn scan_fresh_slices_target(
+    target: &Target,
+    counts: &mut HashMap<String, usize>,
+    disqualified: &mut HashSet<String>,
+) {
     match target {
         Target::Discard(_) => {}
         Target::Tuple(parts, _) => {
             for part in parts {
-                scan_fresh_slices_target(part, disqualified);
+                scan_fresh_slices_target(part, counts, disqualified);
             }
         }
-        Target::Place(expr) => scan_fresh_slices_place(expr, disqualified),
+        Target::Place(expr) => scan_fresh_slices_place(expr, counts, disqualified),
     }
 }
 
-fn scan_fresh_slices_place(expr: &Expr, disqualified: &mut HashSet<String>) {
+fn scan_fresh_slices_place(
+    expr: &Expr,
+    counts: &mut HashMap<String, usize>,
+    disqualified: &mut HashSet<String>,
+) {
     match &expr.kind {
         ExprKind::Index(base, idx)
             if matches!(&base.kind, ExprKind::Var(_))
                 && !matches!(idx.kind, ExprKind::Range(..)) =>
         {
-            scan_fresh_slices_expr(idx, disqualified);
+            scan_fresh_slices_expr(idx, counts, disqualified);
         }
-        _ => scan_fresh_slices_expr(expr, disqualified),
+        _ => scan_fresh_slices_expr(expr, counts, disqualified),
     }
 }
 
-fn scan_fresh_slices_expr(e: &Expr, disqualified: &mut HashSet<String>) {
+fn scan_fresh_slices_expr(
+    e: &Expr,
+    counts: &mut HashMap<String, usize>,
+    disqualified: &mut HashSet<String>,
+) {
     match &e.kind {
         ExprKind::Var(name) => {
             disqualified.insert(name.clone());
@@ -13676,7 +13718,7 @@ fn scan_fresh_slices_expr(e: &Expr, disqualified: &mut HashSet<String>) {
             if matches!(&base.kind, ExprKind::Var(_))
                 && !matches!(idx.kind, ExprKind::Range(..)) =>
         {
-            scan_fresh_slices_expr(idx, disqualified);
+            scan_fresh_slices_expr(idx, counts, disqualified);
         }
         ExprKind::Field(base, field)
             if matches!(&base.kind, ExprKind::Var(_)) && field == "len" => {}
@@ -13696,11 +13738,16 @@ fn scan_fresh_slices_expr(e: &Expr, disqualified: &mut HashSet<String>) {
                 disqualified.insert(place.name.clone());
             }
         }
+        ExprKind::Ref(inner) => {
+            if let Some(name) = root_var(inner) {
+                disqualified.insert(name.to_string());
+            }
+            scan_fresh_slices_expr(inner, counts, disqualified);
+        }
         ExprKind::Spread(inner)
         | ExprKind::Field(inner, _)
         | ExprKind::Unary(_, inner)
         | ExprKind::Deref(inner)
-        | ExprKind::Ref(inner)
         | ExprKind::Own(inner)
         | ExprKind::ChanRecv(inner)
         | ExprKind::Doing(inner)
@@ -13715,7 +13762,7 @@ fn scan_fresh_slices_expr(e: &Expr, disqualified: &mut HashSet<String>) {
         | ExprKind::Shortcut { value: inner, .. }
         | ExprKind::ToText { value: inner, .. }
         | ExprKind::ToJson { value: inner, .. }
-        | ExprKind::Copy { value: inner, .. } => scan_fresh_slices_expr(inner, disqualified),
+        | ExprKind::Copy { value: inner, .. } => scan_fresh_slices_expr(inner, counts, disqualified),
         ExprKind::Index(a, b)
         | ExprKind::Lookup(a, b)
         | ExprKind::ChanSend(a, b)
@@ -13724,31 +13771,31 @@ fn scan_fresh_slices_expr(e: &Expr, disqualified: &mut HashSet<String>) {
             value: a, step: b, ..
         }
         | ExprKind::Repeat { value: a, count: b } => {
-            scan_fresh_slices_expr(a, disqualified);
-            scan_fresh_slices_expr(b, disqualified);
+            scan_fresh_slices_expr(a, counts, disqualified);
+            scan_fresh_slices_expr(b, counts, disqualified);
         }
         ExprKind::Range(a, b, step, _) => {
-            scan_fresh_slices_expr(a, disqualified);
-            scan_fresh_slices_expr(b, disqualified);
+            scan_fresh_slices_expr(a, counts, disqualified);
+            scan_fresh_slices_expr(b, counts, disqualified);
             if let Some(step) = step {
-                scan_fresh_slices_expr(step, disqualified);
+                scan_fresh_slices_expr(step, counts, disqualified);
             }
         }
         ExprKind::Array(items) | ExprKind::Tuple(items) => {
             for item in items {
-                scan_fresh_slices_expr(item, disqualified);
+                scan_fresh_slices_expr(item, counts, disqualified);
             }
         }
         ExprKind::Pairs(pairs) => {
             for (k, v) in pairs {
-                scan_fresh_slices_expr(k, disqualified);
-                scan_fresh_slices_expr(v, disqualified);
+                scan_fresh_slices_expr(k, counts, disqualified);
+                scan_fresh_slices_expr(v, counts, disqualified);
             }
         }
         ExprKind::Invoke { callee, args } => {
-            scan_fresh_slices_expr(callee, disqualified);
+            scan_fresh_slices_expr(callee, counts, disqualified);
             for arg in args {
-                scan_fresh_slices_expr(arg, disqualified);
+                scan_fresh_slices_expr(arg, counts, disqualified);
             }
         }
         ExprKind::Call { args, .. }
@@ -13757,61 +13804,71 @@ fn scan_fresh_slices_expr(e: &Expr, disqualified: &mut HashSet<String>) {
         | ExprKind::Scan { args, .. }
         | ExprKind::Join { parts: args, .. } => {
             for arg in args {
-                scan_fresh_slices_expr(arg, disqualified);
+                scan_fresh_slices_expr(arg, counts, disqualified);
             }
         }
         ExprKind::MapOp { map, key, .. } => {
-            scan_fresh_slices_expr(map, disqualified);
+            scan_fresh_slices_expr(map, counts, disqualified);
             if let Some(key) = key {
-                scan_fresh_slices_expr(key, disqualified);
+                scan_fresh_slices_expr(key, counts, disqualified);
             }
         }
         ExprKind::StructInit { fields, .. } => {
             for field in fields {
-                scan_fresh_slices_expr(&field.value, disqualified);
+                scan_fresh_slices_expr(&field.value, counts, disqualified);
             }
         }
         ExprKind::MethodCall { value, args, .. } => {
-            scan_fresh_slices_expr(value, disqualified);
+            scan_fresh_slices_expr(value, counts, disqualified);
             for arg in args {
-                scan_fresh_slices_expr(arg, disqualified);
+                scan_fresh_slices_expr(arg, counts, disqualified);
             }
         }
         ExprKind::SafeBlock(sb) => {
-            let mut dummy_counts = HashMap::new();
+            if let SafeTier::Explicit(targets) = &sb.tier {
+                for target in targets {
+                    if let Some((name, _)) = &target.name {
+                        *counts.entry(name.clone()).or_insert(0) += 1;
+                    }
+                    if let Some(name) = root_var(&target.place) {
+                        disqualified.insert(name.to_string());
+                    }
+                    scan_fresh_slices_expr(&target.place, counts, disqualified);
+                }
+            }
+            if let Some(timeout) = &sb.timeout_ms {
+                scan_fresh_slices_expr(timeout, counts, disqualified);
+            }
             let mut dummy_cands = HashSet::new();
-            scan_fresh_slices_stmts(&sb.body, &mut dummy_counts, &mut dummy_cands, disqualified);
+            scan_fresh_slices_stmts(&sb.body, counts, &mut dummy_cands, disqualified);
         }
         ExprKind::PlanB { value, body, .. } => {
-            scan_fresh_slices_expr(value, disqualified);
-            let mut dummy_counts = HashMap::new();
+            scan_fresh_slices_expr(value, counts, disqualified);
             let mut dummy_cands = HashSet::new();
-            scan_fresh_slices_stmts(body, &mut dummy_counts, &mut dummy_cands, disqualified);
+            scan_fresh_slices_stmts(body, counts, &mut dummy_cands, disqualified);
         }
         ExprKind::Choice(choice) => {
-            let mut dummy_counts = HashMap::new();
             let mut dummy_cands = HashSet::new();
             scan_fresh_slices_stmts(
                 std::slice::from_ref(choice),
-                &mut dummy_counts,
+                counts,
                 &mut dummy_cands,
                 disqualified,
             );
         }
         ExprKind::LoopValue(vl) => {
-            let mut dummy_counts = HashMap::new();
             let mut dummy_cands = HashSet::new();
             scan_fresh_slices_stmts(
                 std::slice::from_ref(&vl.stmt),
-                &mut dummy_counts,
+                counts,
                 &mut dummy_cands,
                 disqualified,
             );
         }
         ExprKind::Edit { items, args, .. } => {
-            scan_fresh_slices_expr(items, disqualified);
+            scan_fresh_slices_expr(items, counts, disqualified);
             for arg in args {
-                scan_fresh_slices_expr(arg, disqualified);
+                scan_fresh_slices_expr(arg, counts, disqualified);
             }
         }
     }

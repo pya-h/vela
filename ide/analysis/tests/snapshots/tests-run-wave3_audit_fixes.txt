@@ -1,0 +1,138 @@
+  1 | ; Regression tests for Wave 1-3 audit fixes:
+    | comment:; Regression tests for Wave 1-3 audit fixes:
+  2 | ; - negated #MACRO integer constants promoted to int64_t (no 32-bit C overflow)
+    | comment:; - negated #MACRO integer constants promoted to int64_t (no 32-bit C overflow)
+  3 | ; - pointer-escape (&x) disables L4 and fast each assumptions
+    | comment:; - pointer-escape (&x) disables L4 and fast each assumptions
+  4 | ; - &a[0] and PlanB rebinding disqualify C11 restrict
+    | comment:; - &a[0] and PlanB rebinding disqualify C11 restrict
+  5 | ; - RFC 9112 header-name whitespace, decimal-only Content-Length, and case-insensitive chunked TE
+    | comment:; - RFC 9112 header-name whitespace, decimal-only Content-Length, and case-insensitive chunked TE
+  6 | include std/web { parse_request }
+    | keyword:include  module:std  operator:/  module:web  punctuation:{  task:parse_request  punctuation:}
+  8 | #NEG_MILLION = -1000000
+    | keyword:#  variant:NEG_MILLION  operator:=  operator:-  number:1000000
+ 10 | task check_escaped_loop_and_each() -> int
+    | keyword:task  task:check_escaped_loop_and_each  punctuation:(  punctuation:)  operator:->  type-builtin:int
+ 11 |     region r
+    | keyword:region  region:r
+ 12 |     flex xs = new [int]([1, 2, 3, 4, 5]) at r
+    | keyword:flex  variable:xs  operator:=  keyword:new  punctuation:[  type-builtin:int  punctuation:]  punctuation:(  punctuation:[  number:1  punctuation:,  number:2  punctuation:,  number:3  punctuation:,  number:4  punctuation:,  number:5  punctuation:]  punctuation:)  keyword:at  region:r
+ 13 |     flex alt = new [int]([90, 91]) at r
+    | keyword:flex  variable:alt  operator:=  keyword:new  punctuation:[  type-builtin:int  punctuation:]  punctuation:(  punctuation:[  number:90  punctuation:,  number:91  punctuation:]  punctuation:)  keyword:at  region:r
+ 14 |     flex& pxs = &xs
+    | keyword:flex  keyword:&  variable:pxs  operator:=  operator:&  variable:xs
+ 15 |     flex acc = 0
+    | keyword:flex  variable:acc  operator:=  number:0
+ 16 |     each i in 0..2
+    | keyword:each  variable:i  keyword:in  number:0  operator:..  number:2
+ 17 |         acc += xs[i]
+    | variable:acc  operator:+=  variable:xs  punctuation:[  variable:i  punctuation:]
+ 18 |         when i == 0
+    | keyword:when  variable:i  operator:==  number:0
+ 19 |             pxs = alt
+    | variable:pxs  operator:=  variable:alt
+ 20 |         fi
+    | keyword:fi
+ 21 |     fi
+    | keyword:fi
+ 23 |     flex n = 3
+    | keyword:flex  variable:n  operator:=  number:3
+ 24 |     flex& pn = &n
+    | keyword:flex  keyword:&  variable:pn  operator:=  operator:&  variable:n
+ 25 |     flex k = 0
+    | keyword:flex  variable:k  operator:=  number:0
+ 26 |     flex trips = 0
+    | keyword:flex  variable:trips  operator:=  number:0
+ 27 |     loop k < n
+    | keyword:loop  variable:k  operator:<  variable:n
+ 28 |         trips += 1
+    | variable:trips  operator:+=  number:1
+ 29 |         when k == 0
+    | keyword:when  variable:k  operator:==  number:0
+ 30 |             pn = 1
+    | variable:pn  operator:=  number:1
+ 31 |         fi
+    | keyword:fi
+ 32 |         k += 1
+    | variable:k  operator:+=  number:1
+ 33 |     fi
+    | keyword:fi
+ 34 |     <- acc * 10 + trips
+    | keyword:<-  variable:acc  operator:*  number:10  operator:+  variable:trips
+ 35 | fi
+    | keyword:fi
+ 37 | task check_restrict_planb_rebind() -> int
+    | keyword:task  task:check_restrict_planb_rebind  punctuation:(  punctuation:)  operator:->  type-builtin:int
+ 38 |     region r
+    | keyword:region  region:r
+ 39 |     flex b = new [int]([1, 2, 3, 4]) at r
+    | keyword:flex  variable:b  operator:=  keyword:new  punctuation:[  type-builtin:int  punctuation:]  punctuation:(  punctuation:[  number:1  punctuation:,  number:2  punctuation:,  number:3  punctuation:,  number:4  punctuation:]  punctuation:)  keyword:at  region:r
+ 40 |     when true
+    | keyword:when  keyword:true
+ 41 |         flex a = new [int]([0, 0, 0, 0]) at r
+    | keyword:flex  variable:a  operator:=  keyword:new  punctuation:[  type-builtin:int  punctuation:]  punctuation:(  punctuation:[  number:0  punctuation:,  number:0  punctuation:,  number:0  punctuation:,  number:0  punctuation:]  punctuation:)  keyword:at  region:r
+ 42 |         a[0] = 0
+    | variable:a  punctuation:[  number:0  punctuation:]  operator:=  number:0
+ 43 |     fi
+    | keyword:fi
+ 44 |     flex opt: maybe int = none
+    | keyword:flex  variable:opt  punctuation::  keyword:maybe  type-builtin:int  operator:=  keyword:none
+ 45 |     fixed out = opt {
+    | keyword:fixed  variable:out  operator:=  variable:opt  punctuation:{
+ 46 |         flex a = b
+    | keyword:flex  variable:a  operator:=  variable:b
+ 47 |         each i in 0..4
+    | keyword:each  variable:i  keyword:in  number:0  operator:..  number:4
+ 48 |             a[i] = b[i] + 1
+    | variable:a  punctuation:[  variable:i  punctuation:]  operator:=  variable:b  punctuation:[  variable:i  punctuation:]  operator:+  number:1
+ 49 |         fi
+    | keyword:fi
+ 50 |         b[0] * 10 + b[3]
+    | variable:b  punctuation:[  number:0  punctuation:]  operator:*  number:10  operator:+  variable:b  punctuation:[  number:3  punctuation:]
+ 51 |     }
+    | punctuation:}
+ 52 |     <- out
+    | keyword:<-  variable:out
+ 53 | fi
+    | keyword:fi
+ 55 | task check_parse_reject(label: text, raw: text@r, r: region default)
+    | keyword:task  task:check_parse_reject  punctuation:(  parameter:label  punctuation::  type-builtin:text  punctuation:,  parameter:raw  punctuation::  type-builtin:text  operator:@  region:r  punctuation:,  region:r  punctuation::  keyword:region  keyword:default  punctuation:)
+ 56 |     fixed res = parse_request(raw, r) { failure _
+    | keyword:fixed  variable:res  operator:=  task:parse_request  punctuation:(  parameter:raw  punctuation:,  region:r  punctuation:)  punctuation:{  keyword:failure  keyword:_
+ 57 |         show(label, ": rejected")
+    | builtin-fn:show  punctuation:(  parameter:label  punctuation:,  string:": rejected"  punctuation:)
+ 58 |         <-
+    | keyword:<-
+ 59 |     }
+    | punctuation:}
+ 60 |     show(label, ": accepted body=", res.body_data)
+    | builtin-fn:show  punctuation:(  parameter:label  punctuation:,  string:": accepted body="  punctuation:,  variable:res  punctuation:.  field:body_data  punctuation:)
+ 61 | fi
+    | keyword:fi
+ 63 | task main()
+    | keyword:task  task:main  punctuation:(  punctuation:)
+ 64 |     show(NEG_MILLION * NEG_MILLION)
+    | builtin-fn:show  punctuation:(  variant:NEG_MILLION  operator:*  variant:NEG_MILLION  punctuation:)
+ 65 |     show(NEG_MILLION * 1000000)
+    | builtin-fn:show  punctuation:(  variant:NEG_MILLION  operator:*  number:1000000  punctuation:)
+ 66 |     show(check_escaped_loop_and_each())
+    | builtin-fn:show  punctuation:(  task:check_escaped_loop_and_each  punctuation:(  punctuation:)  punctuation:)
+ 67 |     show(check_restrict_planb_rebind())
+    | builtin-fn:show  punctuation:(  task:check_restrict_planb_rebind  punctuation:(  punctuation:)  punctuation:)
+ 69 |     region r default
+    | keyword:region  region:r  keyword:default
+ 70 |     check_parse_reject("cl-hex", "POST / HTTP/1.1\r\nContent-Length: 0x10\r\n\r\n", r)
+    | task:check_parse_reject  punctuation:(  string:"cl-hex"  punctuation:,  string:"POST / HTTP/1.1  escape:\r  escape:\n  string:Content-Length: 0x10  escape:\r  escape:\n  escape:\r  escape:\n  string:"  punctuation:,  region:r  punctuation:)
+ 71 |     check_parse_reject("cl-oct", "POST / HTTP/1.1\r\nContent-Length: 0o10\r\n\r\n", r)
+    | task:check_parse_reject  punctuation:(  string:"cl-oct"  punctuation:,  string:"POST / HTTP/1.1  escape:\r  escape:\n  string:Content-Length: 0o10  escape:\r  escape:\n  escape:\r  escape:\n  string:"  punctuation:,  region:r  punctuation:)
+ 72 |     check_parse_reject("cl-bin", "POST / HTTP/1.1\r\nContent-Length: 0b10\r\n\r\n", r)
+    | task:check_parse_reject  punctuation:(  string:"cl-bin"  punctuation:,  string:"POST / HTTP/1.1  escape:\r  escape:\n  string:Content-Length: 0b10  escape:\r  escape:\n  escape:\r  escape:\n  string:"  punctuation:,  region:r  punctuation:)
+ 73 |     check_parse_reject("cl-ws-before-colon", "POST / HTTP/1.1\r\nContent-Length : 5\r\n\r\nhello", r)
+    | task:check_parse_reject  punctuation:(  string:"cl-ws-before-colon"  punctuation:,  string:"POST / HTTP/1.1  escape:\r  escape:\n  string:Content-Length : 5  escape:\r  escape:\n  escape:\r  escape:\n  string:hello"  punctuation:,  region:r  punctuation:)
+ 74 |     check_parse_reject("cl-leading-ws", "POST / HTTP/1.1\r\n Content-Length: 5\r\n\r\nhello", r)
+    | task:check_parse_reject  punctuation:(  string:"cl-leading-ws"  punctuation:,  string:"POST / HTTP/1.1  escape:\r  escape:\n  string: Content-Length: 5  escape:\r  escape:\n  escape:\r  escape:\n  string:hello"  punctuation:,  region:r  punctuation:)
+ 75 |     check_parse_reject("te-upper-chunked", "POST / HTTP/1.1\r\nTransfer-Encoding: CHUNKED\r\n\r\n5\r\nhello\r\n0\r\n\r\n", r)
+    | task:check_parse_reject  punctuation:(  string:"te-upper-chunked"  punctuation:,  string:"POST / HTTP/1.1  escape:\r  escape:\n  string:Transfer-Encoding: CHUNKED  escape:\r  escape:\n  escape:\r  escape:\n  string:5  escape:\r  escape:\n  string:hello  escape:\r  escape:\n  string:0  escape:\r  escape:\n  escape:\r  escape:\n  string:"  punctuation:,  region:r  punctuation:)
+ 76 | fi
+    | keyword:fi

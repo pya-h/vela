@@ -1119,25 +1119,13 @@ task is_request_complete(buf: text@p) -> bool
     when body_start < 0
         <- false
     fi
-    fixed te_idx = text_find(buf, "transfer-encoding:", 0)
-    fixed te_idx_upper = when te_idx >= 0 te_idx else text_find(buf, "Transfer-Encoding:", 0) fi
-    when te_idx_upper >= 0 and te_idx_upper < body_start
-        fixed is_chunked = text_find(buf, "chunked", te_idx_upper) >= 0
-        when is_chunked
-            <- text_find(buf, "\r\n0\r\n\r\n", body_start) >= 0 or (buf.len >= body_start + 9 and cut(buf, body_start + 4, body_start + 9) == "0\r\n\r\n")
-        fi
+    fixed meta = native_http_head_meta(buf, body_start)
+    when meta == -2
+        <- text_find(buf, "\r\n0\r\n\r\n", body_start) >= 0 or (buf.len >= body_start + 9 and cut(buf, body_start + 4, body_start + 9) == "0\r\n\r\n")
     fi
-    fixed cl_idx = text_find(buf, "Content-Length:", 0)
-    fixed cl_idx_lower = when cl_idx >= 0 cl_idx else text_find(buf, "content-length:", 0) fi
-    when cl_idx_lower >= 0 and cl_idx_lower < body_start
-        fixed cl_end = text_find(buf, "\r\n", cl_idx_lower)
-        when cl_end <= cl_idx_lower + 15
-            <- false
-        fi
-        fixed cl_val_str = trim(cut(buf, cl_idx_lower + 15, cl_end))
-        fixed content_len = int(cl_val_str) { 0 }
+    when meta >= 0
         ; Compared with what has come, not added to where it starts, so a huge length can't overflow.
-        <- content_len <= buf.len - body_start - 4
+        <- meta <= buf.len - body_start - 4
     fi
     <- true
 fi
@@ -1614,23 +1602,23 @@ priv task serve_worker(listen_sock: Socket, handler: (Request@r, @r) -> Response
     fi
 fi
 
-priv task open_worker_listener(host: text@p, port: int, fallback: Socket) -> (Socket, bool, bool)
+priv task open_worker_listener(host: text@p, port: int, fallback: Socket, fallback_timed: bool) -> (Socket, bool, bool)
     fixed h = native_socket_open_owned()
     when h < 0
-        <- (fallback, false, false)
+        <- (fallback, false, fallback_timed)
     fi
     when not native_socket_set_reuseport(h)
         native_socket_close(h)
-        <- (fallback, false, false)
+        <- (fallback, false, fallback_timed)
     fi
     fixed sock = Socket { handle: h }
     sock.bind_to(host, port) { failure _
         native_socket_close(h)
-        <- (fallback, false, false)
+        <- (fallback, false, fallback_timed)
     }
     sock.listen(1024) { failure _
         native_socket_close(h)
-        <- (fallback, false, false)
+        <- (fallback, false, fallback_timed)
     }
     fixed timed = native_socket_set_accept_timeout(h, 25)
     <- (sock, true, timed)
@@ -1642,7 +1630,7 @@ priv task spawn_worker_pool(remaining: int, server_sock: Socket, host: text@p, p
         <-
     fi
     fixed (worker_sock, owns_sock, worker_timed) = when use_reuseport
-        open_worker_listener(host, port, server_sock)
+        open_worker_listener(host, port, server_sock, primary_timed)
     else
         (server_sock, false, primary_timed)
     fi
@@ -1763,7 +1751,7 @@ priv task put_response(client: Socket, resp: Response@r, keep_alive: bool, r: re
     put_response_fast(client, resp, keep_alive, resp.headers.has("connection"), r)
 fi
 
-priv task put_response_fast(client: Socket, resp: Response@r, keep_alive: bool, has_conn: bool, r: region default) -> int
+priv task put_response_special(client: Socket, resp: Response@r, keep_alive: bool, has_conn: bool, r: region default) -> int
     when resp.status == 101
         flex wire = "HTTP/1.1 101 {one_line(resp.reason, r)}\r\n"
         each k, v in resp.headers
@@ -1799,6 +1787,16 @@ priv task put_response_fast(client: Socket, resp: Response@r, keep_alive: bool, 
         fi
         put_bytes(client, "0\r\n\r\n")
         <- 1
+    fi
+    <- 0
+fi
+
+priv task put_response_fast(client: Socket, resp: Response@r, keep_alive: bool, has_conn: bool, r: region default) -> int
+    when resp.status == 101
+        <- put_response_special(client, resp, keep_alive, has_conn, r)
+    fi
+    when resp.is_stream and resp.chunks is {_}
+        <- put_response_special(client, resp, keep_alive, has_conn, r)
     fi
     fixed has_cl = resp.headers.has("content-length")
     flex wire: text@r = native_http_format_head(resp.status, resp.reason, resp.body_data.len, keep_alive, has_cl, has_conn, r)
@@ -1934,6 +1932,33 @@ task parse_request(raw: text@r, r: region default) -> Request@r ~ WebError
     <- parse_request_with_end(raw, -1, r)
 fi
 
+priv task is_ascii_digits(s: text@p) -> bool
+    when s.len == 0
+        <- false
+    fi
+    flex i = 0
+    loop i < s.len
+        fixed b = s[i]
+        when b < '0' or b > '9'
+            <- false
+        fi
+        i++
+    fi
+    <- true
+fi
+
+priv task has_header_ws(s: text@p) -> bool
+    flex i = 0
+    loop i < s.len
+        fixed b = s[i]
+        when b == ' ' or b == '\t'
+            <- true
+        fi
+        i++
+    fi
+    <- false
+fi
+
 priv task parse_request_with_end(raw: text@r, known_hdr_end: int, r: region default) -> Request@r ~ WebError
     fixed line_end = text_find(raw, "\r\n", 0)
     when line_end < 0
@@ -1976,6 +2001,7 @@ priv task parse_request_with_end(raw: text@r, known_hdr_end: int, r: region defa
 
     flex headers = new [text: text]() at r
     flex has_te = false
+    flex is_chunked = false
     flex has_cl = false
     flex cl_value = -1
 
@@ -1991,25 +2017,36 @@ priv task parse_request_with_end(raw: text@r, known_hdr_end: int, r: region defa
             continue
         fi
         fixed colon = text_find(line, ":", 0)
-        when colon > 0
-            fixed h_name_raw = trim(cut(line, 0, colon))
-            fixed h_name: text@r = when native_text_is_lower(h_name_raw) h_name_raw else to_lower(h_name_raw, r) fi
-            fixed h_val = trim(cut(line, colon + 1, line.len))
-            when h_name == "transfer-encoding"
-                has_te = true
-            else when h_name == "content-length"
-                fixed parsed_cl = int(h_val) { -1 }
-                when parsed_cl < 0
-                    <- fail WebError.BadRequest("invalid content-length")
-                fi
-                when has_cl and parsed_cl != cl_value
-                    <- fail WebError.BadRequest("conflicting content-length headers")
-                fi
-                has_cl = true
-                cl_value = parsed_cl
-            fi
-            headers[h_name] = h_val
+        when colon <= 0
+            <- fail WebError.BadRequest("invalid header name")
         fi
+        fixed h_name_raw = cut(line, 0, colon)
+        when has_header_ws(h_name_raw)
+            <- fail WebError.BadRequest("invalid header name")
+        fi
+        fixed h_name: text@r = when native_text_is_lower(h_name_raw) h_name_raw else to_lower(h_name_raw, r) fi
+        fixed h_val = trim(cut(line, colon + 1, line.len))
+        when h_name == "transfer-encoding"
+            has_te = true
+            fixed te_lower: text@r = when native_text_is_lower(h_val) h_val else to_lower(h_val, r) fi
+            when text_find(te_lower, "chunked", 0) >= 0
+                is_chunked = true
+            fi
+        else when h_name == "content-length"
+            when not is_ascii_digits(h_val)
+                <- fail WebError.BadRequest("invalid content-length")
+            fi
+            fixed parsed_cl = int(h_val) { -1 }
+            when parsed_cl < 0
+                <- fail WebError.BadRequest("invalid content-length")
+            fi
+            when has_cl and parsed_cl != cl_value
+                <- fail WebError.BadRequest("conflicting content-length headers")
+            fi
+            has_cl = true
+            cl_value = parsed_cl
+        fi
+        headers[h_name] = h_val
     fi
 
     ; RFC 9112 §6.3: reject ambiguous Transfer-Encoding + Content-Length combinations.
@@ -2018,11 +2055,6 @@ priv task parse_request_with_end(raw: text@r, known_hdr_end: int, r: region defa
     fi
 
     fixed raw_body = cut(raw, hdr_end + 4, raw.len)
-    fixed is_chunked = when headers[#"transfer-encoding"] is {te}
-        text_find(te, "chunked", 0) >= 0
-    else
-        false
-    fi
     ; A body is as long as its Content-Length says, and bytes after it aren't part of it.
     fixed sized_body = when has_cl and cl_value < raw_body.len cut(raw_body, 0, cl_value) else raw_body fi
     fixed body = when is_chunked decode_chunked_body(raw_body, r) else sized_body fi

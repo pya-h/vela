@@ -92,6 +92,7 @@
 #if VELA_RT_NEED_SOCKETS
 #include <sys/types.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <sys/uio.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
@@ -2256,7 +2257,7 @@ static inline void vela__rt__free_handle(int64_t handle) {
 }
 
 /* Shared zeroed 8-byte control group for lazy empty maps (zero heap alloc until first insert). */
-static const uint8_t vela__rt__map_empty_ctrl[8] = { 0 };
+VELA__RT__MAYBE_UNUSED static const uint8_t vela__rt__map_empty_ctrl[8] = { 0 };
 
 /* Slot indices are signed 32-bit ints, capping map capacity below 2^30. */
 static inline size_t vela__rt__map_align_up(size_t offset, size_t align) {
@@ -2328,17 +2329,6 @@ static inline void vela__rt__map_alive_fill(uint64_t* alive, int64_t kept, int64
     if (tail_start < words) {
         memset(alive + tail_start, 0, (size_t)(words - tail_start) * sizeof(uint64_t));
     }
-}
-
-VELA__RT__MAYBE_UNUSED static inline void* vela__rt__map_room(vela__rt__region* r, int64_t count, size_t size, size_t align, bool zero) {
-    if (VELA__RT__UNLIKELY(count > (INT64_C(1) << 31))) {
-        vela__rt__fatal_msg("vela: a map can't hold more than 2^30 keys\n");
-    }
-    void* room = vela__rt__region_alloc(r, (size_t)count * size, align);
-    if (zero) {
-        memset(room, 0, (size_t)count * size);
-    }
-    return room;
 }
 
 static inline uint8_t vela__rt__text_at(vela__rt__text t, int64_t i, const char* at) {
@@ -2639,22 +2629,46 @@ static inline void vela__rt__writer_reserve(vela__rt__writer* w, size_t n) {
         vela__rt__region_alloc_lock(r);
         vela__rt__chunk* chunk = r->newest;
         if (w->bytes != NULL && chunk != NULL && w->bytes + w->cap == (char*)chunk->data + chunk->used) {
+            size_t avail = chunk->size - chunk->used;
             size_t extra = cap - w->cap;
-            if (extra <= chunk->size - chunk->used) {
+            if (extra <= avail) {
                 chunk->used += extra;
                 vela__rt__region_alloc_unlock(r);
                 w->cap = cap;
                 return;
             }
-        } else if (w->bytes == NULL && chunk != NULL && cap <= chunk->size - chunk->used) {
-            w->bytes = (char*)chunk->data + chunk->used;
-            chunk->used += cap;
-            vela__rt__region_alloc_unlock(r);
-            w->cap = cap;
-            return;
+            if (r->fixed_cap > 0 && need - w->cap <= avail) {
+                chunk->used += avail;
+                vela__rt__region_alloc_unlock(r);
+                w->cap += avail;
+                return;
+            }
+        } else if (w->bytes == NULL && chunk != NULL) {
+            size_t avail = chunk->size - chunk->used;
+            if (cap <= avail) {
+                w->bytes = (char*)chunk->data + chunk->used;
+                chunk->used += cap;
+                vela__rt__region_alloc_unlock(r);
+                w->cap = cap;
+                return;
+            }
+            if (r->fixed_cap > 0 && need <= avail) {
+                w->bytes = (char*)chunk->data + chunk->used;
+                chunk->used += avail;
+                vela__rt__region_alloc_unlock(r);
+                w->cap = avail;
+                return;
+            }
         }
         vela__rt__region_alloc_unlock(r);
-        char* grown = vela__rt__region_grow_newest(r, cap, cap);
+        size_t chunk_cap = cap;
+        if (r->fixed_cap == 0) {
+            size_t min_chunk = VELA__RT__CHUNK_FIRST - sizeof(vela__rt__chunk);
+            if (chunk_cap < min_chunk) {
+                chunk_cap = min_chunk;
+            }
+        }
+        char* grown = vela__rt__region_grow_newest(r, cap, chunk_cap);
         if (w->len > 0) {
             memcpy(grown, w->bytes, w->len);
         }
@@ -2779,8 +2793,7 @@ static inline void vela__rt__put_address(vela__rt__writer* w, const void* p) {
 
 static inline vela__rt__text vela__rt__built(vela__rt__writer* w, vela__rt__region* r) {
     if (w->region == r) {
-        if (w->bytes == NULL || w->len == 0) {
-            w->bytes = NULL;
+        if (w->bytes == NULL) {
             w->len = w->cap = 0;
             return (vela__rt__text){ "", 0 };
         }
@@ -2790,7 +2803,7 @@ static inline vela__rt__text vela__rt__built(vela__rt__writer* w, vela__rt__regi
             chunk->used -= (w->cap - w->len);
         }
         vela__rt__region_alloc_unlock(r);
-        vela__rt__text t = { w->bytes, (int64_t)w->len };
+        vela__rt__text t = w->len == 0 ? (vela__rt__text){ "", 0 } : (vela__rt__text){ w->bytes, (int64_t)w->len };
         w->bytes = NULL;
         w->len = w->cap = 0;
         return t;
@@ -3347,12 +3360,14 @@ enum { VELA__RT__DID_NOTHING, VELA__RT__DID_READ, VELA__RT__DID_WRITE };
 #define VELA__RT__FILE_PAGE_SLOTS 256u
 #define VELA__RT__FILE_PAGE_COUNT 4096u
 #define VELA__RT__FILE_SLOT_COUNT ((size_t)VELA__RT__FILE_PAGE_SLOTS * (size_t)VELA__RT__FILE_PAGE_COUNT)
-#define VELA__RT__FILE_SLOT_DESTROYING ((uintptr_t)1 << (sizeof(uintptr_t) * 8 - 1))
+/* Pack [31-bit generation | 1-bit destroying | 32-bit pins] into one atomic word to eliminate close ABA. */
+#define VELA__RT__FILE_SLOT_GEN_SHIFT 33u
+#define VELA__RT__FILE_SLOT_DESTROYING (UINT64_C(1) << 32)
+#define VELA__RT__FILE_SLOT_PIN_MASK UINT64_C(0xffffffff)
 
 typedef struct vela__rt__file_slot {
     _Atomic(FILE*) file;
-    _Atomic uint32_t generation;
-    _Atomic uintptr_t pins;
+    _Atomic uint64_t state;
     size_t next_free;
     int mode;
     _Atomic int did;
@@ -3412,8 +3427,7 @@ static inline void vela__rt__file_add_page_locked(vela__rt__file_table* table) {
     size_t base = page_index * VELA__RT__FILE_PAGE_SLOTS;
     for (size_t i = 0; i < VELA__RT__FILE_PAGE_SLOTS; i++) {
         atomic_init(&page[i].file, NULL);
-        atomic_init(&page[i].generation, 0u);
-        atomic_init(&page[i].pins, 0u);
+        atomic_init(&page[i].state, VELA__RT__FILE_SLOT_DESTROYING);
         atomic_init(&page[i].did, VELA__RT__DID_NOTHING);
         page[i].next_free = i + 1 < VELA__RT__FILE_PAGE_SLOTS ? base + i + 1 : table->free_head;
     }
@@ -3438,32 +3452,31 @@ static inline vela__rt__file_slot* vela__rt__file_pin(int64_t handle) {
     uint64_t raw = (uint64_t)handle;
     size_t index = (size_t)(uint32_t)raw;
     uint32_t generation = (uint32_t)(raw >> 32);
+    if (generation == 0u || generation > 0x7fffffffu) {
+        return NULL;
+    }
     vela__rt__file_slot* slot = vela__rt__file_slot_at(index);
     if (slot == NULL) {
         return NULL;
     }
+    uint64_t s = atomic_load_explicit(&slot->state, memory_order_acquire);
     for (;;) {
-        uintptr_t pins = atomic_load_explicit(&slot->pins, memory_order_acquire);
-        if (pins & VELA__RT__FILE_SLOT_DESTROYING) {
+        if ((uint32_t)(s >> VELA__RT__FILE_SLOT_GEN_SHIFT) != generation ||
+            (s & VELA__RT__FILE_SLOT_DESTROYING) != 0u ||
+            (s & VELA__RT__FILE_SLOT_PIN_MASK) == VELA__RT__FILE_SLOT_PIN_MASK) {
             return NULL;
         }
         if (atomic_compare_exchange_weak_explicit(
-                &slot->pins, &pins, pins + 1,
+                &slot->state, &s, s + 1u,
                 memory_order_acq_rel, memory_order_acquire)) {
             break;
         }
-    }
-    FILE* file = atomic_load_explicit(&slot->file, memory_order_acquire);
-    uint32_t slot_gen = atomic_load_explicit(&slot->generation, memory_order_acquire);
-    if (file == NULL || slot_gen != generation) {
-        atomic_fetch_sub_explicit(&slot->pins, 1, memory_order_release);
-        return NULL;
     }
     return slot;
 }
 
 static inline void vela__rt__file_unpin(vela__rt__file_slot* slot) {
-    atomic_fetch_sub_explicit(&slot->pins, 1, memory_order_release);
+    atomic_fetch_sub_explicit(&slot->state, 1u, memory_order_release);
 }
 
 /* Uses POSIX ENOENT/EACCES when available with a C11 fallback. */
@@ -3521,11 +3534,12 @@ static inline int64_t vela__rt__files_open(vela__rt__text path, int64_t mode, ve
     table->free_head = slot->next_free;
     pthread_mutex_unlock(&table->lock);
 
-    uint32_t gen = vela__rt__file_next_gen(atomic_load_explicit(&slot->generation, memory_order_relaxed));
+    uint64_t prev_state = atomic_load_explicit(&slot->state, memory_order_relaxed);
+    uint32_t gen = vela__rt__file_next_gen((uint32_t)(prev_state >> VELA__RT__FILE_SLOT_GEN_SHIFT));
     slot->mode = (int)mode;
     atomic_store_explicit(&slot->did, VELA__RT__DID_NOTHING, memory_order_relaxed);
-    atomic_store_explicit(&slot->generation, gen, memory_order_release);
-    atomic_store_explicit(&slot->file, file, memory_order_release);
+    atomic_store_explicit(&slot->file, file, memory_order_relaxed);
+    atomic_store_explicit(&slot->state, (uint64_t)gen << VELA__RT__FILE_SLOT_GEN_SHIFT, memory_order_release);
     int64_t handle = (int64_t)(((uint64_t)gen << 32) | (uint64_t)index);
     vela__rt__region_add_closer(within, handle, NULL);
     vela__rt__files_done(VELA__RT__FILE_OK);
@@ -3548,39 +3562,36 @@ static inline int64_t vela__rt__files_close(int64_t handle) {
     uint64_t raw = (uint64_t)handle;
     size_t index = (size_t)(uint32_t)raw;
     uint32_t generation = (uint32_t)(raw >> 32);
+    if (generation == 0u || generation > 0x7fffffffu) {
+        return vela__rt__files_done(VELA__RT__FILE_NOT_OPEN);
+    }
     vela__rt__file_slot* slot = vela__rt__file_slot_at(index);
     if (slot == NULL) {
         return vela__rt__files_done(VELA__RT__FILE_NOT_OPEN);
     }
-    /* Claim exclusive destruction so concurrent closes cannot double-close the FILE*. */
+    /* Claim exclusive destruction atomically with generation check so concurrent closes cannot ABA or double-close. */
+    uint64_t s = atomic_load_explicit(&slot->state, memory_order_acquire);
     for (;;) {
-        uintptr_t pins = atomic_load_explicit(&slot->pins, memory_order_acquire);
-        if (pins & VELA__RT__FILE_SLOT_DESTROYING) {
-            return vela__rt__files_done(VELA__RT__FILE_NOT_OPEN);
-        }
-        if (atomic_load_explicit(&slot->file, memory_order_acquire) == NULL ||
-            atomic_load_explicit(&slot->generation, memory_order_acquire) != generation) {
+        if ((uint32_t)(s >> VELA__RT__FILE_SLOT_GEN_SHIFT) != generation ||
+            (s & VELA__RT__FILE_SLOT_DESTROYING) != 0u) {
             return vela__rt__files_done(VELA__RT__FILE_NOT_OPEN);
         }
         if (atomic_compare_exchange_weak_explicit(
-                &slot->pins, &pins, pins | VELA__RT__FILE_SLOT_DESTROYING,
+                &slot->state, &s, s | VELA__RT__FILE_SLOT_DESTROYING,
                 memory_order_acq_rel, memory_order_acquire)) {
             break;
         }
     }
-    if (atomic_load_explicit(&slot->file, memory_order_acquire) == NULL ||
-        atomic_load_explicit(&slot->generation, memory_order_acquire) != generation) {
-        atomic_fetch_and_explicit(&slot->pins, ~VELA__RT__FILE_SLOT_DESTROYING, memory_order_release);
-        return vela__rt__files_done(VELA__RT__FILE_NOT_OPEN);
-    }
-    while (atomic_load_explicit(&slot->pins, memory_order_acquire) != VELA__RT__FILE_SLOT_DESTROYING) {
+    while ((atomic_load_explicit(&slot->state, memory_order_acquire) & VELA__RT__FILE_SLOT_PIN_MASK) != 0u) {
         sched_yield();
     }
     FILE* file = atomic_load_explicit(&slot->file, memory_order_relaxed);
-    atomic_store_explicit(&slot->file, NULL, memory_order_release);
-    uint32_t next_gen = vela__rt__file_next_gen(atomic_load_explicit(&slot->generation, memory_order_relaxed));
-    atomic_store_explicit(&slot->generation, next_gen, memory_order_release);
-    atomic_store_explicit(&slot->pins, 0u, memory_order_release);
+    atomic_store_explicit(&slot->file, NULL, memory_order_relaxed);
+    atomic_store_explicit(
+        &slot->state,
+        ((uint64_t)generation << VELA__RT__FILE_SLOT_GEN_SHIFT) | VELA__RT__FILE_SLOT_DESTROYING,
+        memory_order_release
+    );
 
     vela__rt__file_table* table = vela__rt__files();
     pthread_mutex_lock(&table->lock);
@@ -3800,7 +3811,9 @@ static inline void vela__rt__region_free(vela__rt__region* r) {
         }
 #if VELA_RT_NEED_FILES
         else {
+            int64_t saved_status = vela__rt__file_last_status;
             vela__rt__files_close(closer->handle);
+            vela__rt__file_last_status = saved_status;
         }
 #endif
     }
@@ -4478,12 +4491,14 @@ enum {
 #define VELA__RT__SOCK_PAGE_SLOTS 256u
 #define VELA__RT__SOCK_PAGE_COUNT 4096u
 #define VELA__RT__SOCK_SLOT_COUNT ((size_t)VELA__RT__SOCK_PAGE_SLOTS * (size_t)VELA__RT__SOCK_PAGE_COUNT)
-#define VELA__RT__SOCK_SLOT_DESTROYING ((uintptr_t)1 << (sizeof(uintptr_t) * 8 - 1))
+/* Pack [31-bit generation | 1-bit destroying | 32-bit pins] into one atomic word to eliminate close ABA. */
+#define VELA__RT__SOCK_SLOT_GEN_SHIFT 33u
+#define VELA__RT__SOCK_SLOT_DESTROYING (UINT64_C(1) << 32)
+#define VELA__RT__SOCK_SLOT_PIN_MASK UINT64_C(0xffffffff)
 
 typedef struct vela__rt__socket_slot {
     _Atomic int fd;
-    _Atomic uint32_t generation;
-    _Atomic uintptr_t pins;
+    _Atomic uint64_t state;
     size_t next_free;
     char* in_bytes;
     size_t in_len, in_cap;
@@ -4535,6 +4550,7 @@ static pthread_key_t vela__rt__sock_tls_key;
 static _Atomic bool vela__rt__sock_tls_ready = false;
 
 static inline void vela__rt__sock_tls_destructor(void* ptr) {
+    vela__rt__sock_free_cache_plus1 = 0u;
     uintptr_t raw = (uintptr_t)ptr;
     if (raw == 0u) {
         return;
@@ -4582,8 +4598,7 @@ static inline void vela__rt__socket_add_page_locked(vela__rt__socket_table* tabl
     size_t base = page_index * VELA__RT__SOCK_PAGE_SLOTS;
     for (size_t i = 0; i < VELA__RT__SOCK_PAGE_SLOTS; i++) {
         atomic_init(&page[i].fd, -1);
-        atomic_init(&page[i].generation, 0u);
-        atomic_init(&page[i].pins, 0u);
+        atomic_init(&page[i].state, VELA__RT__SOCK_SLOT_DESTROYING);
         page[i].next_free = i + 1 < VELA__RT__SOCK_PAGE_SLOTS ? base + i + 1 : table->free_head;
     }
     table->free_head = base;
@@ -4607,32 +4622,31 @@ static inline vela__rt__socket_slot* vela__rt__socket_pin(int64_t handle) {
     uint64_t raw = (uint64_t)handle;
     size_t index = (size_t)(uint32_t)raw;
     uint32_t generation = (uint32_t)(raw >> 32);
+    if (generation == 0u || generation > 0x7fffffffu) {
+        return NULL;
+    }
     vela__rt__socket_slot* slot = vela__rt__socket_slot_at(index);
     if (slot == NULL) {
         return NULL;
     }
+    uint64_t s = atomic_load_explicit(&slot->state, memory_order_acquire);
     for (;;) {
-        uintptr_t pins = atomic_load_explicit(&slot->pins, memory_order_acquire);
-        if (pins & VELA__RT__SOCK_SLOT_DESTROYING) {
+        if ((uint32_t)(s >> VELA__RT__SOCK_SLOT_GEN_SHIFT) != generation ||
+            (s & VELA__RT__SOCK_SLOT_DESTROYING) != 0u ||
+            (s & VELA__RT__SOCK_SLOT_PIN_MASK) == VELA__RT__SOCK_SLOT_PIN_MASK) {
             return NULL;
         }
         if (atomic_compare_exchange_weak_explicit(
-                &slot->pins, &pins, pins + 1,
+                &slot->state, &s, s + 1u,
                 memory_order_acq_rel, memory_order_acquire)) {
             break;
         }
-    }
-    int fd = atomic_load_explicit(&slot->fd, memory_order_acquire);
-    uint32_t slot_gen = atomic_load_explicit(&slot->generation, memory_order_acquire);
-    if (fd < 0 || slot_gen != generation) {
-        atomic_fetch_sub_explicit(&slot->pins, 1, memory_order_release);
-        return NULL;
     }
     return slot;
 }
 
 static inline void vela__rt__socket_unpin(vela__rt__socket_slot* slot) {
-    atomic_fetch_sub_explicit(&slot->pins, 1, memory_order_release);
+    atomic_fetch_sub_explicit(&slot->state, 1u, memory_order_release);
 }
 
 static inline bool vela__rt__socket_set_nonblocking(int fd) {
@@ -4650,50 +4664,47 @@ static inline int64_t vela__rt__web_socket_close(int64_t handle) {
     uint64_t raw = (uint64_t)handle;
     size_t index = (size_t)(uint32_t)raw;
     uint32_t generation = (uint32_t)(raw >> 32);
+    if (generation == 0u || generation > 0x7fffffffu) {
+        return vela__rt__sockets_done(VELA__RT__SOCK_INVALID_HANDLE);
+    }
     vela__rt__socket_slot* slot = vela__rt__socket_slot_at(index);
     if (slot == NULL) {
         return vela__rt__sockets_done(VELA__RT__SOCK_INVALID_HANDLE);
     }
-    /* Claim exclusive destruction so concurrent closes cannot double-close the fd. */
+    /* Claim exclusive destruction atomically with generation check so concurrent closes cannot ABA or double-close. */
+    uint64_t s = atomic_load_explicit(&slot->state, memory_order_acquire);
     for (;;) {
-        uintptr_t pins = atomic_load_explicit(&slot->pins, memory_order_acquire);
-        if (pins & VELA__RT__SOCK_SLOT_DESTROYING) {
-            return vela__rt__sockets_done(VELA__RT__SOCK_INVALID_HANDLE);
-        }
-        if (atomic_load_explicit(&slot->fd, memory_order_acquire) < 0 ||
-            atomic_load_explicit(&slot->generation, memory_order_acquire) != generation) {
+        if ((uint32_t)(s >> VELA__RT__SOCK_SLOT_GEN_SHIFT) != generation ||
+            (s & VELA__RT__SOCK_SLOT_DESTROYING) != 0u) {
             return vela__rt__sockets_done(VELA__RT__SOCK_INVALID_HANDLE);
         }
         if (atomic_compare_exchange_weak_explicit(
-                &slot->pins, &pins, pins | VELA__RT__SOCK_SLOT_DESTROYING,
+                &slot->state, &s, s | VELA__RT__SOCK_SLOT_DESTROYING,
                 memory_order_acq_rel, memory_order_acquire)) {
             break;
         }
     }
-    if (atomic_load_explicit(&slot->fd, memory_order_acquire) < 0 ||
-        atomic_load_explicit(&slot->generation, memory_order_acquire) != generation) {
-        atomic_fetch_and_explicit(&slot->pins, ~VELA__RT__SOCK_SLOT_DESTROYING, memory_order_release);
-        return vela__rt__sockets_done(VELA__RT__SOCK_INVALID_HANDLE);
-    }
     /* Wait for any in-flight operations holding a pin to leave the slot. */
-    while (atomic_load_explicit(&slot->pins, memory_order_acquire) != VELA__RT__SOCK_SLOT_DESTROYING) {
+    while ((atomic_load_explicit(&slot->state, memory_order_acquire) & VELA__RT__SOCK_SLOT_PIN_MASK) != 0u) {
         sched_yield();
     }
     int fd = atomic_load_explicit(&slot->fd, memory_order_relaxed);
-    atomic_store_explicit(&slot->fd, -1, memory_order_release);
-    uint32_t next_gen = vela__rt__socket_next_gen(atomic_load_explicit(&slot->generation, memory_order_relaxed));
-    atomic_store_explicit(&slot->generation, next_gen, memory_order_release);
+    atomic_store_explicit(&slot->fd, -1, memory_order_relaxed);
     free(slot->in_bytes);
     free(slot->out_bytes);
     slot->in_bytes = NULL;
     slot->out_bytes = NULL;
     slot->in_len = slot->in_cap = 0;
     slot->out_start = slot->out_len = slot->out_cap = 0;
-    atomic_store_explicit(&slot->pins, 0u, memory_order_release);
+    atomic_store_explicit(
+        &slot->state,
+        ((uint64_t)generation << VELA__RT__SOCK_SLOT_GEN_SHIFT) | VELA__RT__SOCK_SLOT_DESTROYING,
+        memory_order_release
+    );
 
-    if (vela__rt__sock_tls_ensure() && vela__rt__sock_free_cache_plus1 == 0u) {
+    if (vela__rt__sock_tls_ensure() && vela__rt__sock_free_cache_plus1 == 0u &&
+        pthread_setspecific(vela__rt__sock_tls_key, (void*)(uintptr_t)(index + 1u)) == 0) {
         vela__rt__sock_free_cache_plus1 = index + 1u;
-        pthread_setspecific(vela__rt__sock_tls_key, (void*)(uintptr_t)(index + 1u));
     } else {
         vela__rt__socket_table* table = vela__rt__sockets();
         pthread_mutex_lock(&table->lock);
@@ -4707,7 +4718,9 @@ static inline int64_t vela__rt__web_socket_close(int64_t handle) {
 }
 
 static inline void vela__rt__web_socket_closer_hook(int64_t handle) {
+    int64_t saved_status = vela__rt__sock_last_status;
     vela__rt__web_socket_close(handle);
+    vela__rt__sock_last_status = saved_status;
 }
 
 static inline int64_t vela__rt__socket_alloc_slot(int fd, vela__rt__region* within) {
@@ -4730,13 +4743,14 @@ static inline int64_t vela__rt__socket_alloc_slot(int fd, vela__rt__region* with
         pthread_mutex_unlock(&table->lock);
     }
 
-    uint32_t gen = vela__rt__socket_next_gen(atomic_load_explicit(&slot->generation, memory_order_relaxed));
+    uint64_t prev_state = atomic_load_explicit(&slot->state, memory_order_relaxed);
+    uint32_t gen = vela__rt__socket_next_gen((uint32_t)(prev_state >> VELA__RT__SOCK_SLOT_GEN_SHIFT));
     slot->in_bytes = NULL;
     slot->in_len = slot->in_cap = 0;
     slot->out_bytes = NULL;
     slot->out_start = slot->out_len = slot->out_cap = 0;
-    atomic_store_explicit(&slot->generation, gen, memory_order_release);
-    atomic_store_explicit(&slot->fd, fd, memory_order_release);
+    atomic_store_explicit(&slot->fd, fd, memory_order_relaxed);
+    atomic_store_explicit(&slot->state, (uint64_t)gen << VELA__RT__SOCK_SLOT_GEN_SHIFT, memory_order_release);
     int64_t handle = (int64_t)(((uint64_t)gen << 32) | (uint64_t)index);
     if (within != NULL) {
         vela__rt__region_add_closer(within, handle, vela__rt__web_socket_closer_hook);
@@ -4848,11 +4862,12 @@ static inline bool vela__rt__web_socket_set_accept_timeout(int64_t handle, int64
     int fd = atomic_load_explicit(&slot->fd, memory_order_relaxed);
     int flags = fcntl(fd, F_GETFL, 0);
     bool ok = false;
-    if (flags >= 0 && fcntl(fd, F_SETFL, flags & ~O_NONBLOCK) == 0) {
-        struct timeval tv;
-        tv.tv_sec = (time_t)(timeout_ms / 1000);
-        tv.tv_usec = (suseconds_t)((timeout_ms % 1000) * 1000);
-        ok = setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, (const void*)&tv, sizeof(tv)) == 0;
+    struct timeval tv;
+    tv.tv_sec = (time_t)(timeout_ms / 1000);
+    tv.tv_usec = (suseconds_t)((timeout_ms % 1000) * 1000);
+    /* Set SO_RCVTIMEO before clearing O_NONBLOCK so a setsockopt failure never leaves accept blocking forever. */
+    if (flags >= 0 && setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, (const void*)&tv, sizeof(tv)) == 0) {
+        ok = fcntl(fd, F_SETFL, flags & ~O_NONBLOCK) == 0;
     }
     vela__rt__socket_unpin(slot);
     return ok;
@@ -5932,9 +5947,19 @@ static inline int64_t vela__rt__web_http_head_meta(vela__rt__text raw, int64_t h
         while (line_end < hdr_end && !(line_end + 1 < hdr_end && raw.bytes[line_end] == '\r' && raw.bytes[line_end + 1] == '\n')) {
             line_end++;
         }
-        int64_t len = line_end - pos;
-        if (len >= 15 && vela__rt__web_ascii_eq_ci(raw.bytes + pos, "content-length:", 15)) {
-            int64_t a = pos + 15;
+        int64_t colon = pos;
+        while (colon < line_end && raw.bytes[colon] != ':') {
+            if (raw.bytes[colon] == ' ' || raw.bytes[colon] == '\t') {
+                return -3;
+            }
+            colon++;
+        }
+        if (colon == pos || colon >= line_end) {
+            return -3;
+        }
+        int64_t name_len = colon - pos;
+        if (name_len == 14 && vela__rt__web_ascii_eq_ci(raw.bytes + pos, "content-length", 14)) {
+            int64_t a = colon + 1;
             int64_t b = line_end;
             while (a < b && (raw.bytes[a] == ' ' || raw.bytes[a] == '\t')) a++;
             while (b > a && (raw.bytes[b - 1] == ' ' || raw.bytes[b - 1] == '\t')) b--;
@@ -5950,9 +5975,9 @@ static inline int64_t vela__rt__web_http_head_meta(vela__rt__text raw, int64_t h
             if (has_cl && parsed != cl_val) return -3;
             has_cl = true;
             cl_val = parsed;
-        } else if (len >= 18 && vela__rt__web_ascii_eq_ci(raw.bytes + pos, "transfer-encoding:", 18)) {
+        } else if (name_len == 17 && vela__rt__web_ascii_eq_ci(raw.bytes + pos, "transfer-encoding", 17)) {
             has_te = true;
-            if (vela__rt__web_ascii_contains_ci(raw.bytes + pos + 18, line_end - (pos + 18), "chunked", 7)) {
+            if (vela__rt__web_ascii_contains_ci(raw.bytes + colon + 1, line_end - (colon + 1), "chunked", 7)) {
                 is_chunked = true;
             }
         }
@@ -5978,6 +6003,9 @@ static inline vela__rt__text vela__rt__web_http_format_head(
     vela__rt__text status_s = vela__rt__int_view(status_buf, status);
     vela__rt__text cl_s = has_cl ? (vela__rt__text){ "", 0 } : vela__rt__int_view(cl_buf, body_len < 0 ? 0 : body_len);
     int64_t reason_len = reason.len < 0 ? 0 : reason.len;
+    if (reason_len > INT64_MAX - 128) {
+        vela__rt__out_of_memory();
+    }
     const char* conn_hdr = keep_alive ? "Connection: keep-alive\r\n" : "Connection: close\r\n";
     int64_t conn_len = has_conn ? 0 : (keep_alive ? 24 : 19);
     int64_t total = 9 + status_s.len + 1 + reason_len + 2

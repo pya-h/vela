@@ -1,6 +1,6 @@
 [package]
 name = "vela-lsp"
-version = "0.1.3"
+version = "0.1.4"
 edition = "2024"
 description = "Language Server Protocol daemon for Vela (IntelliSense, diagnostics, completion, hover, outline, and semantic tokens)"
 publish = false

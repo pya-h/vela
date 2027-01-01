@@ -1,6 +1,6 @@
 [package]
 name = "vela"
-version = "0.1.3"
+version = "0.1.4"
 edition = "2024"
 authors = ["pya-h <thcplusplus@gmail.com>"]
 # Let chains (`if let … && …`), used across the workspace, need Rust 1.88.
