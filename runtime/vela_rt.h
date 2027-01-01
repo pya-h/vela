@@ -104,6 +104,9 @@
 #if VELA_RT_NEED_SOCKETS || VELA_RT_NEED_GUI || VELA_RT_NEED_SCHED
 #include <poll.h>
 #endif
+#if VELA_RT_NEED_SAFEBLOCKS || VELA_RT_NEED_SOCKETS || VELA_RT_NEED_SCHED
+#include <sched.h>
+#endif
 #include <pthread.h>
 #include <stdatomic.h>
 

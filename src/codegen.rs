@@ -386,7 +386,11 @@ impl Generator {
         let mut needs_int512 = false;
         let mut needs_sockets = false;
         let mut needs_text_extra = false;
-        let mut needs_sys = used.uses_sys;
+        let mut needs_sys = used.uses_sys
+            || !used.sys_flags.is_empty()
+            || !used.sys_env_parsed.is_empty()
+            || !used.sys_envs.is_empty()
+            || !used.sys_os_envs.is_empty();
         let mut needs_time = false;
         let mut needs_random = false;
         let mut needs_gui = false;
@@ -914,6 +918,8 @@ impl Generator {
             return Ok(());
         };
         if let ([bound], [init_expr]) = (names.as_slice(), init.as_slice())
+            && bound.parts.is_empty()
+            && bound.name != DISCARD
             && let ExprKind::Repeat { value: item, .. } = &init_expr.kind
             && let Some(ty) = init_expr.ty.as_ref()
             && !matches!(ty, Type::Array(elem, _) if matches!(elem.as_ref(), Type::Safe(_)))
@@ -15261,8 +15267,8 @@ fn is_pure_shared_init(e: &Expr) -> bool {
         | ExprKind::CharLit(_)
         | ExprKind::BoolLit(_)
         | ExprKind::TextLit(_)
-        | ExprKind::NoneLit
-        | ExprKind::Macro { .. } => true,
+        | ExprKind::NoneLit => true,
+        ExprKind::Macro { value, .. } => is_pure_shared_init(value),
         ExprKind::Array(items) | ExprKind::Tuple(items) => items.iter().all(is_pure_shared_init),
         ExprKind::Repeat { value, count } => {
             is_pure_shared_init(value) && is_pure_shared_init(count)

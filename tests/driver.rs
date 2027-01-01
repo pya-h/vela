@@ -472,3 +472,65 @@ fn long_chains_of_modules_are_an_error_not_a_crash() {
         assert_eq!((file.path.to_str(), span.line, span.col), (Some(format!("m{}.vela", limit - 1).as_str()), 1, 9));
     }
 }
+
+#[test]
+fn sys_env_helpers_enable_sys_runtime_slice() {
+    let env_parsed_main = "\
+include std/sys
+
+task main()
+    fixed p = sys.env_parsed<int>(\"VELA_TEST_PORT\", 8080) { 8080 }
+    show(p)
+fi
+";
+    let os_envs_main = "\
+include std/sys
+
+shape Config
+    port: int = 8080
+fi
+
+task main()
+    fixed cfg = sys.os_envs<Config>(sys.EnvNameCastModes.UPPERCASE) { Config {} }
+    show(cfg.port)
+fi
+";
+    for main in [env_parsed_main, os_envs_main] {
+        let asked = std::cell::RefCell::new(Vec::new());
+        let (c, _) = driver::generate_c_program(
+            Path::new("app/main.vela"),
+            main,
+            &mut memory_loader(&[], &asked),
+            true,
+        )
+        .unwrap();
+        assert!(c.contains("#define VELA_RT_SELECTIVE 1"), "{}", c);
+        assert!(c.contains("#define VELA_RT_NEED_SYS 1"), "{}", c);
+    }
+}
+
+#[test]
+fn shared_field_with_macro_init_respects_reachability() {
+    let main = "\
+#PURE_VAL = 7
+
+shape Holder
+    shared flex used_macro: int = PURE_VAL
+    shared flex unused_macro: int = PURE_VAL
+fi
+
+task main()
+    show(Holder.used_macro)
+fi
+";
+    let asked = std::cell::RefCell::new(Vec::new());
+    let (c, _) = driver::generate_c_program(
+        Path::new("app/main.vela"),
+        main,
+        &mut memory_loader(&[], &asked),
+        true,
+    )
+    .unwrap();
+    assert!(c.contains("vela_Holder__shared_used_macro"), "{}", c);
+    assert!(!c.contains("vela_Holder__shared_unused_macro"), "{}", c);
+}
