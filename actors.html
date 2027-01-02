@@ -799,9 +799,9 @@
       </table>
 
       <div class="card">
-        <h4>Innovation Idea: Typed Actor <code>ask</code> &amp; Lock-Free Mailboxes</h4>
+        <h4>Innovation Idea: Typed Actor <code>ask</code> &amp; Future M:N Fibers</h4>
         <p>
-          Two high-leverage upgrades pair naturally with Vela's existing design: (1) allowing <code>on Fetch(id: int) -&gt; text</code> handlers called as <code>rush actor.Fetch(1)</code> to synthesize a single-shot <code>Commitment[text]</code> automatically instead of manual reply channels, and (2) moving mailbox queues to lock-free Vyukov ring buffers + user-space fiber swaps (<a href="benchmarks.html#improvements">Benchmarks C1&ndash;C4</a>) to cut hop latency by 10x+.
+          Actor mailboxes already run on lock-free paged slot tables (<code>C1</code>), Vyukov atomic ring buffers with adaptive spin + Linux <code>futex</code> waits (<code>C2</code>), pooled <code>sched_task</code> nodes + 64-byte channel spacers (<code>C5</code>), and lazy worker pool scaling (<code>W7</code>), bringing Token Ring to <strong>28.5 ms</strong> (<code>8.85x</code> faster than C pthreads). Two remaining upgrades pair naturally with Vela's design: (1) allowing <code>on Fetch(id: int) -&gt; text</code> handlers called as <code>rush actor.Fetch(1)</code> to synthesize a single-shot <code>Commitment[text]</code> automatically, and (2) user-space M:N fibers + direct <code>sudog</code> handoff (<a href="benchmarks.html#improvements">Benchmarks C3&ndash;C4</a>, deferred to Wave 5) to close the remaining <code>1.77x</code> gap to Go.
         </p>
       </div>
     </section>

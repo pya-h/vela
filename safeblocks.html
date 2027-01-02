@@ -1228,26 +1228,26 @@
 
       <div class="card">
         <h3>
-          <span>1. Zero-Overhead C11 Lock Layout (<code>vela__rt__safelock_t</code>)</span>
-          <span class="badge b-green">Pay-for-What-You-Use</span>
+          <span>1. Compact 8-Byte Atomic + Futex Lock Layout (<code>vela__rt__safelock_t</code>)</span>
+          <span class="badge b-green">Pay-for-What-You-Use &bull; S2</span>
         </h3>
         <p>
-          Ordinary <code>int</code>s (8 bytes), arrays, and shapes stay <strong>completely unchanged</strong> in generated C11. Only values declared <code>safe</code> (or elements of <code>[safe T#N]</code> / <code>[safe T]@r</code>) wrap their payload alongside a compact runtime lock header:
+          Ordinary <code>int</code>s (8 bytes), arrays, and shapes stay <strong>completely unchanged</strong> in generated C11. Only values declared <code>safe</code> (or elements of <code>[safe T#N]</code> / <code>[safe T]@r</code>) wrap their payload alongside a compact <strong>8-byte</strong> runtime lock header (<code>S2</code>):
         </p>
         <ul>
-          <li><code>pthread_rwlock_t rw;</code> &mdash; supports shared concurrent readers (<code>fixed&amp;</code>) and exclusive writers (<code>flex&amp;</code> / <code>bind&amp;</code>).</li>
-          <li><code>_Atomic uint64_t owner_tid;</code> + <code>uint32_t depth;</code> &mdash; tracks exclusive write ownership on the current OS thread to detect self-reentrancy cleanly instead of hanging indefinitely.</li>
-          <li><code>_Atomic bool poisoned;</code> &mdash; flags locks whose holder trapped or aborted under isolated task recovery so subsequent waiters receive <code>LockError.Poisoned</code> instead of silently reading half-updated invariants.</li>
+          <li><strong>Linux futex rwlock (<code>VELA_RT_HAVE_FUTEX_RWLOCK</code>):</strong> Just two 32-bit atomics &mdash; <code>_Atomic uint32_t state;</code> (packing reader count, waiter flags, and <code>VELA__RT__RW_POISONED</code> bit 31) and <code>_Atomic uint32_t writer_notify;</code>. Shrinking locks from 64 B to 8 B keeps 256 sharded <code>Account</code>s inside 6 KB of L1D cache.</li>
+          <li><strong>Portable fallback:</strong> Off Linux (or with <code>-DVELA_RT_DISABLE_FUTEX</code>), falls back to <code>pthread_rwlock_t rw;</code> + <code>_Atomic bool poisoned;</code>.</li>
+          <li><strong>Thread-local held-lock stack (<code>S3</code>):</strong> Self-reentrancy and active lock ownership live in <code>_Thread_local vela__rt__held_locks_t</code> (16-slot inline buffer with O(1) LIFO pop and heap spill) &mdash; zero <code>owner_tid</code>/<code>depth</code> bloat per lock.</li>
         </ul>
       </div>
 
       <div class="card">
         <h3>
-          <span>2. Canonical Address Sorting &amp; Duplicate Merging (AB&ndash;BA Deadlock Immunity)</span>
+          <span>2. Specialized 1/2-Lock Fast Paths &amp; Canonical Address Sorting (<code>S1</code>)</span>
           <span class="badge b-blue">Mathematical Guarantee</span>
         </h3>
         <p>
-          Before executing line 1 of any SafeBlock body, generated C builds a stack-allocated descriptor array <code>vela__rt__safelock_req_t reqs[N]</code> containing <code>{ lock, write }</code> pairs (for Tier 2 dynamic headers like <code>&amp;ledger[i]</code>, index expressions evaluate right before building <code>reqs</code>):
+          Non-fallible, non-region <strong>1-lock and 2-lock</strong> SafeBlocks bypass the request array, insertion sort, and dedup entirely via <code>vela__rt__safeblock_enter_1</code>/<code>leave_1</code> and <code>enter_2</code>/<code>leave_2</code> (comparing two addresses once with write-wins merge and passing one TLS pointer across enter/leave). For <strong>3+ locks</strong>, region locks, or fallible (<code>after</code> / Plan B) blocks, generated C builds <code>vela__rt__safelock_req_t reqs[N]</code>:
         </p>
         <ol>
           <li><strong>Insertion sort by ascending <code>(uintptr_t)req.lock</code>:</strong> Every thread globally acquires locks in strictly increasing memory address order, mathematically eliminating AB&ndash;BA circular deadlocks regardless of parameter order (<code>transfer(&amp;a, &amp;b)</code> vs. <code>transfer(&amp;b, &amp;a)</code>).</li>
@@ -1266,7 +1266,7 @@
         </p>
         <ul>
           <li><strong>Without Plan B:</strong> Poisoned locks or unrecoverable self-deadlocks trap cleanly with file:line diagnostics &mdash; never silently skipping a mutation like <code>counter++</code>.</li>
-          <li><strong>With Plan B (<code>{ failure err ... }</code>):</strong> <code>vela__rt__safeblock_enter</code> uses <code>pthread_rwlock_timedrdlock</code> / <code>pthread_rwlock_timedwrlock</code> (with cancellation token checks). If lock #<em>k</em> fails, locks <code>0..k-1</code> roll back immediately and control jumps to the trailing Plan B block with the exact <code>LockError</code> variant.</li>
+          <li><strong>With Plan B (<code>{ failure err ... }</code>):</strong> On Linux futex locks, timeouts use <code>CLOCK_MONOTONIC</code> via <code>FUTEX_WAIT_BITSET_PRIVATE</code> (with <code>pthread_rwlock_timedrdlock</code> / <code>timedwrlock</code> as the portable non-futex fallback) plus cancellation token checks. If lock #<em>k</em> fails, locks <code>0..k-1</code> roll back immediately and control jumps to the trailing Plan B block with the exact <code>LockError</code> variant.</li>
         </ul>
       </div>
 
@@ -1313,7 +1313,7 @@
               <td><strong>Latency &amp; Throughput</strong></td>
               <td>
                 <ul>
-                  <li><strong>Measured throughput (<code>benchmarks/10_safeblock</code>, Dec 31, 2026):</strong> After Track E (<code>S1&ndash;S3</code>: specialized 1/2-lock fast paths, 8-byte atomic + Linux <code>futex</code> rwlock, and LIFO TLS held-lock stack), 500,000 concurrent ops (80% parallel reads, 20% address-sorted transfers) across 256 sharded <code>[safe Account#256]</code> stripes complete in <button type="button" class="opt-metric" data-opt="10_safeblock"><strong>6.1 ms</strong> <span class="opt-chip">&Delta; S1&ndash;S3</span></button> median (mean 6.1 &plusmn; 0.21 ms, 1.8 MB RSS, 34.3 KB binary, 0.010s CPU, clean <code>load 0.15</code> / <code>performance</code> EPP) &mdash; <strong>#1 tied with Rust (6.1 ms)</strong>, <strong>1.43&times; faster than C</strong> <code>pthread_rwlock_t</code> (8.7 ms), <strong>1.48&times; faster than Zig</strong> (9.0 ms), and <strong>1.64&times; faster than Go</strong> (10.0 ms) (pre-Track E Dec 29 baseline: 34.4 ms median, 43.8 &plusmn; 25.4 ms mean; see <a href="benchmarks.html">Benchmarks</a>).</li>
+                  <li><strong>Measured throughput (<code>benchmarks/10_safeblock</code>, Jan 2, 2027 Wave 4):</strong> After Track E (<code>S1&ndash;S3</code>: specialized 1/2-lock fast paths, 8-byte atomic + Linux <code>futex</code> rwlock, and LIFO TLS held-lock stack) + <code>W7</code> (lazy workers), 500,000 concurrent ops (80% parallel reads, 20% address-sorted transfers) across 256 sharded <code>[safe Account#256]</code> stripes complete in <button type="button" class="opt-metric" data-opt="10_safeblock"><strong>6.1 ms</strong> <span class="opt-chip">&Delta; S1&ndash;S3</span></button> median (mean 6.0 &plusmn; 0.11 ms, <strong>1.6 MB RSS</strong>, 34.3 KB binary, 0.010s CPU, idle <code>load 1.27</code> / <code>performance</code> EPP) &mdash; <strong>tying Rust's mean (6.0 ms / 6.1 ms)</strong>, <strong>1.48&times; faster than C</strong> <code>pthread_rwlock_t</code> (9.0 ms), <strong>1.46&times; faster than Zig</strong> (8.9 ms), and <strong>1.79&times; faster than Go</strong> (10.9 ms) (pre-Track E Dec 29 baseline: 34.4 ms median; see <a href="benchmarks.html">Benchmarks</a>). <em>Deferred future items:</em> <code>S4</code> (non-escaping single-threaded lock elision) and <code>S5</code> (opt-in cache-line padded <code>safe</code> objects).</li>
                   <li><strong>Linear multi-core read scaling:</strong> Read-only <code>fixed&amp;</code> locks allow simultaneous readers across all cores.</li>
                   <li><strong>Sharded parallelism:</strong> <code>[safe Account#256]</code> + Tier 2 <code>&amp;[flex&amp; slot = &amp;ledger[i]]</code> lets independent stripes execute concurrently with near-zero contention.</li>
                 </ul>
@@ -1707,32 +1707,32 @@
   <script>
     const OPT_DETAILS = {
       '10_safeblock': {
-        title: '10 Sharded Ledger — SafeBlocks Track E (S1 + S2 + S3)',
-        badge: 'S1–S3 Shipped',
+        title: '10 Sharded Ledger — SafeBlocks Track E (S1–S3 + W7)',
+        badge: 'S1–S3 + W7 Shipped',
         partial: false,
         shortTag: 'Δ S1–S3',
         oldDate: 'Dec 29',
-        newDate: 'Dec 31',
+        newDate: 'Jan 2',
         oldLabel: '34.4 ms',
-        newLabel: '6.1 ms',
+        newLabel: '6.1 ms (6.0 mean)',
         delta: '5.64x faster raw',
-        normDelta: '0.77x C → 1.43x C (#5 → #1 tied with Rust)',
+        normDelta: '0.77x C → 1.48x C (#5 → #2, ties Rust mean)',
         oldSub: 'Dec 29 capture (pre-Track E) • mean 43.8 ± 25.4 ms • #5 of 5',
-        newSub: 'Dec 31 clean (load 0.15, perf) • mean 6.1 ± 0.21 ms • #1 tied',
+        newSub: 'Jan 2 Wave 4 (load 1.27, perf) • mean 6.0 ± 0.11 ms • 1.6 MB RSS',
         rows: [
-          ['Vela Median', '34.4 ms (#5)', '6.1 ms (#1 tied)', '5.64x faster (-82.3%)'],
-          ['Mean ± Stddev', '43.8 ± 25.4 ms', '6.1 ± 0.21 ms', '7.18x mean; >120x tighter'],
-          ['vs C pthread_rwlock', '1.30x slower (C 26.5 ms)', '1.43x faster (C 8.7 ms)', '1.85x peer-norm gain'],
-          ['vs Go / Zig', '1.26x / 1.39x slower', '1.64x / 1.48x faster', 'Passed Go, C & Zig'],
-          ['vs Rust RwLock', '2.11x slower (16.3 ms)', '1.00x tied (6.1 ms)', 'Gap closed +18.1 → 0.0 ms'],
-          ['RSS / Binary', '1.8 MB / 30.3 KB', '1.8 MB / 34.3 KB', 'Lock 64 B → 8 B; +4 KB bin']
+          ['Vela Median', '34.4 ms (#5)', '6.1 ms (#2; 6.0 mean)', '5.64x faster (-82.3%)'],
+          ['Mean ± Stddev', '43.8 ± 25.4 ms', '6.0 ± 0.11 ms', '7.30x mean; >230x tighter'],
+          ['vs C pthread_rwlock', '1.30x slower (C 26.5 ms)', '1.48x faster (C 9.0 ms)', '1.92x peer-norm gain'],
+          ['vs Go / Zig', '1.26x / 1.39x slower', '1.79x / 1.46x faster', 'Passed Go, C & Zig'],
+          ['vs Rust RwLock', '2.11x slower (16.3 ms)', 'Ties mean (6.0 vs 6.1 ms)', '1.6 MB vs Rust 2.4 MB RSS'],
+          ['RSS / Binary', '1.8 MB / 30.3 KB', '1.6 MB / 34.3 KB', 'Lock 64 B → 8 B; W7 -0.2 MB']
         ],
         reasons: [
           '<strong>S1 — Specialized 1/2-Lock SafeBlock Fast Paths:</strong> Codegen routes non-fallible, non-region 1- and 2-lock blocks to <code>vela__rt__safeblock_enter_1</code> / <code>enter_2</code> (no <code>safelock_req_t[]</code> array, insertion sort, dedup, zero-fill, or timeout/cancel setup).',
           '<strong>S2 — Compact 8-Byte Atomic + Linux <code>futex</code> RwLock:</strong> Replaced 64-byte <code>pthread_rwlock_t</code> + separate <code>_Atomic bool poisoned</code> with <code>state</code> + <code>writer_notify</code> (8 B total, poison packed into bit 31). Shrinks <code>Safe&lt;Account&gt;</code> from 80 B → 24 B (256 accounts fit in 6 KB L1D), eliminates PLT calls on uncontended locks, and uses <code>CLOCK_MONOTONIC</code> timeouts.',
-          '<strong>S3 — Zero-Init TLS Stack &amp; LIFO Pop:</strong> Removed lazy <code>held.items == NULL</code> checks, added O(1) LIFO top-of-stack pop in <code>thread_remove_lock_in</code>, and passed one TLS pointer across enter/leave instead of 3 lookups.'
+          '<strong>S3 + W7 — Zero-Init TLS Stack &amp; Lazy Workers:</strong> Removed lazy <code>held.items == NULL</code> checks, added O(1) LIFO pop in <code>thread_remove_lock_in</code>, passed one TLS pointer across enter/leave, and avoided eager idle OS threads (<code>1.8 → 1.6 MB</code> RSS).'
         ],
-        note: 'Clean capture (Dec 31, load 0.15, EPP performance): eliminating ramp-up latency cut all 5 languages vs Dec 29, while Vela tied Rust at 6.1 ms (±210.7 µs) and beat C (8.7 ms), Zig (9.0 ms), and Go (10.0 ms). Peer-normalized vs C jumped 0.77x → 1.43x (1.85x gain), matching our earlier loaded capture (15.7 ms vs C 23.0 ms = 1.46x C, 1.90x gain).'
+        note: 'Jan 2 Wave 4 capture (load 1.27, EPP performance): Vela hits 6.1 ms median / 6.0 ms mean (±110.7 µs) at 1.6 MB RSS vs Rust 6.0 ms (2.4 MB), Zig 8.9 ms (2.8 MB), C 9.0 ms (1.6 MB), and Go 10.9 ms (2.2 MB).'
       }
     };
 

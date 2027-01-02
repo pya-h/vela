@@ -1502,7 +1502,7 @@
             <td><code>actor</code> vs <code>task</code></td>
             <td>Synchronous <code>task</code> call</td>
             <td><code>spawn Actor(...)</code>, <code>Chan[T]</code>, <code>&lt;&lt;-</code> / <code>-&gt;&gt;</code>, <code>select</code></td>
-            <td>OS thread pool + bounded mutex/condvar queues</td>
+            <td>Lazy OS thread pool (<code>W7</code>) + lock-free paged channel table (<code>C1</code>), Vyukov ring buffer + adaptive spin + Linux <code>futex</code> (<code>C2</code>), 64 B spacers + pooled <code>sched_task</code> nodes (<code>C5</code>)</td>
             <td>100% shipped and covered by tests today (explicit <code>.close()</code> on channels)</td>
             <td><span class="badge b-green">Ships Today</span></td>
           </tr>

@@ -1351,7 +1351,7 @@ show(v[0], <span class="string">" "</span>, v[1])                  <span class="
       </p>
 
       <div class="note">
-        <strong>Compile-Time Safety Hoisting (Zero-Cost Loops):</strong> Checking bounds and overflow inside tight loops is the foundation of memory safety, and today emits per-element trap calls. As detailed in <a href="benchmarks.html#improvements">Benchmarks Tracks L2&ndash;L3</a>, hoisting proved loop range checks to the pre-loop header keeps 100% panic safety while unlocking full AVX2 SIMD vectorization.
+        <strong>Compile-Time Safety Hoisting (Zero-Cost Loops &mdash; L1&ndash;L5 Shipped):</strong> Checking bounds and overflow inside tight loops is the foundation of memory safety. Through Waves 1&ndash;3 (<code>L1&ndash;L5</code>), Vela now hoists proved loop range/overflow checks to pre-loop headers (<code>L2</code>/<code>L4</code>), elides constant <code>[T#N]</code> bounds checks with zero runtime guards (<code>L5</code>), and emits proven C11 <code>restrict</code> on fresh unique slices (<code>L3</code>) &mdash; keeping 100% panic safety while unlocking full AVX2 SIMD vectorization.
       </div>
 
       <h3>Known Concurrency &amp; Mutation Hazards</h3>

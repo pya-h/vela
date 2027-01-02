@@ -989,33 +989,33 @@ world_objs.remove(h)
           <tbody>
             <tr>
               <td><strong><code>File</code> table</strong><br><code>vela__rt__file_slot</code></td>
-              <td><code>runtime/vela_rt.h</code><br>(line 2870)</td>
-              <td>Flat <code>realloc</code> array</td>
-              <td>Linear scan from index 0</td>
-              <td>Non-atomic raw <code>uint32_t generation++</code> (line 2979); region closer hooks auto-close on exit</td>
+              <td><code>runtime/vela_rt.h</code><br>(line 3421)</td>
+              <td><strong>Paged directory</strong> (256 slots/page &times; 4,096 pages = 1,048,576 slots; zero pointer invalidation)</td>
+              <td><strong>O(1) intrusive free list</strong> (<code>free_head</code> + <code>next_free</code>)</td>
+              <td><strong>Fixed in Wave 2 (<code>T3</code>):</strong> atomic packed <code>state</code> (<code>[31-bit gen | DESTROYING | 32-bit pins]</code>), clamped <code>1..INT32_MAX</code> (<code>vela__rt__file_next_gen</code>, line 3443), <code>_Thread_local</code> status &amp; region closers</td>
             </tr>
             <tr>
               <td><strong><code>Socket</code> table</strong><br><code>vela__rt__socket_slot</code></td>
-              <td><code>runtime/vela_rt.h</code><br>(line 3873)</td>
+              <td><code>runtime/vela_rt.h</code><br>(line 4552)</td>
               <td><strong>Paged directory</strong> (256 slots/page &times; 4,096 pages = 1,048,576 slots; zero pointer invalidation)</td>
               <td><strong>O(1) intrusive free list</strong> (<code>free_head</code> + <code>next_free</code>)</td>
-              <td>Atomic generation clamped to <code>1..INT32_MAX</code> (<code>vela__rt__socket_next_gen</code>, line 3901) + atomic pin count &amp; <code>VELA__RT__SOCK_SLOT_DESTROYING</code> bit + region closer hooks</td>
+              <td>Atomic generation clamped to <code>1..INT32_MAX</code> (<code>vela__rt__socket_next_gen</code>, line 4576) + atomic pin count &amp; <code>VELA__RT__SOCK_SLOT_DESTROYING</code> bit + region closer hooks</td>
             </tr>
             <tr>
               <td><strong><code>Chan[T]</code> table</strong><br><code>vela__rt__chan_slot</code></td>
-              <td><code>runtime/vela_rt.h</code><br>(line 7764; typedef 7715)</td>
+              <td><code>runtime/vela_rt.h</code><br>(struct 8773; typedef 8717)</td>
               <td><strong>Paged directory</strong> (256 slots/page &times; 4,096 pages = 1,048,576 slots; zero pointer invalidation)</td>
               <td><strong>O(1) intrusive free list</strong> (<code>free_head</code> + <code>next_free</code>)</td>
-              <td>Atomic generation clamped to <code>1..INT32_MAX</code> (<code>vela__rt__chan_next_gen</code>, line 8062) + atomic pin count &amp; <code>DESTROYING</code> bit</td>
+              <td>Atomic generation clamped to <code>1..INT32_MAX</code> (<code>vela__rt__chan_next_gen</code>, line 9071) + atomic pin count &amp; <code>DESTROYING</code> bit</td>
             </tr>
           </tbody>
         </table>
       </div>
       <div class="good">
-        <strong>Design insight:</strong> <strong>Both</strong> <code>vela__rt__socket_slot</code> and <code>vela__rt__chan_slot</code>
-        already run on paged, <em>O(1)</em> free-list, generation-clamped, pin-counted slot tables &mdash; leaving only
-        <code>vela__rt__file_slot</code> to unify! Generalizing that proven mechanism into region-backed pools lets both
-        Vela users <em>and</em> Vela's own runtime share one battle-tested foundation.
+        <strong>Design insight:</strong> After Wave 2 (<code>T3</code>), <strong>all three</strong> runtime handle tables &mdash;
+        <code>vela__rt__file_slot</code>, <code>vela__rt__socket_slot</code>, and <code>vela__rt__chan_slot</code> &mdash;
+        run on paged, <em>O(1)</em> free-list, generation-clamped, atomic pin-counted slot tables! Generalizing that proven
+        mechanism into region-backed pools lets both Vela users <em>and</em> Vela's own runtime share one battle-tested foundation.
       </div>
     </section>
 
@@ -1740,14 +1740,13 @@ world_objs.remove(h)
       <div class="caution-card">
         <h3>1. Generation Wraparound, Sign Bit &amp; ABA <span class="badge b-red">Critical</span></h3>
         <p>
-          <strong>Real lesson from Vela's own runtime:</strong> In <code>runtime/vela_rt.h</code>,
-          <code>vela__rt__file_slot</code> (struct line 2870, <code>slot-&gt;generation++</code> line 2979) still packs
-          <code>(int64_t)(((uint64_t)slot-&gt;generation &lt;&lt; 32) | index)</code> with raw <code>slot-&gt;generation++</code>.
-          If a single slot ever hits generation <code>2<sup>31</sup></code>, bit 63 turns on, making the signed
-          <code>int64_t</code> handle <em>negative</em> &mdash; which <code>handle &lt; 0</code> rejects!
-          <strong>Both</strong> <code>vela__rt__socket_slot</code> (<code>vela__rt__socket_next_gen</code>, line 3901)
-          and <code>vela__rt__chan_slot</code> (<code>vela__rt__chan_next_gen</code>, line 8062) already fixed this by
-          clamping generations to <code>1..INT32_MAX</code>.
+          <strong>Real lesson from Vela's own runtime (now fixed across all three tables):</strong> Historically,
+          <code>vela__rt__file_slot</code> packed <code>(int64_t)(((uint64_t)slot-&gt;generation &lt;&lt; 32) | index)</code>
+          with raw <code>slot-&gt;generation++</code>, risking negative signed handles at <code>2<sup>31</sup></code>.
+          <strong>All three</strong> tables now clamp generations to <code>1..INT32_MAX</code>:
+          <code>vela__rt__file_next_gen</code> (line 3443, Wave 2 <code>T3</code>),
+          <code>vela__rt__socket_next_gen</code> (line 4576), and
+          <code>vela__rt__chan_next_gen</code> (line 9071).
         </p>
         <p>
           <strong>Rule for Pools:</strong> Store handles as opaque <code>uint64_t</code> (never overload negative
@@ -1901,14 +1900,14 @@ world_objs.remove(h)
             <tr>
               <td><strong>4. Map iteration skipping/duplicating entries when mutated during <code>each</code></strong></td>
               <td>Medium (logic bug)<br><a href="safety.html#map-values">Safety</a></td>
-              <td><span class="badge b-amber">Partially Mitigated</span></td>
-              <td>In-place map compaction during <code>each k, v in m</code> can revisit or skip entries. Sparse-paged pools never pack slots in place; however, dense-packed pools still require explicit mutation-during-iteration guards.</td>
+              <td><span class="badge b-amber">Partially Mitigated (M1+M3)</span></td>
+              <td>Snapshot <code>each k, v in m</code> now increments <code>iter_depth</code> so <code>map_remake</code> allocates out-of-place instead of compacting in place (<code>M1</code>+<code>M3</code>), though deleting unvisited keys ahead of the cursor still clears <code>alive[]</code> bits and live-ref <code>each k, v in &amp;m</code> does not increment <code>iter_depth</code>. Sparse-paged pools never pack slots in place; dense-packed pools still require explicit mutation-during-iteration guards.</td>
             </tr>
             <tr>
-              <td><strong>5. Runtime <code>File</code> table flat-array scan &amp; generation sign-bit overflow</strong></td>
-              <td>Low-Medium (edge-case DoS)<br><code>runtime/vela_rt.h</code> (line 2979)</td>
-              <td><span class="badge b-green">Solved if unified</span></td>
-              <td><code>vela__rt__file_slot</code> still uses a flat <code>realloc</code> array with linear scan and raw <code>uint32_t generation++</code> packed into a signed <code>int64_t</code> handle where <code>handle &lt; 0</code> means invalid. <code>vela__rt__socket_slot</code> and <code>vela__rt__chan_slot</code> already upgraded to paged <em>O(1)</em> free lists with <code>1..INT32_MAX</code> clamping &mdash; unifying <code>File</code> onto the same hardened pool primitive closes the last gap.</td>
+              <td><strong>5. Runtime <code>File</code> table flat-array scan, data race &amp; generation sign-bit overflow</strong></td>
+              <td><span class="badge b-green">Fixed in Wave 2 (T3)</span><br><code>runtime/vela_rt.h</code></td>
+              <td><span class="badge b-green">Already Solved (Pre-Pools)</span></td>
+              <td><em>Before Wave 2:</em> <code>vela__rt__file_slot</code> used an unsynchronized flat <code>realloc</code> array with linear scan, shared global status, and raw <code>uint32_t generation++</code> packed into signed <code>int64_t</code> handles, plus unconditional <code>fflush(stdout)</code>.<br><em>Now (<code>T3</code>):</em> Upgraded to the proven paged (<code>4096 &times; 256</code>) lock-free pinned slot table with ABA-free packed atomic state (<code>[31-bit gen | destroying | 32-bit pins]</code>), bounded <code>1..INT32_MAX</code> gen, <code>_Thread_local</code> status, and dropped unconditional <code>fflush(stdout)</code>.</td>
             </tr>
             <tr>
               <td><strong>6. Pointer aliasing bypassing place-given-once (<code>f(&amp;p^, p)</code>, <code>two(&amp;p^.v, &amp;q^.v)</code>)</strong></td>
@@ -2038,9 +2037,40 @@ world_objs.remove(h)
     <section id="unlocked">
       <h2><span aria-hidden="true">🔓</span> 10. Features &amp; Systems Unlocked After Pools Land</h2>
       <p>
-        Shipping generational pools doesn't just add one container &mdash; it unlocks an entire tier of libraries and
-        application architectures that are currently awkward or memory-leaky in pure lexical regions:
+        Shipping generational pools doesn't just add one container &mdash; it unlocks an entire tier of compiler/runtime optimizations, libraries, and
+        application architectures that are currently awkward, memory-leaky, or unsafe under pure lexical regions and copy-on-alias slices:
       </p>
+
+      <h3>Optimizations &amp; Runtime Ideas Enabled After Pools</h3>
+      <div class="grid">
+        <div class="mini-card">
+          <h4>1. <code>M6</code> &mdash; Reclaimable Large-Slice Growth Buffers <span class="badge b-green">First Post-Pools Opt</span></h4>
+          <p>
+            <strong>Why deferred during Wave 4:</strong> Vela slices copy <code>{ items, len, room }</code> by value with no refcount or unique-ownership flag; freeing an old buffer inside <code>vela__rt__items_insert</code> today would cause silent Use-After-Free on any alias (<code>fixed copy = xs</code>) or subslice (<code>xs[a..b]</code>).<br>
+            <strong>After Pools:</strong> Once exclusive ownership / real move semantics guarantee no live aliases or subslices, large growing slice buffers (interleaved with other allocations in long-lived regions) can safely reclaim superseded buffers on grow &mdash; bringing <code>M3</code>-style <strong>~50% lower Peak RSS</strong> to slices.
+          </p>
+        </div>
+        <div class="mini-card">
+          <h4>2. Real Move Semantics &amp; <code>Chan[own region]</code> Zero-Copy Handoff</h4>
+          <p>
+            With Pools unifying exclusive ownership and invalidating moved bindings at compile time, sending regional values across <code>Chan[T]</code> becomes an <em>O(1)</em> pointer/region-head handoff instead of rejecting regional values or deep-copying megabytes.
+          </p>
+        </div>
+        <div class="mini-card">
+          <h4>3. <code>C3</code> M:N User-Space Fiber Stacks Backed by Pool Slabs</h4>
+          <p>
+            Coordinating Wave 5's <code>C3</code> M:N fibers with Pools lets fiber stacks (4&ndash;8 KB) and task state live in a single unified slab/pool lifecycle so regions, tasks, and fiber scheduling are redesigned <strong>once</strong>, not twice.
+          </p>
+        </div>
+        <div class="mini-card">
+          <h4>4. Size-Classed Slab Shrink &amp; Long-Lived Region Flat-RSS Control</h4>
+          <p>
+            Complements <code>M2</code> (TLS ordinary chunk freelist) and <code>M3</code> (map growth table reclamation) by letting long-lived server, game, and editor regions return dormant pages via <code>shrink()</code> without invalidating live handles or introducing GC pauses.
+          </p>
+        </div>
+      </div>
+
+      <h3>Libraries &amp; Application Architectures Unlocked After Pools</h3>
 
       <div class="grid">
         <div class="mini-card">

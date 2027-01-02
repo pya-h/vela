@@ -583,7 +583,7 @@
     <h1>Vela<span>.</span></h1>
     <p class="tagline">A minimal, safe, fast systems language with a fresh face.</p>
     <nav class="top-nav" aria-label="Vela documentation">
-      <a href="index.html" data-group="Core &amp; Memory" class="active" aria-current="page">Guide</a>
+      <a href="vela.html" data-group="Core &amp; Memory" class="active" aria-current="page">Guide</a>
       <a href="regions.html" data-group="Core &amp; Memory">Regions</a>
       <a href="safety.html" data-group="Core &amp; Memory">Safety</a>
       <a href="smart-pointers.html" data-group="Core &amp; Memory">Smart Pointers</a>
@@ -6119,17 +6119,21 @@ show(area(square))             <span class="comment">; error: unknown task 'area
         <strong>Vela's library.</strong> A path that starts with <code>std</code> names a module of the library that
         comes with the compiler, and is included like any other: <code>include std/files {File}</code>. It is read
         from the compiler, never from the disk, so a folder of the program's own can't be named <code>std</code>, and
-        <code>std</code> is no reserved word: a variable may still be called so. It has nine built-in modules:
+        <code>std</code> is no reserved word: a variable may still be called so. It has thirteen built-in modules:
         <a href="std.html#collections"><code>std/collections</code></a>, <code>map</code>, <code>filter</code>,
         <code>fold</code> and lazy iterators over a slice's items;
-        <a href="std.html#files"><code>std/files</code></a>, files on the disk;
+        <a href="std.html#files"><code>std/files</code></a>, files on the disk (thread-safe paged table, <code>T3</code>);
         <a href="std.html#gui"><code>std/gui</code></a>, 2D canvas, themes, widgets, and X11 windows;
         <a href="std.html#int512"><code>std/int512</code></a>, 512-bit integers;
-        <a href="std.html#json"><code>std/json</code></a>, strict JSON parsing and serialization;
+        <a href="std.html#json"><code>std/json</code></a>, strict JSON parsing and serialization (linear writer + SWAR scanner, <code>T2</code>/<code>T4</code>);
         <a href="std.html#loops"><code>std/loops</code></a>, what a loop that gives a value fails with;
         <a href="std.html#math"><code>std/math</code></a>, with <code>math.P</code>, <code>math.e</code>, powers,
         trigonometry, <code>exp</code>, and <code>log</code>;
-        <a href="std.html#sync"><code>std/sync</code></a>, bounded channel helpers; and
+        <code>std/random</code>, pseudo-random numbers and shuffling;
+        <a href="std.html#sync"><code>std/sync</code></a>, bounded channel helpers;
+        <code>std/sys</code>, CLI args, flags, env vars, <code>.env</code> loading, and exit;
+        <code>std/time</code>, wall/monotonic clocks, sleep, and <code>Duration</code>;
+        <code>std/txt</code>, text search, slicing, trimming, case, and ASCII classification; and
         <a href="std.html#web"><code>std/web</code></a>, non-blocking HTTP/1.1 servers, routers, SSE, and WebSockets.
         What the library has, and how it is made, is in <a href="std.html">Vela Library</a>.
       </p>
@@ -6260,15 +6264,15 @@ CC=clang ./target/debug/vela program.vela -o program</pre>
         <li><code>vela &lt;input.vela&gt; [-o &lt;output&gt;] [--emit-c | --check | --quick] [--no-notices] [--repeat-warnings] [--cc &lt;cmd&gt;] [--]</code>:
           compiles a program into an executable (defaulting to <code>a.out</code>). <code>--quick</code> builds without C optimizations for faster iteration;
           <code>--emit-c</code> prints the generated ISO C11; <code>--check</code> type-checks without building; and <code>--cc</code> overrides the C compiler.</li>
-        <li><code>vela run &lt;input.vela&gt; [args...]</code>:
-          builds and immediately executes the program, forwarding all trailing command-line arguments to <code>sys.args()</code> and preserving the process exit code.</li>
-        <li><code>vela test [path] [--filter &lt;pattern&gt;] [--quick] [--no-notices]</code>:
-          scans the given file or directory for tasks annotated with the <code>#test</code> decorator, builds and runs each test in an isolated process, and reports ok, FAILED, traps, or failure values.</li>
-        <li><code>vela lsp</code>:
-          launches the native Language Server Protocol daemon for editor integrations.</li>
+        <li><code>vela run [--release | --quick] [--cc &lt;cmd&gt;] [--no-notices] [--repeat-warnings] &lt;input.vela&gt; [--] [args...]</code>:
+          builds and immediately executes the program (defaulting to <code>--quick</code> <code>-O0</code> unless <code>--release</code> is passed), forwarding all trailing command-line arguments to <code>sys.args()</code> and preserving the process exit code.</li>
+        <li><code>vela test [path] [--filter &lt;pattern&gt;] [--release | --quick] [--cc &lt;cmd&gt;] [--no-notices] [--repeat-warnings]</code>:
+          scans the given file or directory for tasks annotated with the <code>#test</code> decorator (defaulting to <code>--quick</code>), builds and runs each test in an isolated process, and reports ok, FAILED, traps, or failure values.</li>
+        <li><code>vela lsp</code> / <code>vela --help | --version</code>:
+          launches the native Language Server Protocol daemon for editor integrations, prints usage, or prints the version (<code>vela 0.1.5</code>).</li>
       </ul>
       <pre>./target/debug/vela program.vela --emit-c -o program.c
-cc -std=c11 -I runtime program.c -o program -lm   # the C includes runtime/vela_rt.h</pre>
+cc -std=c11 -O2 -ffunction-sections -fdata-sections -Wl,--gc-sections -I runtime program.c -o program -lm -lpthread</pre>
       <p>Errors point at the exact place in your source:</p>
       <pre>program.vela:3:10: error: unknown variable 'missing'
  3 |     show(missing)
