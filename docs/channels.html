@@ -892,25 +892,82 @@
       font-size: 0.78rem;
       color: #fde68a;
     }
+    .vela-opt-timeline {
+      display: flex;
+      flex-direction: column;
+      gap: 0.48rem;
+      margin: 0.45rem 0 1rem;
+      padding: 0.55rem 0.7rem 0.55rem 0.85rem;
+      border-radius: 11px;
+      background: rgba(15, 23, 42, 0.75);
+      border: 1px solid rgba(51, 65, 85, 0.72);
+    }
+    .vela-opt-step {
+      position: relative;
+      display: grid;
+      grid-template-columns: 12px 1fr auto;
+      gap: 0.25rem 0.65rem;
+      align-items: baseline;
+      padding: 0.28rem 0;
+      border-bottom: 1px dashed rgba(51, 65, 85, 0.55);
+      font-size: 0.81rem;
+    }
+    .vela-opt-step:last-child { border-bottom: none; }
+    .vela-opt-step-dot {
+      width: 9px;
+      height: 9px;
+      border-radius: 999px;
+      background: #38bdf8;
+      box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.16);
+      transform: translateY(1px);
+    }
+    .vela-opt-step.is-final .vela-opt-step-dot {
+      background: #34d399;
+      box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.22);
+    }
+    .vela-opt-step.is-gain .vela-opt-step-dot {
+      background: #34d399;
+      box-shadow: 0 0 0 3px rgba(52, 211, 153, 0.16);
+    }
+    .vela-opt-step-main { min-width: 0; }
+    .vela-opt-step-stage { font-weight: 700; color: var(--fg); }
+    .vela-opt-step-opts {
+      display: inline-block;
+      margin-left: 0.35rem;
+      padding: 0.04rem 0.36rem;
+      border-radius: 999px;
+      font-size: 0.68rem;
+      font-weight: 700;
+      color: #c4b5fd;
+      background: rgba(167, 139, 250, 0.16);
+      border: 1px solid rgba(167, 139, 250, 0.3);
+    }
+    .vela-opt-step-note {
+      font-size: 0.74rem;
+      color: var(--muted);
+      margin-top: 0.12rem;
+    }
+    .vela-opt-step-vals {
+      text-align: right;
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+    }
+    .vela-opt-step-from { color: var(--muted); }
+    .vela-opt-step-to { color: #6ee7b7; font-weight: 700; }
+    .vela-opt-step-delta {
+      display: block;
+      font-size: 0.71rem;
+      font-weight: 700;
+      color: #34d399;
+    }
+    .vela-opt-step-delta.flat { color: var(--muted); }
+    @media (max-width: 600px) {
+      .vela-opt-step { grid-template-columns: 12px 1fr; }
+      .vela-opt-step-vals { grid-column: 2; text-align: left; white-space: normal; }
+    }
     @media (max-width: 600px) {
       .vela-cmp-hero { grid-template-columns: 1fr; }
       .vela-cmp-arrow .big { transform: rotate(90deg); display: inline-block; margin-right: 0.25rem; }
-    }
-    .vela-opt-badge {
-      display: inline-block;
-      font-size: 0.72rem;
-      font-weight: 800;
-      padding: 0.14rem 0.55rem;
-      border-radius: 999px;
-      background: rgba(16, 185, 129, 0.18);
-      color: #6ee7b7;
-      border: 1px solid rgba(52, 211, 153, 0.45);
-      margin-bottom: 0.35rem;
-    }
-    .vela-opt-badge.partial {
-      background: rgba(56, 189, 248, 0.16);
-      color: #7dd3fc;
-      border-color: rgba(56, 189, 248, 0.45);
     }
     /* === End Vela Benchmark Comparison Tooltip & Modal === */
   </style>
@@ -1222,7 +1279,7 @@ dispatch(q, <span class="keyword">own</span> Packet { id: <span class="number">1
         <li><strong>Typed Code Generation:</strong> The Vela code generator automatically synthesizes static inline helpers such as <code>vela__chan_dispatch__*</code> and <code>vela__chan_wait_and_receive__*</code> tailored to each carried type, avoiding runtime boxing or dynamic type dispatch.</li>
       </ul>
       <div class="note">
-        <strong>Channel Optimization Status (C1 + C2 + C5 + W7):</strong> The lock-free channel slot table (<code>C1</code>), Vyukov atomic ring buffer with adaptive spin + Linux <code>futex</code> wait (portable pthread condvar fallback) (<code>C2</code>), pooled <code>sched_task</code> freelist (cap 256) + 64-byte cache-line spacers in <code>vela__rt__chan</code> (<code>C5</code>), and lazy scheduler worker scaling (<code>W7</code>) are all shipped in <code>runtime/vela_rt.h</code>. Only <code>C3</code> (user-space M:N fibers) and <code>C4</code> (direct <code>sudog</code> handoff) remain deferred in <a href="benchmarks.html#improvements">Benchmarks</a>. In the Jan 2, 2027 Wave 4 capture (<code>load 1.27</code>, <code>performance</code> EPP), Token Ring runs at <button type="button" class="opt-metric" data-opt="03_concurrency"><strong>28.5 ms</strong> <span class="opt-chip">&Delta; C1+C2+C5</span></button> (<strong>1.6 MB RSS</strong>, <code>0.10s</code> CPU, <strong>8.85x faster than C pthreads</strong> <code>252.2 ms</code>; Zig <code>235.3 ms</code>; Rust <code>230.1 ms</code>; Go <code>16.1 ms</code>; pre-C1+C2 baseline was <code>539.0 ms</code>).
+        <strong>Channel Optimization Status (C1 + C2 + C5 + W7):</strong> The lock-free channel slot table (<code>C1</code>), Vyukov atomic ring buffer with adaptive spin + Linux <code>futex</code> wait (portable pthread condvar fallback) (<code>C2</code>), pooled <code>sched_task</code> freelist (cap 256) + 64-byte cache-line spacers in <code>vela__rt__chan</code> (<code>C5</code>), and lazy scheduler worker scaling (<code>W7</code>) are all shipped in <code>runtime/vela_rt.h</code>. Only <code>C3</code> (user-space M:N fibers) and <code>C4</code> (direct <code>sudog</code> handoff) remain deferred in <a href="benchmarks.html#improvements">Benchmarks</a>. In the <code>v0.1.6</code> final capture (<code>load 1.65</code>, <code>performance</code> EPP), Token Ring runs at <button type="button" class="opt-metric" data-opt="03_concurrency"><strong>27.3 ms</strong> <span class="opt-chip">&Delta; C1+C2+C5</span></button> (<strong>1.5 MB RSS</strong> #1, <code>0.090s</code> CPU, <strong>9.30x faster than C pthreads</strong> <code>254.0 ms</code>; Zig <code>252.1 ms</code>; Rust <code>263.1 ms</code>; Go <code>16.9 ms</code>; pre-C1+C2 baseline was <code>539.0 ms</code>).
       </div>
     </section>
   </main>
@@ -1447,32 +1504,96 @@ dispatch(q, <span class="keyword">own</span> Packet { id: <span class="number">1
 
   <script>
     const OPT_DETAILS = {
-      '03_concurrency': {
-        title: '03 Token Ring — Channel Latency (C1 + C2 + C5 + W7)',
-        badge: 'C1+C2+C5+W7 Shipped',
-        partial: false,
-        shortTag: 'Δ C1+C2+C5',
-        oldDate: 'Dec 25',
-        newDate: 'Jan 2',
-        oldLabel: '539.0 ms',
-        newLabel: '28.5 ms',
-        delta: '18.91x faster raw',
-        normDelta: '0.91x C → 8.85x C (#5 → #2 of 5)',
-        oldSub: 'Dec 25 capture • 15.85x vs Go (34.0 ms) • #5 of 5',
-        newSub: 'Jan 2 Wave 4 (load 1.27, perf) • 1.77x vs Go (16.1 ms) • #2 of 5',
-        rows: [
-          ['Vela Median', '539.0 ms', '28.5 ms', '18.91x faster (-8.9% vs Wave 3)'],
-          ['vs C pthreads', '1.10x slower (C 491.8 ms)', '8.85x faster (C 252.2 ms)', '9.7x peer-norm gain'],
-          ['vs Rust mpsc', '1.10x slower (492.0 ms)', '8.07x faster (230.1 ms)', 'Beats OS-thread band'],
-          ['vs Go goroutines', '15.85x slower (34.0 ms)', '1.77x slower (16.1 ms)', 'C3 fibers still open'],
-          ['CPU / RSS / Compile', '0.54s / 1.8 MB / 383 ms', '0.10s / 1.6 MB / 377 ms', 'Ties C RSS (1.6 MB)']
+      "03_concurrency": {
+        "title": "03 Token Ring — Channel Latency (C1 + C2 + C5 + W7 + v0.1.6)",
+        "badge": "C1+C2+C5+W7",
+        "partial": false,
+        "shortTag": "Δ C1+C2+C5",
+        "oldDate": "Dec 25",
+        "newDate": "v0.1.6",
+        "oldLabel": "539.0 ms",
+        "newLabel": "27.3 ms",
+        "delta": "19.74x faster raw",
+        "normDelta": "0.91x C → 9.30x C (#5 → #2 of 5 • 1.5 MB RSS #1)",
+        "oldSub": "Dec 25 • 1.8 MB RSS • 0.54s CPU • #5 of 5",
+        "newSub": "v0.1.6 Final • 1.5 MB RSS (#1) • 0.09s CPU • #2 of 5",
+        "steps": [
+          {
+            "stage": "Dec 25 → Dec 29",
+            "opts": "C1 + C2",
+            "from": "539.0 ms",
+            "to": "30.9 ms",
+            "delta": "17.44x faster",
+            "note": "Lock-free channel slot table + Vyukov ring + spin/futex",
+            "gain": true
+          },
+          {
+            "stage": "Jan 1 → Wave 1",
+            "opts": "W7 + B1–B3",
+            "from": "31.0 ms",
+            "to": "31.1 ms",
+            "delta": "RSS 1.8 → 1.6 MB",
+            "note": "Lazy worker pool scaling cut idle threads and build time",
+            "gain": true
+          },
+          {
+            "stage": "Wave 3 → Wave 4",
+            "opts": "C5",
+            "from": "31.3 ms",
+            "to": "28.5 ms",
+            "delta": "-8.9%",
+            "note": "Pooled sched_task (cap 256) + 64-byte channel cache-line spacers",
+            "gain": true
+          },
+          {
+            "stage": "Wave 4 → v0.1.6 Final",
+            "opts": "W7 mutex merge + join",
+            "from": "28.5 ms",
+            "to": "27.3 ms",
+            "delta": "-4.2%",
+            "note": "Halved sched_worker mutex lock/unlock pairs; RSS 1.5 MB (#1)",
+            "final": true
+          }
         ],
-        reasons: [
-          '<strong>C1 — Lock-Free Paged Channel Slot Table:</strong> Replaced <code>global_chan_table.lock</code> with a 4096×256 static page directory using atomic generation-tagged CAS pinning.',
-          '<strong>C2 — Vyukov Atomic Ring Buffer + Adaptive Spin + Linux <code>futex</code>:</strong> Doubled-sequence atomic ring buffer with bounded adaptive spin before parking on <code>FUTEX_WAIT_PRIVATE</code>.',
-          '<strong>C5 (Wave 4) — Pooled <code>sched_task</code> &amp; Cache-Line Separated <code>chan</code>:</strong> Added a bounded 256-node freelist recycled under existing locks and explicit 64-byte spacer arrays isolating hot channel atomics (+256 B/chan), cutting median latency <code>31.3 → 28.5 ms</code> (<code>-8.9%</code>).'
+        "rows": [
+          [
+            "Vela Median",
+            "539.0 ms",
+            "27.3 ms",
+            "19.74x faster (-94.9%)"
+          ],
+          [
+            "vs C pthreads",
+            "1.10x slower (C 491.8 ms)",
+            "9.30x faster (C 254.0 ms)",
+            "New all-time best"
+          ],
+          [
+            "vs Rust / Zig",
+            "1.10x slower",
+            "9.64x Rust / 9.23x Zig",
+            "Dominates OS-thread band"
+          ],
+          [
+            "vs Go goroutines",
+            "15.85x slower (34.0 ms)",
+            "1.61x slower (16.9 ms)",
+            "C3 fibers still deferred"
+          ],
+          [
+            "CPU / RSS / Compile",
+            "0.54s / 1.8 MB / 606 ms",
+            "0.09s / 1.5 MB (#1) / 400 ms",
+            "Beats C RSS (1.6 MB)"
+          ]
         ],
-        note: 'Jan 2 Wave 4 capture (load 1.27, EPP performance): Vela 28.5 ms (1.6 MB RSS, 0.10s CPU) vs Go 16.1 ms, Rust 230.1 ms, Zig 235.3 ms, C 252.2 ms.'
+        "reasons": [
+          "<strong>C1 — Lock-Free Paged Channel Slot Table:</strong> Replaced <code>global_chan_table.lock</code> with a 4096×256 static page directory using atomic generation-tagged CAS pinning (hardened in v0.1.6 with <code>DESTROYING</code> init on fresh pages).",
+          "<strong>C2 — Vyukov Atomic Ring Buffer + Adaptive Spin + Linux <code>futex</code>:</strong> Doubled-sequence ring buffer with bounded adaptive spin before parking on <code>FUTEX_WAIT_PRIVATE</code>.",
+          "<strong>C5 (Wave 4) — Pooled <code>sched_task</code> &amp; Cache-Line Separated <code>chan</code>:</strong> 256-node freelist + 64-byte spacer arrays isolating hot channel atomics (+256 B/chan), dropping <code>31.3 → 28.5 ms</code>.",
+          "<strong>v0.1.6 — Merged <code>sched_worker</code> Mutex Cycle:</strong> Recycling the finished task on the next loop lock acquisition halved pool mutex ops per task, reaching <strong>27.3 ms</strong> (<code>0.090s</code> CPU) while properly joining lazy workers on shutdown."
+        ],
+        "note": "v0.1.6 Final capture (load 1.65, EPP performance): Vela 27.3 ms (1.5 MB RSS #1, 0.09s CPU) vs Go 16.9, Zig 252.1, C 254.0, Rust 263.1 ms."
       }
     };
 
@@ -1528,14 +1649,14 @@ dispatch(q, <span class="keyword">own</span> Packet { id: <span class="number">1
         const d = OPT_DETAILS[id];
         if (!d) return;
         const od = d.oldDate || 'Dec 25';
-        const nd = d.newDate || 'Jan 2';
+        const nd = d.newDate || 'Jan 1';
         const oldRuns = od === 'Dec 25' ? '5 runs' : '7 runs';
         hideTip();
         lastTrigger = trigger || null;
         modalContent.innerHTML = `
           <div class="vela-opt-modal-head">
             <div>
-              <span class="vela-opt-badge ${d.partial ? 'partial' : ''}">${d.badge}</span>
+              <span class="badge-tag ${d.partial ? 'tag-info' : 'tag-win'}" style="margin-bottom:0.35rem;">${d.badge}</span>
               <h3>${d.title}</h3>
               <div class="vela-opt-modal-sub">${d.normDelta}</div>
             </div>
@@ -1557,6 +1678,23 @@ dispatch(q, <span class="keyword">own</span> Packet { id: <span class="number">1
               <div class="vela-cmp-meta">${d.newSub}</div>
             </div>
           </div>
+          ${Array.isArray(d.steps) && d.steps.length ? `
+          <div class="vela-opt-section-title">Step-by-Step Progression</div>
+          <div class="vela-opt-timeline">
+            ${d.steps.map(st => `
+              <div class="vela-opt-step${st.final ? ' is-final' : (st.gain ? ' is-gain' : '')}">
+                <span class="vela-opt-step-dot" aria-hidden="true"></span>
+                <div class="vela-opt-step-main">
+                  <span class="vela-opt-step-stage">${st.stage}</span><span class="vela-opt-step-opts">${st.opts}</span>
+                  ${st.note ? `<div class="vela-opt-step-note">${st.note}</div>` : ''}
+                </div>
+                <div class="vela-opt-step-vals">
+                  <span class="vela-opt-step-from">${st.from}</span> &rarr; <span class="vela-opt-step-to">${st.to}</span>
+                  <span class="vela-opt-step-delta${st.gain || st.final ? '' : ' flat'}">${st.delta}</span>
+                </div>
+              </div>
+            `).join('')}
+          </div>` : ''}
           <div class="vela-opt-section-title">Side-by-Side Metrics</div>
           <table class="vela-opt-table">
             <thead><tr><th>Metric</th><th>Old (${od})</th><th>New (${nd})</th><th>Impact</th></tr></thead>

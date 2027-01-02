@@ -109,6 +109,12 @@ task parse_string(raw: text@r, flex& pos: int, r: region default) -> text@r ~ Js
         <- fail JsonError.UnexpectedToken(char_at(raw, pos, r), pos)
     fi
     pos++
+    fixed first_end = native_json_plain_end(raw, pos)
+    when first_end < raw.len and raw[first_end] == '"'
+        fixed plain = raw[pos..first_end]
+        pos = first_end + 1
+        <- plain
+    fi
     flex out: text@r = ""
     loop pos < raw.len
         fixed c = raw[pos]
@@ -138,9 +144,11 @@ task parse_string(raw: text@r, flex& pos: int, r: region default) -> text@r ~ Js
             else when esc == 't'
                 out = "{out}\t" at r
             else when esc == 'b'
-                out = "{out}{text(char(8)) at r}" at r
+                region esc_r default
+                out = "{out}{text(char(8)) at esc_r}" at r
             else when esc == 'f'
-                out = "{out}{text(char(12)) at r}" at r
+                region esc_r default
+                out = "{out}{text(char(12)) at esc_r}" at r
             else when esc == 'u'
                 flex code = hex4(raw, pos)
                 when code < 0
@@ -160,7 +168,8 @@ task parse_string(raw: text@r, flex& pos: int, r: region default) -> text@r ~ Js
                 else when code >= 56320 and code < 57344
                     code = 65533
                 fi
-                out = "{out}{utf8_of(code, r)}" at r
+                region esc_r default
+                out = "{out}{utf8_of(code, esc_r)}" at r
             else
                 <- fail JsonError.InvalidEscape(pos - 2)
             fi
@@ -538,7 +547,7 @@ priv task stringify_parts(val: Json@p, flex& parts: [text@r]@r, r: region defaul
         parts.add("{d}" at r)
     ; JSON has no numbers for nan and the infinities, so they are null.
     case Float f
-        parts.add(when f - f == f - f f.json(r) else "null" fi)
+        parts.add(f.json(r))
     case Str s
         parts.add(escape_json_string(s, r))
     case Array items
@@ -616,7 +625,7 @@ task stringify(val: Json@p, r: region default) -> text@r
     case Int n = "{n}" at r
     case BigInt d = "{d}" at r
     ; JSON has no numbers for nan and the infinities, so they are null.
-    case Float f = when f - f == f - f f.json(r) else "null" fi
+    case Float f = f.json(r)
     case Str s = escape_json_string(s, r)
     case Array items = stringify_array(items, r)
     case Object props = stringify_object(props, r)

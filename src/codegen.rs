@@ -448,6 +448,9 @@ impl Generator {
                         needs_int512 = true;
                     } else if t.name.starts_with("std/web.") {
                         needs_sockets = true;
+                        if t.name == "std/web.native_stop_poll" {
+                            needs_sched = true;
+                        }
                     } else if t.name.starts_with("std/txt.") {
                         needs_text_extra = true;
                     } else if t.name.starts_with("std/sys.") {
@@ -736,13 +739,13 @@ impl Generator {
         for e in self.sorted_events() {
             if e.owner.is_some() && !e.shared {
                 self.w.line(&format!(
-                    "static void {}(struct {}* vela__this);",
+                    "VELA__RT__MAYBE_UNUSED static void {}(struct {}* vela__this);",
                     Self::event_fn_name(&e),
                     mangle(e.owner.as_deref().unwrap_or_default())
                 ));
             } else {
                 let params = Self::capture_params(&e.captures);
-                self.w.line(&format!("static void {}({});", Self::event_fn_name(&e), params));
+                self.w.line(&format!("VELA__RT__MAYBE_UNUSED static void {}({});", Self::event_fn_name(&e), params));
             }
         }
 
@@ -1587,12 +1590,12 @@ impl Generator {
         }
         if is_member && let Some(shape) = &e.owner {
             self.pointers = [THIS.to_string()].into_iter().collect();
-            self.w.open(&format!("static void {}(struct {}* vela__this)", Self::event_fn_name(e), mangle(shape)));
+            self.w.open(&format!("VELA__RT__MAYBE_UNUSED static void {}(struct {}* vela__this)", Self::event_fn_name(e), mangle(shape)));
         } else {
             self.pointers.clear();
             let params = Self::capture_params(&e.captures);
             self.w
-                .open(&format!("static void {}({})", Self::event_fn_name(e), params));
+                .open(&format!("VELA__RT__MAYBE_UNUSED static void {}({})", Self::event_fn_name(e), params));
         }
 
         if let Some(cond) = &e.cond {
@@ -1885,6 +1888,7 @@ impl Generator {
             self.w.line("int64_t cap;");
             self.w.line("uint64_t mask;");
             self.w.line("uint32_t iter_depth;");
+            self.w.line("bool heap_backed;");
             self.w.line("vela__rt__region* region;");
             self.w.close_with(";");
             return;
@@ -2025,11 +2029,11 @@ impl Generator {
             let same = |a: &str| format!("vela__keyeq__{}({}, key)", type_word(key), a);
             let name = |what: &str| item_helper(what, map);
             self.w.open(&format!(
-                "static void {}(int64_t handle)",
+                "VELA__RT__MAYBE_UNUSED static void {}(int64_t handle)",
                 name("map_free")
             ));
             self.w.line(&format!("{}* m = ({}*)(uintptr_t)handle;", m, m));
-            self.w.line("free(m->keys);");
+            self.w.line("if (m->heap_backed) { free(m->keys); }");
             self.w.close();
             self.w.open(&format!(
                 "VELA__RT__MAYBE_UNUSED static inline {}* {}(vela__rt__region* r, int64_t hint)",
@@ -2054,7 +2058,9 @@ impl Generator {
             self.w.line("m->cap = 0;");
             self.w.line("m->mask = 0;");
             self.w.line("m->iter_depth = 0;");
+            self.w.line("m->heap_backed = false;");
             self.w.line("m->region = r;");
+            self.w.line("if (VELA__RT__UNLIKELY(r->spliceable)) { vela__rt__region_track_ref(r, &m->region); }");
             self.w.line("return m;");
             self.w.close();
             self.w.line("int64_t slot_cap = 8;");
@@ -2071,8 +2077,10 @@ impl Generator {
             self.w.line("m->cap = cap;");
             self.w.line("m->mask = (uint64_t)(slot_cap - 1);");
             self.w.line("m->iter_depth = 0;");
+            self.w.line("m->heap_backed = (r->fixed_cap == 0);");
             self.w.line("m->region = r;");
-            self.w.open("if (r->fixed_cap == 0)");
+            self.w.line("if (VELA__RT__UNLIKELY(r->spliceable)) { vela__rt__region_track_ref(r, &m->region); }");
+            self.w.open("if (m->heap_backed)");
             self.w.line(&format!(
                 "vela__rt__region_add_closer(r, (int64_t)(uintptr_t)m, {});",
                 name("map_free")
@@ -2137,7 +2145,8 @@ impl Generator {
             self.w.line("bool grow = m->live * 2 > m->cap || m->live == m->cap;");
             self.w.line("int64_t kept = 0;");
             self.w.open("if (grow || defer)");
-            self.w.line("bool was_empty = (m->cap == 0);");
+            self.w.line("bool old_heap = m->heap_backed;");
+            self.w.line("bool new_heap = (m->region->fixed_cap == 0);");
             self.w.line("int64_t old_slot_cap = (int64_t)(m->mask + 1);");
             self.w.line("int64_t slot_cap = grow ? (old_slot_cap < 8 ? 8 : old_slot_cap * 2) : old_slot_cap;");
             self.w.line("int64_t cap = slot_cap - (slot_cap >> 3);");
@@ -2155,7 +2164,7 @@ impl Generator {
             self.w.close();
             self.w.line("vela__rt__map_alive_fill(alive, kept, alive_words);");
             self.w.line("memset(ctrl, 0, (size_t)slot_cap * sizeof(uint8_t));");
-            self.w.line("vela__rt__map_release(m->region, m->keys, defer);");
+            self.w.line("if (old_heap) { vela__rt__map_release_heap(m->region, m->keys, defer); }");
             self.w.line("m->keys = keys;");
             self.w.line("m->values = values;");
             if keep_hash {
@@ -2166,7 +2175,8 @@ impl Generator {
             self.w.line("m->slots = slots;");
             self.w.line("m->cap = cap;");
             self.w.line("m->mask = (uint64_t)(slot_cap - 1);");
-            self.w.open("if (was_empty && m->region->fixed_cap == 0)");
+            self.w.line("m->heap_backed = new_heap;");
+            self.w.open("if (!old_heap && new_heap)");
             self.w.line(&format!(
                 "vela__rt__region_add_closer(m->region, (int64_t)(uintptr_t)m, {});",
                 name("map_free")
@@ -3502,6 +3512,8 @@ impl Generator {
         self.w.line("m->slots = NULL;");
         self.w.line("m->mask = 0;");
         self.w.line("m->iter_depth = 0;");
+        self.w.line("m->heap_backed = false;");
+        self.w.line("if (VELA__RT__UNLIKELY(c->r->spliceable)) { vela__rt__region_track_ref(c->r, &m->region); }");
         self.w.line("return;");
         self.w.close();
         self.w.line("int64_t slot_cap = (int64_t)(m->mask + 1);");
@@ -3535,7 +3547,9 @@ impl Generator {
         self.w.line("m->ctrl = ctrl;");
         self.w.line("m->slots = slots;");
         self.w.line("m->iter_depth = 0;");
-        self.w.open("if (c->r->fixed_cap == 0)");
+        self.w.line("m->heap_backed = (c->r->fixed_cap == 0);");
+        self.w.line("if (VELA__RT__UNLIKELY(c->r->spliceable)) { vela__rt__region_track_ref(c->r, &m->region); }");
+        self.w.open("if (m->heap_backed)");
         self.w.line(&format!(
             "vela__rt__region_add_closer(c->r, (int64_t)(uintptr_t)m, {});",
             item_helper("map_free", ty)
@@ -4253,14 +4267,14 @@ impl Generator {
     fn gen_writers(&mut self, used: &UsedTypes) -> Result<()> {
         for ty in &used.writes {
             self.w.line(&format!(
-                "static void {}(vela__rt__writer* w, {} v);",
+                "VELA__RT__MAYBE_UNUSED static void {}(vela__rt__writer* w, {} v);",
                 write_helper(ty),
                 written_c_type(ty)
             ));
         }
         for ty in &used.texts {
             self.w.line(&format!(
-                "static vela__rt__text {}(vela__rt__region* r, {} v);",
+                "VELA__RT__MAYBE_UNUSED static vela__rt__text {}(vela__rt__region* r, {} v);",
                 text_helper(ty),
                 written_c_type(ty)
             ));
@@ -4270,7 +4284,7 @@ impl Generator {
         }
         for ty in &used.texts {
             self.w.open(&format!(
-                "static vela__rt__text {}(vela__rt__region* r, {} v)",
+                "VELA__RT__MAYBE_UNUSED static vela__rt__text {}(vela__rt__region* r, {} v)",
                 text_helper(ty),
                 written_c_type(ty)
             ));
@@ -4349,7 +4363,7 @@ impl Generator {
 
     fn gen_writer(&mut self, ty: &Type) -> Result<()> {
         self.w.open(&format!(
-            "static void {}(vela__rt__writer* w, {} v)",
+            "VELA__RT__MAYBE_UNUSED static void {}(vela__rt__writer* w, {} v)",
             write_helper(ty),
             written_c_type(ty)
         ));
@@ -5965,8 +5979,7 @@ impl Generator {
                     }
                     return Ok(());
                 }
-                if !*safe
-                    && let ([bound], [init_expr]) = (names.as_slice(), init.as_slice())
+                if let ([bound], [init_expr]) = (names.as_slice(), init.as_slice())
                     && bound.parts.is_empty()
                     && bound.name != DISCARD
                     && let Some(ty @ Type::Array(elem, count)) = bound.ty.as_ref()
@@ -5978,13 +5991,22 @@ impl Generator {
                     let cname = c_ident(&bound.name);
                     self.w
                         .line(&format!("{} {} = {};", c_type(elem), val_tmp, val));
-                    self.w.line(&format!("{} {};", c_type(ty), cname));
+                    let items_ref = if *safe {
+                        self.w
+                            .line(&format!("{} {};", c_type(&Type::Safe(Box::new(ty.clone()))), cname));
+                        self.w
+                            .line(&format!("vela__rt__safelock_init(&{}.lock);", cname));
+                        format!("{}.value.items", cname)
+                    } else {
+                        self.w.line(&format!("{} {};", c_type(ty), cname));
+                        format!("{}.items", cname)
+                    };
                     self.w.open(&format!(
                         "for (int64_t vela__fi = 0; vela__fi < INT64_C({}); vela__fi++)",
                         count
                     ));
                     self.w
-                        .line(&format!("{}.items[vela__fi] = {};", cname, val_tmp));
+                        .line(&format!("{}[vela__fi] = {};", items_ref, val_tmp));
                     self.w.close();
                     return Ok(());
                 }
@@ -10210,6 +10232,9 @@ impl Generator {
             }
             Some(SafeCleanup::Reqs(rv, req_count.to_string()))
         } else {
+            if sb.timeout_ms.is_some() {
+                self.w.line(&format!("(void){};", timeout_expr));
+            }
             self.w.open("");
             None
         };
@@ -10588,7 +10613,9 @@ impl Generator {
             if fast.is_array {
                 let array = match place {
                     Some(array) => array,
-                    None if self.pointers.contains(&fast.base) => {
+                    None if self.pointers.contains(&fast.base)
+                        || self.hidden.contains(&fast.base) =>
+                    {
                         format!("(*{})", c_ident(&fast.base))
                     }
                     None => c_ident(&fast.base),
@@ -11864,7 +11891,6 @@ impl Generator {
         name != SHOWN
             && !self.global_vars.contains(name)
             && !self.renames.contains_key(name)
-            && !self.hidden.contains(name)
             && !self.safe_vars.contains(name)
             && !self.safe_shared.contains(name)
     }
@@ -13512,6 +13538,11 @@ fn scan_fresh_slices_stmts(
                     candidates.insert(bound.name.clone());
                 }
                 for value in init {
+                    if *reference
+                        && let Some(name) = root_var(value)
+                    {
+                        disqualified.insert(name.to_string());
+                    }
                     scan_fresh_slices_expr(value, counts, disqualified);
                 }
             }
@@ -15014,6 +15045,9 @@ impl UsedTypes {
                     used.add(&Type::Maybe(Box::new(msg_ty.clone())));
                     for field in &a.fields {
                         used.add(&field.ty);
+                        if let Some(d) = &field.default {
+                            used.expr(d);
+                        }
                     }
                     for handler in &a.handlers {
                         for param in &handler.params {
@@ -16448,7 +16482,6 @@ fn changes_nothing(e: &Expr) -> bool {
         | ExprKind::Widen(inner) => changes_nothing(inner),
         ExprKind::Index(a, b)
         | ExprKind::Lookup(a, b)
-        | ExprKind::ChanSend(a, b)
         | ExprKind::Binary(_, a, b) => changes_nothing(a) && changes_nothing(b),
         ExprKind::Range(a, b, step, _) => {
             changes_nothing(a) && changes_nothing(b) && step.as_deref().is_none_or(changes_nothing)
@@ -16816,10 +16849,15 @@ fn find_rmw_plan_b(rhs: &Expr, map: &Expr, key: &Expr) -> Option<*const Expr> {
             }
         }
         ExprKind::Unary(_, inner) | ExprKind::Widen(inner) => find_rmw_plan_b(inner, map, key),
-        ExprKind::Binary(_, l, r) => match (find_rmw_plan_b(l, map, key), find_rmw_plan_b(r, map, key)) {
-            (Some(found), None) | (None, Some(found)) => Some(found),
-            _ => None,
-        },
+        ExprKind::Binary(op, l, r) => {
+            if matches!(op, BinaryOp::And | BinaryOp::Or) {
+                return find_rmw_plan_b(l, map, key);
+            }
+            match (find_rmw_plan_b(l, map, key), find_rmw_plan_b(r, map, key)) {
+                (Some(found), None) | (None, Some(found)) => Some(found),
+                _ => None,
+            }
+        }
         _ => None,
     }
 }
@@ -16847,10 +16885,18 @@ fn map_iter_may_mutate(body: &[Stmt]) -> bool {
     body.iter().any(stmt_may_mutate_map)
 }
 
+fn target_may_mutate_map(target: &Target) -> bool {
+    match target {
+        Target::Discard(_) => false,
+        Target::Place(p) => matches!(p.kind, ExprKind::Index(..)) || expr_may_mutate_map(p),
+        Target::Tuple(items, _) => items.iter().any(target_may_mutate_map),
+    }
+}
+
 fn stmt_may_mutate_map(stmt: &Stmt) -> bool {
     match &stmt.kind {
         StmtKind::Assign(targets, values) => {
-            targets.iter().any(|t| matches!(t, Target::Place(p) if matches!(p.kind, ExprKind::Index(..))))
+            targets.iter().any(target_may_mutate_map)
                 || values.iter().any(expr_may_mutate_map)
         }
         StmtKind::Step { target, value, .. } => {
@@ -16866,7 +16912,8 @@ fn stmt_may_mutate_map(stmt: &Stmt) -> bool {
         StmtKind::Block(body) => map_iter_may_mutate(body),
         StmtKind::When(arms, else_b) => {
             arms.iter().any(|arm| {
-                expr_may_mutate_map(&arm.cond.value) || map_iter_may_mutate(&arm.body)
+                arm.cond.parts().any(|p| expr_may_mutate_map(&p.value))
+                    || map_iter_may_mutate(&arm.body)
             }) || else_b.as_deref().is_some_and(map_iter_may_mutate)
         }
         StmtKind::Match(subj, cases) => {
@@ -16894,38 +16941,88 @@ fn stmt_may_mutate_map(stmt: &Stmt) -> bool {
                 || map_iter_may_mutate(body)
                 || finally.as_deref().is_some_and(map_iter_may_mutate)
         }
+        StmtKind::Turns(blocks) => blocks.iter().any(|b| map_iter_may_mutate(b)),
         StmtKind::Named(_, inner) => stmt_may_mutate_map(inner),
+        StmtKind::Break(_, val) => val.as_deref().is_some_and(expr_may_mutate_map),
+        StmtKind::Continue(_) | StmtKind::Region { .. } => false,
+        StmtKind::Event(_) => true,
         StmtKind::Assert { condition, message, .. } => {
             expr_may_mutate_map(condition) || message.as_ref().is_some_and(expr_may_mutate_map)
         }
-        _ => false,
     }
 }
 
 fn expr_may_mutate_map(e: &Expr) -> bool {
     match &e.kind {
+        ExprKind::IntLit(_)
+        | ExprKind::FloatLit(_)
+        | ExprKind::CharLit(_)
+        | ExprKind::BoolLit(_)
+        | ExprKind::TextLit(_)
+        | ExprKind::NoneLit
+        | ExprKind::Var(_)
+        | ExprKind::TaskValue(_)
+        | ExprKind::Shared { .. }
+        | ExprKind::TypeOf(_)
+        | ExprKind::RegionAfter(_)
+        | ExprKind::Closure { .. } => false,
+        ExprKind::Macro { value, .. }
+        | ExprKind::Kept { value, .. }
+        | ExprKind::Spread(value)
+        | ExprKind::Field(value, _)
+        | ExprKind::Deref(value)
+        | ExprKind::Ref(value)
+        | ExprKind::Own(value)
+        | ExprKind::Unary(_, value)
+        | ExprKind::New { value, .. }
+        | ExprKind::Shortcut { value, .. }
+        | ExprKind::Widen(value)
+        | ExprKind::Try(value)
+        | ExprKind::Wrap(value)
+        | ExprKind::Copy { value, .. } => expr_may_mutate_map(value),
+        ExprKind::Index(a, b)
+        | ExprKind::Lookup(a, b)
+        | ExprKind::Binary(_, a, b) => expr_may_mutate_map(a) || expr_may_mutate_map(b),
+        ExprKind::Repeat { value, count } => {
+            expr_may_mutate_map(value) || expr_may_mutate_map(count)
+        }
+        ExprKind::Range(a, b, step, _) => {
+            expr_may_mutate_map(a)
+                || expr_may_mutate_map(b)
+                || step.as_deref().is_some_and(expr_may_mutate_map)
+        }
+        ExprKind::Array(xs) | ExprKind::Tuple(xs) | ExprKind::Join { parts: xs, .. } => {
+            xs.iter().any(expr_may_mutate_map)
+        }
+        ExprKind::Pairs(pairs) => {
+            pairs.iter().any(|(k, v)| expr_may_mutate_map(k) || expr_may_mutate_map(v))
+        }
+        ExprKind::StructInit { fields, .. } => {
+            fields.iter().any(|f| expr_may_mutate_map(&f.value))
+        }
+        ExprKind::Construct { args, .. } => args.iter().any(expr_may_mutate_map),
+        ExprKind::PlanB { value, body, .. } => {
+            expr_may_mutate_map(value) || map_iter_may_mutate(body)
+        }
         ExprKind::Call { .. }
         | ExprKind::Invoke { .. }
         | ExprKind::MethodCall { .. }
         | ExprKind::Edit { .. }
         | ExprKind::Choice(_)
         | ExprKind::LoopValue(_)
-        | ExprKind::SafeBlock(_) => true,
-        ExprKind::Field(a, _)
-        | ExprKind::Deref(a)
-        | ExprKind::Ref(a)
-        | ExprKind::Unary(_, a)
-        | ExprKind::Wrap(a)
-        | ExprKind::Widen(a)
-        | ExprKind::Try(a) => expr_may_mutate_map(a),
-        ExprKind::Index(a, b)
-        | ExprKind::Lookup(a, b)
-        | ExprKind::Binary(_, a, b) => expr_may_mutate_map(a) || expr_may_mutate_map(b),
-        ExprKind::PlanB { value, body, .. } => {
-            expr_may_mutate_map(value) || map_iter_may_mutate(body)
-        }
-        ExprKind::Array(xs) | ExprKind::Tuple(xs) => xs.iter().any(expr_may_mutate_map),
-        _ => false,
+        | ExprKind::SafeBlock(_)
+        | ExprKind::Spawn { .. }
+        | ExprKind::ChanRecv(_)
+        | ExprKind::ChanSend(_, _)
+        | ExprKind::Doing(_)
+        | ExprKind::MapOp { .. }
+        | ExprKind::Pipe(_)
+        | ExprKind::Piped(_)
+        | ExprKind::ErrPipe { .. }
+        | ExprKind::Fail(_)
+        | ExprKind::Scan { .. }
+        | ExprKind::ToText { .. }
+        | ExprKind::ToJson { .. } => true,
     }
 }
 
@@ -17178,10 +17275,22 @@ fn is_pure_shared_init(e: &Expr) -> bool {
             fields.iter().all(|f| is_pure_shared_init(&f.value))
         }
         ExprKind::Construct { args, .. } => args.iter().all(is_pure_shared_init),
-        ExprKind::Unary(_, inner) | ExprKind::Wrap(inner) | ExprKind::Widen(inner) => {
-            is_pure_shared_init(inner)
+        ExprKind::Unary(op, inner) => {
+            !matches!(op, UnaryOp::Neg) && is_pure_shared_init(inner)
         }
-        ExprKind::Binary(_, a, b) => is_pure_shared_init(a) && is_pure_shared_init(b),
+        ExprKind::Wrap(inner) | ExprKind::Widen(inner) => is_pure_shared_init(inner),
+        ExprKind::Binary(op, a, b) => {
+            !matches!(
+                op,
+                BinaryOp::Add
+                    | BinaryOp::Sub
+                    | BinaryOp::Mul
+                    | BinaryOp::Div
+                    | BinaryOp::Mod
+                    | BinaryOp::Pow
+            ) && is_pure_shared_init(a)
+                && is_pure_shared_init(b)
+        }
         _ => false,
     }
 }

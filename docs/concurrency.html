@@ -921,7 +921,7 @@
       </table>
 
       <div class="note">
-        <strong>Channel Runtime Status (C1 + C2 + C5 + W7):</strong> Channel handle lookup runs through a lock-free pinned slot table (<code>C1</code>), waits use an atomic ring buffer with adaptive bounded spin before a Linux <code>futex</code> wait (portable pthread condvar fallback) (<code>C2</code>), hot atomics are separated by 64-byte spacer arrays with pooled <code>sched_task</code> nodes (<code>C5</code>), and workers scale lazily on demand (<code>W7</code>). Token Ring hits <strong>28.5 ms</strong> (<code>1.6 MB</code> RSS, <strong>8.85x faster than C pthreads</strong>); user-space M:N fibers (<code>C3</code>) and direct <code>sudog</code> stack handoff (<code>C4</code>) remain deferred in <a href="benchmarks.html#improvements">Benchmarks Track A</a>.
+        <strong>Channel Runtime Status (C1 + C2 + C5 + W7):</strong> Channel handle lookup runs through a lock-free pinned slot table (<code>C1</code>), waits use an atomic ring buffer with adaptive bounded spin before a Linux <code>futex</code> wait (portable pthread condvar fallback) (<code>C2</code>), hot atomics are separated by 64-byte spacer arrays with pooled <code>sched_task</code> nodes (<code>C5</code>), and workers scale lazily on demand (<code>W7</code>). Token Ring hits <strong>27.3 ms</strong> (<code>1.5 MB</code> RSS #1, <strong>9.30x faster than C pthreads</strong>); user-space M:N fibers (<code>C3</code>) and direct <code>sudog</code> stack handoff (<code>C4</code>) remain deferred in <a href="benchmarks.html#improvements">Benchmarks Track A</a>.
       </div>
 
       <div class="note">

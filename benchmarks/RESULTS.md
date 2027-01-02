@@ -10,11 +10,11 @@ Comparison between **Vela**, **C (GCC -O3)**, **Rust (opt-level=3, LTO)**, **Go 
 
 | Language | Median Time | Mean ± Stddev | CPU (User + Sys) | Peak RSS | Binary Size | Compile Time | Rel. to Fastest |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **C** | `163.1 ms` | `164.7 ms ± 3.7 ms` | 0.160s | 1.7 MB | 14.1 KB | 40.8 ms | 1.00x (fastest) |
-| **RUST** | `177.8 ms` | `177.9 ms ± 3.1 ms` | 0.170s | 2.1 MB | 331.9 KB | 1.611 s | 1.09x |
-| **GO** | `181.2 ms` | `182.1 ms ± 2.4 ms` | 0.180s | 2.3 MB | 1.52 MB | 36.7 ms | 1.11x |
-| **ZIG** | `174.7 ms` | `174.3 ms ± 3.1 ms` | 0.170s | 1.9 MB | 5.6 KB | 88.1 ms | 1.07x |
-| **VELA** | `173.5 ms` | `173.9 ms ± 2.2 ms` | 0.170s | 1.6 MB | 14.1 KB | 84.2 ms | 1.06x |
+| **C** | `163.1 ms` | `163.1 ms ± 3.1 ms` | 0.160s | 1.7 MB | 14.1 KB | 45.3 ms | 1.00x (fastest) |
+| **RUST** | `174.2 ms` | `174.7 ms ± 2.3 ms` | 0.170s | 2.2 MB | 331.9 KB | 1.740 s | 1.07x |
+| **GO** | `182.2 ms` | `181.9 ms ± 2.0 ms` | 0.170s | 2.1 MB | 1.52 MB | 40.9 ms | 1.12x |
+| **ZIG** | `173.3 ms` | `174.1 ms ± 3.3 ms` | 0.170s | 1.9 MB | 5.6 KB | 134.7 ms | 1.06x |
+| **VELA** | `173.9 ms` | `175.1 ms ± 3.3 ms` | 0.170s | 1.4 MB | 14.1 KB | 100.8 ms | 1.07x |
 
 ### Binary Trees (Memory Lifecycles)
 
@@ -22,11 +22,11 @@ Comparison between **Vela**, **C (GCC -O3)**, **Rust (opt-level=3, LTO)**, **Go 
 
 | Language | Median Time | Mean ± Stddev | CPU (User + Sys) | Peak RSS | Binary Size | Compile Time | Rel. to Fastest |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **C** | `237.1 ms` | `236.0 ms ± 4.8 ms` | 0.230s | 9.6 MB | 26.1 KB | 161.7 ms | 2.87x |
-| **RUST** | `261.3 ms` | `261.2 ms ± 1.5 ms` | 0.260s | 10.0 MB | 332.0 KB | 1.690 s | 3.16x |
-| **GO** | `327.8 ms` | `325.0 ms ± 7.6 ms` | 0.620s | 18.0 MB | 1.52 MB | 41.5 ms | 3.97x |
-| **ZIG** | `247.0 ms` | `246.2 ms ± 2.6 ms` | 0.230s | 8.0 MB | 185.2 KB | 1.615 s | 2.99x |
-| **VELA** | `82.6 ms` | `83.4 ms ± 2.5 ms` | 0.070s | 7.7 MB | 22.2 KB | 186.2 ms | 1.00x (fastest) |
+| **C** | `233.5 ms` | `234.0 ms ± 3.0 ms` | 0.220s | 9.6 MB | 26.1 KB | 159.9 ms | 2.66x |
+| **RUST** | `264.3 ms` | `264.5 ms ± 2.4 ms` | 0.260s | 10.1 MB | 332.0 KB | 1.706 s | 3.01x |
+| **GO** | `323.3 ms` | `324.9 ms ± 14.2 ms` | 0.620s | 16.6 MB | 1.52 MB | 47.1 ms | 3.68x |
+| **ZIG** | `245.7 ms` | `246.3 ms ± 4.4 ms` | 0.230s | 7.9 MB | 185.2 KB | 1.638 s | 2.80x |
+| **VELA** | `87.9 ms` | `86.5 ms ± 3.5 ms` | 0.070s | 7.5 MB | 22.2 KB | 201.5 ms | 1.00x (fastest) |
 
 ### Token Ring (Concurrency & Tasks)
 
@@ -34,11 +34,11 @@ Comparison between **Vela**, **C (GCC -O3)**, **Rust (opt-level=3, LTO)**, **Go 
 
 | Language | Median Time | Mean ± Stddev | CPU (User + Sys) | Peak RSS | Binary Size | Compile Time | Rel. to Fastest |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **C** | `252.2 ms` | `246.3 ms ± 35.4 ms` | 0.270s | 1.6 MB | 14.1 KB | 61.6 ms | 15.65x |
-| **RUST** | `230.1 ms` | `218.8 ms ± 26.2 ms` | 0.210s | 2.4 MB | 394.8 KB | 1.824 s | 14.28x |
-| **GO** | `16.1 ms` | `15.9 ms ± 856.7 µs` | 0.010s | 2.2 MB | 1.53 MB | 38.0 ms | 1.00x (fastest) |
-| **ZIG** | `235.3 ms` | `249.7 ms ± 25.6 ms` | 0.230s | 2.8 MB | 184.6 KB | 1.605 s | 14.60x |
-| **VELA** | `28.5 ms` | `28.6 ms ± 1.0 ms` | 0.100s | 1.6 MB | 34.3 KB | 377.2 ms | 1.77x |
+| **C** | `254.0 ms` | `260.7 ms ± 23.5 ms` | 0.260s | 1.6 MB | 14.1 KB | 62.1 ms | 15.02x |
+| **RUST** | `263.1 ms` | `255.3 ms ± 32.8 ms` | 0.220s | 2.4 MB | 394.8 KB | 1.819 s | 15.56x |
+| **GO** | `16.9 ms` | `16.6 ms ± 971.8 µs` | 0.010s | 2.2 MB | 1.53 MB | 40.7 ms | 1.00x (fastest) |
+| **ZIG** | `252.1 ms` | `255.2 ms ± 22.1 ms` | 0.210s | 2.8 MB | 184.6 KB | 1.599 s | 14.91x |
+| **VELA** | `27.3 ms` | `27.1 ms ± 1.2 ms` | 0.090s | 1.5 MB | 34.3 KB | 400.3 ms | 1.61x |
 
 ### Quicksort (Contiguous Slices)
 
@@ -46,11 +46,11 @@ Comparison between **Vela**, **C (GCC -O3)**, **Rust (opt-level=3, LTO)**, **Go 
 
 | Language | Median Time | Mean ± Stddev | CPU (User + Sys) | Peak RSS | Binary Size | Compile Time | Rel. to Fastest |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **C** | `162.3 ms` | `162.5 ms ± 3.4 ms` | 0.150s | 20.5 MB | 14.1 KB | 74.3 ms | 1.12x |
-| **RUST** | `146.0 ms` | `146.4 ms ± 2.8 ms` | 0.130s | 20.9 MB | 332.0 KB | 1.642 s | 1.01x |
-| **GO** | `174.6 ms` | `174.1 ms ± 2.9 ms` | 0.160s | 21.7 MB | 1.52 MB | 37.7 ms | 1.21x |
-| **ZIG** | `144.4 ms` | `145.2 ms ± 3.8 ms` | 0.130s | 20.8 MB | 182.6 KB | 1.608 s | 1.00x (fastest) |
-| **VELA** | `169.2 ms` | `168.3 ms ± 2.5 ms` | 0.150s | 20.5 MB | 14.2 KB | 118.0 ms | 1.17x |
+| **C** | `159.3 ms` | `159.5 ms ± 3.4 ms` | 0.150s | 20.5 MB | 14.1 KB | 91.5 ms | 1.10x |
+| **RUST** | `144.9 ms` | `145.8 ms ± 1.6 ms` | 0.130s | 20.9 MB | 332.0 KB | 1.640 s | 1.00x (fastest) |
+| **GO** | `172.5 ms` | `172.1 ms ± 2.1 ms` | 0.160s | 21.3 MB | 1.52 MB | 40.4 ms | 1.19x |
+| **ZIG** | `145.9 ms` | `145.4 ms ± 5.8 ms` | 0.130s | 21.0 MB | 182.6 KB | 1.602 s | 1.01x |
+| **VELA** | `170.3 ms` | `170.2 ms ± 3.7 ms` | 0.160s | 20.3 MB | 14.2 KB | 138.6 ms | 1.18x |
 
 ### Prime Sieve (Flat Memory Access)
 
@@ -58,11 +58,11 @@ Comparison between **Vela**, **C (GCC -O3)**, **Rust (opt-level=3, LTO)**, **Go 
 
 | Language | Median Time | Mean ± Stddev | CPU (User + Sys) | Peak RSS | Binary Size | Compile Time | Rel. to Fastest |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **C** | `103.5 ms` | `104.8 ms ± 4.9 ms` | 0.090s | 29.8 MB | 14.1 KB | 50.0 ms | 1.04x |
-| **RUST** | `104.4 ms` | `105.0 ms ± 6.4 ms` | 0.100s | 30.6 MB | 331.1 KB | 1.628 s | 1.05x |
-| **GO** | `112.6 ms` | `111.1 ms ± 2.8 ms` | 0.110s | 31.1 MB | 1.52 MB | 37.8 ms | 1.13x |
-| **ZIG** | `99.3 ms` | `100.1 ms ± 5.2 ms` | 0.100s | 30.2 MB | 182.5 KB | 1.588 s | 1.00x (fastest) |
-| **VELA** | `126.3 ms` | `125.9 ms ± 3.4 ms` | 0.120s | 30.0 MB | 14.1 KB | 104.9 ms | 1.27x |
+| **C** | `102.5 ms` | `103.0 ms ± 5.2 ms` | 0.090s | 29.9 MB | 14.1 KB | 50.9 ms | 1.00x (fastest) |
+| **RUST** | `104.6 ms` | `103.4 ms ± 3.1 ms` | 0.100s | 30.3 MB | 331.1 KB | 1.627 s | 1.02x |
+| **GO** | `112.0 ms` | `112.5 ms ± 3.3 ms` | 0.110s | 31.1 MB | 1.52 MB | 41.5 ms | 1.09x |
+| **ZIG** | `105.9 ms` | `108.5 ms ± 6.6 ms` | 0.100s | 30.2 MB | 182.5 KB | 1.609 s | 1.03x |
+| **VELA** | `127.9 ms` | `126.9 ms ± 4.8 ms` | 0.120s | 30.0 MB | 14.1 KB | 109.1 ms | 1.25x |
 
 ### Hash Map (Hashing & Lookups)
 
@@ -70,11 +70,11 @@ Comparison between **Vela**, **C (GCC -O3)**, **Rust (opt-level=3, LTO)**, **Go 
 
 | Language | Median Time | Mean ± Stddev | CPU (User + Sys) | Peak RSS | Binary Size | Compile Time | Rel. to Fastest |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **C** | `65.7 ms` | `66.1 ms ± 2.6 ms` | 0.060s | 19.4 MB | 14.1 KB | 69.1 ms | 1.01x |
-| **RUST** | `69.6 ms` | `69.1 ms ± 1.8 ms` | 0.060s | 8.6 MB | 342.8 KB | 1.700 s | 1.07x |
-| **GO** | `85.3 ms` | `85.6 ms ± 2.1 ms` | 0.070s | 8.7 MB | 1.52 MB | 36.2 ms | 1.31x |
-| **ZIG** | `67.1 ms` | `67.5 ms ± 2.9 ms` | 0.060s | 8.1 MB | 184.2 KB | 1.652 s | 1.03x |
-| **VELA** | `65.0 ms` | `65.4 ms ± 1.8 ms` | 0.060s | 5.9 MB | 18.2 KB | 166.2 ms | 1.00x (fastest) |
+| **C** | `68.2 ms` | `68.3 ms ± 2.7 ms` | 0.050s | 19.3 MB | 14.1 KB | 57.6 ms | 1.09x |
+| **RUST** | `70.7 ms` | `70.5 ms ± 3.1 ms` | 0.060s | 8.6 MB | 342.8 KB | 1.709 s | 1.13x |
+| **GO** | `87.0 ms` | `86.4 ms ± 1.6 ms` | 0.070s | 8.5 MB | 1.52 MB | 41.2 ms | 1.39x |
+| **ZIG** | `67.6 ms` | `69.0 ms ± 4.1 ms` | 0.060s | 8.1 MB | 184.2 KB | 1.673 s | 1.08x |
+| **VELA** | `62.6 ms` | `63.4 ms ± 3.4 ms` | 0.060s | 5.8 MB | 18.2 KB | 185.1 ms | 1.00x (fastest) |
 
 ### HTTP Web Server (Networking & Web I/O)
 
@@ -82,11 +82,11 @@ Comparison between **Vela**, **C (GCC -O3)**, **Rust (opt-level=3, LTO)**, **Go 
 
 | Language | Throughput (RPS) | P95 Latency | 2000 Reqs Time | Peak RSS | Binary Size | Compile Time | Rel. to Fastest |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **C** | **114,747 req/s** | 0.05 ms | 17.4 ms | 1.7 MB | 14.1 KB | 63.3 ms | 1.01x |
-| **RUST** | **115,995 req/s** | 0.05 ms | 17.2 ms | 2.3 MB | 363.1 KB | 1.783 s | 1.00x (fastest) |
-| **GO** | **55,531 req/s** | 0.12 ms | 36.0 ms | 14.7 MB | 5.55 MB | 53.4 ms | 2.09x |
-| **ZIG** | **106,153 req/s** | 0.05 ms | 18.8 ms | 3.0 MB | 183.6 KB | 1.617 s | 1.09x |
-| **VELA** | **103,890 req/s** | 0.06 ms | 19.3 ms | 2.0 MB | 94.3 KB | 1.534 s | 1.12x |
+| **C** | **111,440 req/s** | 0.05 ms | 17.9 ms | 1.7 MB | 14.1 KB | 63.0 ms | 1.04x |
+| **RUST** | **108,250 req/s** | 0.05 ms | 18.5 ms | 2.3 MB | 363.1 KB | 1.760 s | 1.07x |
+| **GO** | **53,208 req/s** | 0.13 ms | 37.6 ms | 14.1 MB | 5.55 MB | 59.2 ms | 2.17x |
+| **ZIG** | **115,351 req/s** | 0.05 ms | 17.3 ms | 3.0 MB | 183.6 KB | 1.628 s | 1.00x (fastest) |
+| **VELA** | **101,528 req/s** | 0.06 ms | 19.7 ms | 2.0 MB | 98.3 KB | 1.570 s | 1.14x |
 
 ### N-Body Simulation (Vector Math & Physics)
 
@@ -94,11 +94,11 @@ Comparison between **Vela**, **C (GCC -O3)**, **Rust (opt-level=3, LTO)**, **Go 
 
 | Language | Median Time | Mean ± Stddev | CPU (User + Sys) | Peak RSS | Binary Size | Compile Time | Rel. to Fastest |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **C** | `159.7 ms` | `158.7 ms ± 3.5 ms` | 0.150s | 1.6 MB | 14.1 KB | 67.8 ms | 1.13x |
-| **RUST** | `141.0 ms` | `142.0 ms ± 2.3 ms` | 0.140s | 2.0 MB | 334.5 KB | 1.612 s | 1.00x (fastest) |
-| **GO** | `280.9 ms` | `280.9 ms ± 4.4 ms` | 0.280s | 2.3 MB | 1.52 MB | 41.4 ms | 1.99x |
-| **ZIG** | `143.8 ms` | `145.8 ms ± 4.4 ms` | 0.140s | 1.9 MB | 9.1 KB | 110.3 ms | 1.02x |
-| **VELA** | `165.5 ms` | `167.1 ms ± 3.8 ms` | 0.160s | 1.6 MB | 14.1 KB | 115.0 ms | 1.17x |
+| **C** | `155.5 ms` | `156.7 ms ± 3.7 ms` | 0.150s | 1.6 MB | 14.1 KB | 68.4 ms | 1.08x |
+| **RUST** | `146.5 ms` | `145.5 ms ± 1.8 ms` | 0.140s | 2.0 MB | 334.5 KB | 1.638 s | 1.02x |
+| **GO** | `279.2 ms` | `279.4 ms ± 1.5 ms` | 0.270s | 2.2 MB | 1.52 MB | 38.9 ms | 1.94x |
+| **ZIG** | `144.1 ms` | `154.0 ms ± 23.4 ms` | 0.140s | 1.9 MB | 9.1 KB | 120.1 ms | 1.00x (fastest) |
+| **VELA** | `164.3 ms` | `172.0 ms ± 20.0 ms` | 0.160s | 1.4 MB | 18.1 KB | 134.0 ms | 1.14x |
 
 ### Matrix Multiplication (Memory & Cache Locality)
 
@@ -106,11 +106,11 @@ Comparison between **Vela**, **C (GCC -O3)**, **Rust (opt-level=3, LTO)**, **Go 
 
 | Language | Median Time | Mean ± Stddev | CPU (User + Sys) | Peak RSS | Binary Size | Compile Time | Rel. to Fastest |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **C** | `136.9 ms` | `139.5 ms ± 9.0 ms` | 0.130s | 24.1 MB | 14.1 KB | 54.5 ms | 1.00x (fastest) |
-| **RUST** | `146.5 ms` | `148.1 ms ± 7.6 ms` | 0.140s | 24.7 MB | 331.7 KB | 1.622 s | 1.07x |
-| **GO** | `452.0 ms` | `453.4 ms ± 2.6 ms` | 0.450s | 25.5 MB | 1.52 MB | 38.1 ms | 3.30x |
-| **ZIG** | `237.0 ms` | `243.6 ms ± 12.7 ms` | 0.240s | 24.4 MB | 6.4 KB | 107.3 ms | 1.73x |
-| **VELA** | `153.1 ms` | `152.2 ms ± 3.8 ms` | 0.140s | 24.2 MB | 14.2 KB | 128.3 ms | 1.12x |
+| **C** | `146.3 ms` | `143.6 ms ± 5.5 ms` | 0.130s | 24.1 MB | 14.1 KB | 64.2 ms | 1.00x (fastest) |
+| **RUST** | `150.6 ms` | `146.9 ms ± 12.1 ms` | 0.130s | 24.8 MB | 331.7 KB | 1.636 s | 1.03x |
+| **GO** | `454.3 ms` | `453.7 ms ± 2.6 ms` | 0.450s | 25.3 MB | 1.52 MB | 40.2 ms | 3.11x |
+| **ZIG** | `249.9 ms` | `249.6 ms ± 14.1 ms` | 0.230s | 24.4 MB | 6.4 KB | 94.9 ms | 1.71x |
+| **VELA** | `151.7 ms` | `153.3 ms ± 7.1 ms` | 0.150s | 24.2 MB | 14.2 KB | 149.4 ms | 1.04x |
 
 ### Sharded Ledger (SafeBlocks) (Fine-Grained R/W Locking)
 
@@ -118,9 +118,9 @@ Comparison between **Vela**, **C (GCC -O3)**, **Rust (opt-level=3, LTO)**, **Go 
 
 | Language | Median Time | Mean ± Stddev | CPU (User + Sys) | Peak RSS | Binary Size | Compile Time | Rel. to Fastest |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **C** | `9.0 ms` | `9.0 ms ± 301.2 µs` | 0.020s | 1.6 MB | 14.1 KB | 58.8 ms | 1.50x |
-| **RUST** | `6.0 ms` | `6.1 ms ± 171.3 µs` | 0.010s | 2.4 MB | 360.5 KB | 1.711 s | 1.00x (fastest) |
-| **GO** | `10.9 ms` | `10.9 ms ± 315.9 µs` | 0.010s | 2.2 MB | 1.54 MB | 35.3 ms | 1.80x |
-| **ZIG** | `8.9 ms` | `9.0 ms ± 186.9 µs` | 0.020s | 2.8 MB | 184.1 KB | 1.604 s | 1.48x |
-| **VELA** | `6.1 ms` | `6.0 ms ± 110.7 µs` | 0.010s | 1.6 MB | 34.3 KB | 408.6 ms | 1.01x |
+| **C** | `9.0 ms` | `9.0 ms ± 354.1 µs` | 0.020s | 1.6 MB | 14.1 KB | 61.7 ms | 1.47x |
+| **RUST** | `6.2 ms` | `6.1 ms ± 155.4 µs` | 0.010s | 2.3 MB | 360.5 KB | 1.742 s | 1.00x (fastest) |
+| **GO** | `10.7 ms` | `10.7 ms ± 343.1 µs` | 0.010s | 2.2 MB | 1.54 MB | 40.1 ms | 1.74x |
+| **ZIG** | `9.6 ms` | `9.5 ms ± 360.0 µs` | 0.020s | 2.9 MB | 184.1 KB | 1.601 s | 1.57x |
+| **VELA** | `6.1 ms` | `6.1 ms ± 152.5 µs` | 0.010s | 1.8 MB | 34.3 KB | 431.3 ms | 1.00x (fastest) |
 

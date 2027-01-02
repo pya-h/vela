@@ -1,0 +1,522 @@
+  1 | ; Regression tests for v0.1.6 final audit fixes & zero-downside optimizations
+    | comment:; Regression tests for v0.1.6 final audit fixes & zero-downside optimizations
+  2 | include std/json { Json, parse, stringify }
+    | keyword:include  module:std  operator:/  module:json  punctuation:{  type:Json  punctuation:,  task:parse  punctuation:,  task:stringify  punctuation:}
+  3 | include std/web { Server, Socket, Request, Response, WebError, parse_request, text_response, text_find, sleep_ms }
+    | keyword:include  module:std  operator:/  module:web  punctuation:{  type:Server  punctuation:,  type:Socket  punctuation:,  type:Request  punctuation:,  type:Response  punctuation:,  type:WebError  punctuation:,  task:parse_request  punctuation:,  task:text_response  punctuation:,  task:text_find  punctuation:,  task:sleep_ms  punctuation:}
+  4 | include std/time { now_ms }
+    | keyword:include  module:std  operator:/  module:time  punctuation:{  task:now_ms  punctuation:}
+  6 | shape Holder
+    | keyword:shape  type:Holder
+  7 |     v: int = 0
+    | field:v  punctuation::  type-builtin:int  operator:=  number:0
+  8 | fi
+    | keyword:fi
+ 10 | task make_lazy_map(r: region default) -> [text: int]@r
+    | keyword:task  task:make_lazy_map  punctuation:(  region:r  punctuation::  keyword:region  keyword:default  punctuation:)  operator:->  punctuation:[  variable:text  punctuation::  type-builtin:int  punctuation:]  operator:@  region:r
+ 11 |     <- new [text: int]() at r
+    | keyword:<-  keyword:new  punctuation:[  type-builtin:text  punctuation::  type-builtin:int  punctuation:]  punctuation:(  punctuation:)  keyword:at  region:r
+ 12 | fi
+    | keyword:fi
+ 14 | task make_nonempty_map(r: region default) -> [text: int]@r
+    | keyword:task  task:make_nonempty_map  punctuation:(  region:r  punctuation::  keyword:region  keyword:default  punctuation:)  operator:->  punctuation:[  variable:text  punctuation::  type-builtin:int  punctuation:]  operator:@  region:r
+ 15 |     flex m = new [text: int]() at r
+    | keyword:flex  variable:m  operator:=  keyword:new  punctuation:[  type-builtin:text  punctuation::  type-builtin:int  punctuation:]  punctuation:(  punctuation:)  keyword:at  region:r
+ 16 |     m["a"] = 1
+    | variable:m  punctuation:[  string:"a"  punctuation:]  operator:=  number:1
+ 17 |     m["b"] = 2
+    | variable:m  punctuation:[  string:"b"  punctuation:]  operator:=  number:2
+ 18 |     <- m
+    | keyword:<-  variable:m
+ 19 | fi
+    | keyword:fi
+ 21 | task insert_in_map(flex& m: [int: int]@r, k: int, v: int) -> int
+    | keyword:task  task:insert_in_map  punctuation:(  keyword:flex  keyword:&  parameter:m  punctuation::  punctuation:[  type-builtin:int  punctuation::  type-builtin:int  punctuation:]  operator:@  region:r  punctuation:,  parameter:k  punctuation::  type-builtin:int  punctuation:,  parameter:v  punctuation::  type-builtin:int  punctuation:)  operator:->  type-builtin:int
+ 22 |     m[k] = v
+    | parameter:m  punctuation:[  parameter:k  punctuation:]  operator:=  parameter:v
+ 23 |     <- v
+    | keyword:<-  parameter:v
+ 24 | fi
+    | keyword:fi
+ 26 | actor DefaultedActor(stamp: int = now_ms())
+    | keyword:actor  task:DefaultedActor  punctuation:(  variable:stamp  punctuation::  type-builtin:int  operator:=  task:now_ms  punctuation:(  punctuation:)  punctuation:)
+ 27 |     on Ping(reply: Chan[bool])
+    | variable:on  task:Ping  punctuation:(  variable:reply  punctuation::  type:Chan  punctuation:[  variable:bool  punctuation:]  punctuation:)
+ 28 |         reply.dispatch(stamp >= 0)
+    | variable:reply  punctuation:.  field:dispatch  punctuation:(  variable:stamp  operator:>=  number:0  punctuation:)
+ 29 |     fi
+    | keyword:fi
+ 30 | fi
+    | keyword:fi
+ 32 | task audit_handler(req: Request@r, r: region default) -> Response@r ~ WebError@r
+    | keyword:task  task:audit_handler  punctuation:(  parameter:req  punctuation::  type:Request  operator:@  region:r  punctuation:,  region:r  punctuation::  keyword:region  keyword:default  punctuation:)  operator:->  type:Response  operator:@  region:r  operator:~  type:WebError  operator:@  region:r
+ 33 |     when req.path == "/health"
+    | keyword:when  parameter:req  punctuation:.  field:path  operator:==  string:"/health"
+ 34 |         <- text_response("ok", r)
+    | keyword:<-  task:text_response  punctuation:(  string:"ok"  punctuation:,  region:r  punctuation:)
+ 35 |     else when req.path == "/close-hdr"
+    | keyword:else  keyword:when  parameter:req  punctuation:.  field:path  operator:==  string:"/close-hdr"
+ 36 |         <- text_response("bye", r).header("Connection", "close")
+    | keyword:<-  task:text_response  punctuation:(  string:"bye"  punctuation:,  region:r  punctuation:)  punctuation:.  method:header  punctuation:(  string:"Connection"  punctuation:,  string:"close"  punctuation:)
+ 37 |     else when req.path == "/head-body"
+    | keyword:else  keyword:when  parameter:req  punctuation:.  field:path  operator:==  string:"/head-body"
+ 38 |         <- text_response("hello", r)
+    | keyword:<-  task:text_response  punctuation:(  string:"hello"  punctuation:,  region:r  punctuation:)
+ 39 |     else when req.path == "/no-content"
+    | keyword:else  keyword:when  parameter:req  punctuation:.  field:path  operator:==  string:"/no-content"
+ 40 |         <- Response.with_status(204, r, "No Content")
+    | keyword:<-  type:Response  punctuation:.  method:with_status  punctuation:(  number:204  punctuation:,  region:r  punctuation:,  string:"No Content"  punctuation:)
+ 41 |     else when req.path == "/cl-cap"
+    | keyword:else  keyword:when  parameter:req  punctuation:.  field:path  operator:==  string:"/cl-cap"
+ 42 |         <- Response.with_status(200, r, "OK").header("Content-Length", "0")
+    | keyword:<-  type:Response  punctuation:.  method:with_status  punctuation:(  number:200  punctuation:,  region:r  punctuation:,  string:"OK"  punctuation:)  punctuation:.  method:header  punctuation:(  string:"Content-Length"  punctuation:,  string:"0"  punctuation:)
+ 43 |     fi
+    | keyword:fi
+ 44 |     <- Response.with_status(404, r).set_body("nope")
+    | keyword:<-  type:Response  punctuation:.  method:with_status  punctuation:(  number:404  punctuation:,  region:r  punctuation:)  punctuation:.  method:set_body  punctuation:(  string:"nope"  punctuation:)
+ 45 | fi
+    | keyword:fi
+ 47 | task check_parse(label: text, raw: text@r, r: region default)
+    | keyword:task  task:check_parse  punctuation:(  parameter:label  punctuation::  type-builtin:text  punctuation:,  parameter:raw  punctuation::  type-builtin:text  operator:@  region:r  punctuation:,  region:r  punctuation::  keyword:region  keyword:default  punctuation:)
+ 48 |     fixed res = parse_request(raw, r) { failure _
+    | keyword:fixed  variable:res  operator:=  task:parse_request  punctuation:(  parameter:raw  punctuation:,  region:r  punctuation:)  punctuation:{  keyword:failure  keyword:_
+ 49 |         show(label, ": rejected")
+    | builtin-fn:show  punctuation:(  parameter:label  punctuation:,  string:": rejected"  punctuation:)
+ 50 |         <-
+    | keyword:<-
+ 51 |     }
+    | punctuation:}
+ 52 |     show(label, ": accepted")
+    | builtin-fn:show  punctuation:(  parameter:label  punctuation:,  string:": accepted"  punctuation:)
+ 53 | fi
+    | keyword:fi
+ 55 | task count_occ(hay: text@p, needle: text@p) -> int
+    | keyword:task  task:count_occ  punctuation:(  parameter:hay  punctuation::  type-builtin:text  operator:@  region:p  punctuation:,  parameter:needle  punctuation::  type-builtin:text  operator:@  region:p  punctuation:)  operator:->  type-builtin:int
+ 56 |     flex n = 0
+    | keyword:flex  variable:n  operator:=  number:0
+ 57 |     flex pos = 0
+    | keyword:flex  variable:pos  operator:=  number:0
+ 58 |     loop pos <= hay.len
+    | keyword:loop  variable:pos  operator:<=  parameter:hay  punctuation:.  field:len
+ 59 |         fixed f = text_find(hay, needle, pos)
+    | keyword:fixed  variable:f  operator:=  task:text_find  punctuation:(  parameter:hay  punctuation:,  parameter:needle  punctuation:,  variable:pos  punctuation:)
+ 60 |         when f < 0
+    | keyword:when  variable:f  operator:<  number:0
+ 61 |             break
+    | keyword:break
+ 62 |         fi
+    | keyword:fi
+ 63 |         n++
+    | variable:n  operator:++
+ 64 |         pos = f + needle.len
+    | variable:pos  operator:=  variable:f  operator:+  parameter:needle  punctuation:.  field:len
+ 65 |     fi
+    | keyword:fi
+ 66 |     <- n
+    | keyword:<-  variable:n
+ 67 | fi
+    | keyword:fi
+ 69 | task read_short(sock: Socket, r: region default) -> text@r
+    | keyword:task  task:read_short  punctuation:(  parameter:sock  punctuation::  type:Socket  punctuation:,  region:r  punctuation::  keyword:region  keyword:default  punctuation:)  operator:->  type-builtin:text  operator:@  region:r
+ 70 |     flex out: text@r = ""
+    | keyword:flex  variable:out  punctuation::  type-builtin:text  operator:@  region:r  operator:=  string:""
+ 71 |     flex attempts = 0
+    | keyword:flex  variable:attempts  operator:=  number:0
+ 72 |     loop attempts < 20
+    | keyword:loop  variable:attempts  operator:<  number:20
+ 73 |         fixed ready = sock.poll(1, 50) { 0 }
+    | keyword:fixed  variable:ready  operator:=  parameter:sock  punctuation:.  method:poll  punctuation:(  number:1  punctuation:,  number:50  punctuation:)  punctuation:{  number:0  punctuation:}
+ 74 |         when ready == 0
+    | keyword:when  variable:ready  operator:==  number:0
+ 75 |             when out.len > 0
+    | keyword:when  variable:out  punctuation:.  field:len  operator:>  number:0
+ 76 |                 break
+    | keyword:break
+ 77 |             fi
+    | keyword:fi
+ 78 |             attempts++
+    | variable:attempts  operator:++
+ 79 |             continue
+    | keyword:continue
+ 80 |         fi
+    | keyword:fi
+ 81 |         fixed chunk = sock.read(4096, r) { failure _
+    | keyword:fixed  variable:chunk  operator:=  parameter:sock  punctuation:.  method:read  punctuation:(  number:4096  punctuation:,  region:r  punctuation:)  punctuation:{  keyword:failure  keyword:_
+ 82 |             break
+    | keyword:break
+ 83 |         }
+    | punctuation:}
+ 84 |         when chunk.len == 0
+    | keyword:when  variable:chunk  punctuation:.  field:len  operator:==  number:0
+ 85 |             break
+    | keyword:break
+ 86 |         fi
+    | keyword:fi
+ 87 |         out = "{out}{chunk}" at r
+    | variable:out  operator:=  string:"{  variable:out  string:}{  variable:chunk  string:}"  keyword:at  region:r
+ 88 |         attempts++
+    | variable:attempts  operator:++
+ 89 |     fi
+    | keyword:fi
+ 90 |     <- out
+    | keyword:<-  variable:out
+ 91 | fi
+    | keyword:fi
+ 93 | task wait_up(port: int) -> bool
+    | keyword:task  task:wait_up  punctuation:(  parameter:port  punctuation::  type-builtin:int  punctuation:)  operator:->  type-builtin:bool
+ 94 |     flex i = 0
+    | keyword:flex  variable:i  operator:=  number:0
+ 95 |     loop i < 200
+    | keyword:loop  variable:i  operator:<  number:200
+ 96 |         region pr default
+    | keyword:region  region:pr  keyword:default
+ 97 |         flex s = Socket.open(pr) { failure _
+    | keyword:flex  variable:s  operator:=  type:Socket  punctuation:.  method:open  punctuation:(  region:pr  punctuation:)  punctuation:{  keyword:failure  keyword:_
+ 98 |             sleep_ms(10)
+    | task:sleep_ms  punctuation:(  number:10  punctuation:)
+ 99 |             i++
+    | variable:i  operator:++
+100 |             continue
+    | keyword:continue
+101 |         }
+    | punctuation:}
+102 |         s.connect("127.0.0.1", port) { failure _
+    | variable:s  punctuation:.  method:connect  punctuation:(  string:"127.0.0.1"  punctuation:,  parameter:port  punctuation:)  punctuation:{  keyword:failure  keyword:_
+103 |             s.close() { failure _ }
+    | variable:s  punctuation:.  method:close  punctuation:(  punctuation:)  punctuation:{  keyword:failure  keyword:_  punctuation:}
+104 |             sleep_ms(10)
+    | task:sleep_ms  punctuation:(  number:10  punctuation:)
+105 |             i++
+    | variable:i  operator:++
+106 |             continue
+    | keyword:continue
+107 |         }
+    | punctuation:}
+108 |         fixed wr = s.poll(2, 50) { 0 }
+    | keyword:fixed  variable:wr  operator:=  variable:s  punctuation:.  method:poll  punctuation:(  number:2  punctuation:,  number:50  punctuation:)  punctuation:{  number:0  punctuation:}
+109 |         when wr > 0
+    | keyword:when  variable:wr  operator:>  number:0
+110 |             s.write("GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n") { failure _
+    | variable:s  punctuation:.  method:write  punctuation:(  string:"GET /health HTTP/1.1  escape:\r  escape:\n  string:Host: 127.0.0.1  escape:\r  escape:\n  string:Connection: close  escape:\r  escape:\n  escape:\r  escape:\n  string:"  punctuation:)  punctuation:{  keyword:failure  keyword:_
+111 |                 s.close() { failure _ }
+    | variable:s  punctuation:.  method:close  punctuation:(  punctuation:)  punctuation:{  keyword:failure  keyword:_  punctuation:}
+112 |                 sleep_ms(10)
+    | task:sleep_ms  punctuation:(  number:10  punctuation:)
+113 |                 i++
+    | variable:i  operator:++
+114 |                 continue
+    | keyword:continue
+115 |             }
+    | punctuation:}
+116 |             fixed resp = read_short(s, pr)
+    | keyword:fixed  variable:resp  operator:=  task:read_short  punctuation:(  variable:s  punctuation:,  region:pr  punctuation:)
+117 |             s.close() { failure _ }
+    | variable:s  punctuation:.  method:close  punctuation:(  punctuation:)  punctuation:{  keyword:failure  keyword:_  punctuation:}
+118 |             when text_find(resp, "200 OK", 0) >= 0 and text_find(resp, "ok", 0) >= 0
+    | keyword:when  task:text_find  punctuation:(  variable:resp  punctuation:,  string:"200 OK"  punctuation:,  number:0  punctuation:)  operator:>=  number:0  keyword:and  task:text_find  punctuation:(  variable:resp  punctuation:,  string:"ok"  punctuation:,  number:0  punctuation:)  operator:>=  number:0
+119 |                 <- true
+    | keyword:<-  keyword:true
+120 |             fi
+    | keyword:fi
+121 |         else
+    | keyword:else
+122 |             s.close() { failure _ }
+    | variable:s  punctuation:.  method:close  punctuation:(  punctuation:)  punctuation:{  keyword:failure  keyword:_  punctuation:}
+123 |         fi
+    | keyword:fi
+124 |         sleep_ms(10)
+    | task:sleep_ms  punctuation:(  number:10  punctuation:)
+125 |         i++
+    | variable:i  operator:++
+126 |     fi
+    | keyword:fi
+127 |     <- false
+    | keyword:<-  keyword:false
+128 | fi
+    | keyword:fi
+130 | task main()
+    | keyword:task  task:main  punctuation:(  punctuation:)
+131 |     region r default
+    | keyword:region  region:r  keyword:default
+133 |     ; 1. rush returning lazy & non-empty map into outer region (region_splice m->region fixup)
+    | comment:; 1. rush returning lazy & non-empty map into outer region (region_splice m->region fixup)
+134 |     fixed c1 = rush make_lazy_map(r)
+    | keyword:fixed  variable:c1  operator:=  keyword:rush  task:make_lazy_map  punctuation:(  region:r  punctuation:)
+135 |     fixed c2 = rush make_nonempty_map(r)
+    | keyword:fixed  variable:c2  operator:=  keyword:rush  task:make_nonempty_map  punctuation:(  region:r  punctuation:)
+136 |     flex lm = <<- c1
+    | keyword:flex  variable:lm  operator:=  operator:<<-  variable:c1
+137 |     flex nm = <<- c2
+    | keyword:flex  variable:nm  operator:=  operator:<<-  variable:c2
+138 |     lm["x"] = 10
+    | variable:lm  punctuation:[  string:"x"  punctuation:]  operator:=  number:10
+139 |     lm["y"] = 20
+    | variable:lm  punctuation:[  string:"y"  punctuation:]  operator:=  number:20
+140 |     flex i = 0
+    | keyword:flex  variable:i  operator:=  number:0
+141 |     loop i < 20
+    | keyword:loop  variable:i  operator:<  number:20
+142 |         nm["k{i}" at r] = i
+    | variable:nm  punctuation:[  string:"k{  variable:i  string:}"  keyword:at  region:r  punctuation:]  operator:=  variable:i
+143 |         i++
+    | variable:i  operator:++
+144 |     fi
+    | keyword:fi
+145 |     show("splice maps: ", lm.len, " ", nm.len)
+    | builtin-fn:show  punctuation:(  string:"splice maps: "  punctuation:,  variable:lm  punctuation:.  field:len  punctuation:,  string:" "  punctuation:,  variable:nm  punctuation:.  field:len  punctuation:)
+147 |     ; 2. M3 exhaustive map_iter_may_mutate (StructInit + when ... and)
+    | comment:; 2. M3 exhaustive map_iter_may_mutate (StructInit + when ... and)
+148 |     flex mm = new [int: int]() at r
+    | keyword:flex  variable:mm  operator:=  keyword:new  punctuation:[  type-builtin:int  punctuation::  type-builtin:int  punctuation:]  punctuation:(  punctuation:)  keyword:at  region:r
+149 |     mm[1] = 10
+    | variable:mm  punctuation:[  number:1  punctuation:]  operator:=  number:10
+150 |     flex count_seen = 0
+    | keyword:flex  variable:count_seen  operator:=  number:0
+151 |     each k, _ in mm
+    | keyword:each  variable:k  punctuation:,  keyword:_  keyword:in  variable:mm
+152 |         count_seen++
+    | variable:count_seen  operator:++
+153 |         fixed h = Holder { v: insert_in_map(&mm, k + 100, 99) }
+    | keyword:fixed  variable:h  operator:=  type:Holder  punctuation:{  field:v  punctuation::  task:insert_in_map  punctuation:(  operator:&  variable:mm  punctuation:,  variable:k  operator:+  number:100  punctuation:,  number:99  punctuation:)  punctuation:}
+154 |         when mm.len < 40 and insert_in_map(&mm, k + 200, 88) > 0
+    | keyword:when  variable:mm  punctuation:.  field:len  operator:<  number:40  keyword:and  task:insert_in_map  punctuation:(  operator:&  variable:mm  punctuation:,  variable:k  operator:+  number:200  punctuation:,  number:88  punctuation:)  operator:>  number:0
+155 |             count_seen += 0
+    | variable:count_seen  operator:+=  number:0
+156 |         fi
+    | keyword:fi
+157 |     fi
+    | keyword:fi
+158 |     show("iter mutate: ", count_seen, " ", mm.len)
+    | builtin-fn:show  punctuation:(  string:"iter mutate: "  punctuation:,  variable:count_seen  punctuation:,  string:" "  punctuation:,  variable:mm  punctuation:.  field:len  punctuation:)
+160 |     ; 3. M4 short-circuit safety (must NOT evaluate PlanB default when LHS is false)
+    | comment:; 3. M4 short-circuit safety (must NOT evaluate PlanB default when LHS is false)
+161 |     flex sm = new [text: bool]() at r
+    | keyword:flex  variable:sm  operator:=  keyword:new  punctuation:[  type-builtin:text  punctuation::  type-builtin:bool  punctuation:]  punctuation:(  punctuation:)  keyword:at  region:r
+162 |     flex zero = 0
+    | keyword:flex  variable:zero  operator:=  number:0
+163 |     sm["z"] = false and (sm[#"missing"] { 1 / zero == 0 })
+    | variable:sm  punctuation:[  string:"z"  punctuation:]  operator:=  keyword:false  keyword:and  punctuation:(  variable:sm  punctuation:[  punctuation:#  string:"missing"  punctuation:]  punctuation:{  number:1  operator:/  variable:zero  operator:==  number:0  punctuation:}  punctuation:)
+164 |     show("rmw short-circuit: ", sm["z"])
+    | builtin-fn:show  punctuation:(  string:"rmw short-circuit: "  punctuation:,  variable:sm  punctuation:[  string:"z"  punctuation:]  punctuation:)
+166 |     ; 4. B2 actor field default dependency
+    | comment:; 4. B2 actor field default dependency
+167 |     fixed a = spawn DefaultedActor()
+    | keyword:fixed  variable:a  operator:=  keyword:spawn  task:DefaultedActor  punctuation:(  punctuation:)
+168 |     fixed areply = chan_new<bool>(1)
+    | keyword:fixed  variable:areply  operator:=  builtin-fn:chan_new  punctuation:<  type-builtin:bool  punctuation:>  punctuation:(  number:1  punctuation:)
+169 |     a.dispatch(DefaultedActor.Ping(areply))
+    | variable:a  punctuation:.  field:dispatch  punctuation:(  variable:DefaultedActor  punctuation:.  field:Ping  punctuation:(  variable:areply  punctuation:)  punctuation:)
+170 |     show("actor ok: ", areply.wait_and_receive())
+    | builtin-fn:show  punctuation:(  string:"actor ok: "  punctuation:,  variable:areply  punctuation:.  field:wait_and_receive  punctuation:(  punctuation:)  punctuation:)
+172 |     ; 5. std/json plain fast path + escapes (\b, \f, \uXXXX, surrogate pair)
+    | comment:; 5. std/json plain fast path + escapes (\b, \f, \uXXXX, surrogate pair)
+173 |     fixed j1 = parse("\{\"plain\":\"hello world\",\"esc\":\"a\\nb\\bc\\fd\\u00e9\\ud83d\\ude00\"\}", r) { failure _
+    | keyword:fixed  variable:j1  operator:=  task:parse  punctuation:(  string:"  escape:\{  escape:\"  string:plain  escape:\"  string::  escape:\"  string:hello world  escape:\"  string:,  escape:\"  string:esc  escape:\"  string::  escape:\"  string:a  escape:\\  string:nb  escape:\\  string:bc  escape:\\  string:fd  escape:\\  string:u00e9  escape:\\  string:ud83d  escape:\\  string:ude00  escape:\"  escape:\}  string:"  punctuation:,  region:r  punctuation:)  punctuation:{  keyword:failure  keyword:_
+174 |         show("json failed")
+    | builtin-fn:show  punctuation:(  string:"json failed"  punctuation:)
+175 |         <-
+    | keyword:<-
+176 |     }
+    | punctuation:}
+177 |     show("json roundtrip: ", text_find(stringify(j1, r), "hello world", 0) >= 0)
+    | builtin-fn:show  punctuation:(  string:"json roundtrip: "  punctuation:,  task:text_find  punctuation:(  task:stringify  punctuation:(  variable:j1  punctuation:,  region:r  punctuation:)  punctuation:,  string:"hello world"  punctuation:,  number:0  punctuation:)  operator:>=  number:0  punctuation:)
+179 |     ; 6. RFC 9112 §6.3 smuggling rejections
+    | comment:; 6. RFC 9112 §6.3 smuggling rejections
+180 |     check_parse("te-gzip", "POST / HTTP/1.1\r\nTransfer-Encoding: gzip\r\n\r\n", r)
+    | task:check_parse  punctuation:(  string:"te-gzip"  punctuation:,  string:"POST / HTTP/1.1  escape:\r  escape:\n  string:Transfer-Encoding: gzip  escape:\r  escape:\n  escape:\r  escape:\n  string:"  punctuation:,  region:r  punctuation:)
+181 |     check_parse("te-chunked-gzip", "POST / HTTP/1.1\r\nTransfer-Encoding: chunked, gzip\r\n\r\n", r)
+    | task:check_parse  punctuation:(  string:"te-chunked-gzip"  punctuation:,  string:"POST / HTTP/1.1  escape:\r  escape:\n  string:Transfer-Encoding: chunked, gzip  escape:\r  escape:\n  escape:\r  escape:\n  string:"  punctuation:,  region:r  punctuation:)
+182 |     check_parse("te-dup-chunked", "POST / HTTP/1.1\r\nTransfer-Encoding: chunked, chunked\r\n\r\n", r)
+    | task:check_parse  punctuation:(  string:"te-dup-chunked"  punctuation:,  string:"POST / HTTP/1.1  escape:\r  escape:\n  string:Transfer-Encoding: chunked, chunked  escape:\r  escape:\n  escape:\r  escape:\n  string:"  punctuation:,  region:r  punctuation:)
+183 |     check_parse("bare-lf", "GET / HTTP/1.1\r\nX-Test: a\nb\r\n\r\n", r)
+    | task:check_parse  punctuation:(  string:"bare-lf"  punctuation:,  string:"GET / HTTP/1.1  escape:\r  escape:\n  string:X-Test: a  escape:\n  string:b  escape:\r  escape:\n  escape:\r  escape:\n  string:"  punctuation:,  region:r  punctuation:)
+184 |     check_parse("te-gzip-chunked", "POST / HTTP/1.1\r\nTransfer-Encoding: gzip, chunked\r\n\r\n0\r\n\r\n", r)
+    | task:check_parse  punctuation:(  string:"te-gzip-chunked"  punctuation:,  string:"POST / HTTP/1.1  escape:\r  escape:\n  string:Transfer-Encoding: gzip, chunked  escape:\r  escape:\n  escape:\r  escape:\n  string:0  escape:\r  escape:\n  escape:\r  escape:\n  string:"  punctuation:,  region:r  punctuation:)
+186 |     ; 7. Case-insensitive headers, HEAD/204 framing, and single-worker one-shot stop during keep-alive
+    | comment:; 7. Case-insensitive headers, HEAD/204 framing, and single-worker one-shot stop during keep-alive
+187 |     fixed port = 18146
+    | keyword:fixed  variable:port  operator:=  number:18146
+188 |     fixed stop_ch = chan_new<int>(1)
+    | keyword:fixed  variable:stop_ch  operator:=  builtin-fn:chan_new  punctuation:<  type-builtin:int  punctuation:>  punctuation:(  number:1  punctuation:)
+189 |     fixed srv = rush Server.new("127.0.0.1:18146").keep_alive(true).body_limit(16).timeouts(500, 500).serve_concurrent(audit_handler, 1, stop_ch)
+    | keyword:fixed  variable:srv  operator:=  keyword:rush  type:Server  punctuation:.  method:new  punctuation:(  string:"127.0.0.1:18146"  punctuation:)  punctuation:.  method:keep_alive  punctuation:(  keyword:true  punctuation:)  punctuation:.  method:body_limit  punctuation:(  number:16  punctuation:)  punctuation:.  method:timeouts  punctuation:(  number:500  punctuation:,  number:500  punctuation:)  punctuation:.  method:serve_concurrent  punctuation:(  task:audit_handler  punctuation:,  number:1  punctuation:,  variable:stop_ch  punctuation:)
+190 |     show("server up: ", wait_up(port))
+    | builtin-fn:show  punctuation:(  string:"server up: "  punctuation:,  task:wait_up  punctuation:(  variable:port  punctuation:)  punctuation:)
+192 |     ; Case-insensitive Connection: close
+    | comment:; Case-insensitive Connection: close
+193 |     flex c_close = Socket.open(r) { failure _
+    | keyword:flex  variable:c_close  operator:=  type:Socket  punctuation:.  method:open  punctuation:(  region:r  punctuation:)  punctuation:{  keyword:failure  keyword:_
+194 |         <-
+    | keyword:<-
+195 |     }
+    | punctuation:}
+196 |     c_close.connect("127.0.0.1", port) { failure _
+    | variable:c_close  punctuation:.  method:connect  punctuation:(  string:"127.0.0.1"  punctuation:,  variable:port  punctuation:)  punctuation:{  keyword:failure  keyword:_
+197 |         <-
+    | keyword:<-
+198 |     }
+    | punctuation:}
+199 |     c_close.poll(2, 500) { 0 }
+    | variable:c_close  punctuation:.  method:poll  punctuation:(  number:2  punctuation:,  number:500  punctuation:)  punctuation:{  number:0  punctuation:}
+200 |     c_close.write("GET /close-hdr HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n") { failure _
+    | variable:c_close  punctuation:.  method:write  punctuation:(  string:"GET /close-hdr HTTP/1.1  escape:\r  escape:\n  string:Host: 127.0.0.1  escape:\r  escape:\n  escape:\r  escape:\n  string:"  punctuation:)  punctuation:{  keyword:failure  keyword:_
+201 |         0
+    | number:0
+202 |     }
+    | punctuation:}
+203 |     fixed r_close = read_short(c_close, r)
+    | keyword:fixed  variable:r_close  operator:=  task:read_short  punctuation:(  variable:c_close  punctuation:,  region:r  punctuation:)
+204 |     c_close.close() { failure _ }
+    | variable:c_close  punctuation:.  method:close  punctuation:(  punctuation:)  punctuation:{  keyword:failure  keyword:_  punctuation:}
+205 |     show("close-hdr single: ", count_occ(r_close, "Connection:") + count_occ(r_close, "connection:") == 1)
+    | builtin-fn:show  punctuation:(  string:"close-hdr single: "  punctuation:,  task:count_occ  punctuation:(  variable:r_close  punctuation:,  string:"Connection:"  punctuation:)  operator:+  task:count_occ  punctuation:(  variable:r_close  punctuation:,  string:"connection:"  punctuation:)  operator:==  number:1  punctuation:)
+207 |     ; Case-insensitive Content-Length
+    | comment:; Case-insensitive Content-Length
+208 |     flex c_cl = Socket.open(r) { failure _
+    | keyword:flex  variable:c_cl  operator:=  type:Socket  punctuation:.  method:open  punctuation:(  region:r  punctuation:)  punctuation:{  keyword:failure  keyword:_
+209 |         <-
+    | keyword:<-
+210 |     }
+    | punctuation:}
+211 |     c_cl.connect("127.0.0.1", port) { failure _
+    | variable:c_cl  punctuation:.  method:connect  punctuation:(  string:"127.0.0.1"  punctuation:,  variable:port  punctuation:)  punctuation:{  keyword:failure  keyword:_
+212 |         <-
+    | keyword:<-
+213 |     }
+    | punctuation:}
+214 |     c_cl.poll(2, 500) { 0 }
+    | variable:c_cl  punctuation:.  method:poll  punctuation:(  number:2  punctuation:,  number:500  punctuation:)  punctuation:{  number:0  punctuation:}
+215 |     c_cl.write("GET /cl-cap HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n") { failure _
+    | variable:c_cl  punctuation:.  method:write  punctuation:(  string:"GET /cl-cap HTTP/1.1  escape:\r  escape:\n  string:Host: 127.0.0.1  escape:\r  escape:\n  string:Connection: close  escape:\r  escape:\n  escape:\r  escape:\n  string:"  punctuation:)  punctuation:{  keyword:failure  keyword:_
+216 |         0
+    | number:0
+217 |     }
+    | punctuation:}
+218 |     fixed r_cl = read_short(c_cl, r)
+    | keyword:fixed  variable:r_cl  operator:=  task:read_short  punctuation:(  variable:c_cl  punctuation:,  region:r  punctuation:)
+219 |     c_cl.close() { failure _ }
+    | variable:c_cl  punctuation:.  method:close  punctuation:(  punctuation:)  punctuation:{  keyword:failure  keyword:_  punctuation:}
+220 |     show("cl-cap single: ", count_occ(r_cl, "Content-Length:") + count_occ(r_cl, "content-length:") == 1)
+    | builtin-fn:show  punctuation:(  string:"cl-cap single: "  punctuation:,  task:count_occ  punctuation:(  variable:r_cl  punctuation:,  string:"Content-Length:"  punctuation:)  operator:+  task:count_occ  punctuation:(  variable:r_cl  punctuation:,  string:"content-length:"  punctuation:)  operator:==  number:1  punctuation:)
+222 |     ; 204 must omit Content-Length
+    | comment:; 204 must omit Content-Length
+223 |     flex c_204 = Socket.open(r) { failure _
+    | keyword:flex  variable:c_204  operator:=  type:Socket  punctuation:.  method:open  punctuation:(  region:r  punctuation:)  punctuation:{  keyword:failure  keyword:_
+224 |         <-
+    | keyword:<-
+225 |     }
+    | punctuation:}
+226 |     c_204.connect("127.0.0.1", port) { failure _
+    | variable:c_204  punctuation:.  method:connect  punctuation:(  string:"127.0.0.1"  punctuation:,  variable:port  punctuation:)  punctuation:{  keyword:failure  keyword:_
+227 |         <-
+    | keyword:<-
+228 |     }
+    | punctuation:}
+229 |     c_204.poll(2, 500) { 0 }
+    | variable:c_204  punctuation:.  method:poll  punctuation:(  number:2  punctuation:,  number:500  punctuation:)  punctuation:{  number:0  punctuation:}
+230 |     c_204.write("GET /no-content HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n") { failure _
+    | variable:c_204  punctuation:.  method:write  punctuation:(  string:"GET /no-content HTTP/1.1  escape:\r  escape:\n  string:Host: 127.0.0.1  escape:\r  escape:\n  string:Connection: close  escape:\r  escape:\n  escape:\r  escape:\n  string:"  punctuation:)  punctuation:{  keyword:failure  keyword:_
+231 |         0
+    | number:0
+232 |     }
+    | punctuation:}
+233 |     fixed r_204 = read_short(c_204, r)
+    | keyword:fixed  variable:r_204  operator:=  task:read_short  punctuation:(  variable:c_204  punctuation:,  region:r  punctuation:)
+234 |     c_204.close() { failure _ }
+    | variable:c_204  punctuation:.  method:close  punctuation:(  punctuation:)  punctuation:{  keyword:failure  keyword:_  punctuation:}
+235 |     show("204 no-cl: ", text_find(r_204, "204 No Content", 0) >= 0 and text_find(r_204, "Content-Length:", 0) < 0)
+    | builtin-fn:show  punctuation:(  string:"204 no-cl: "  punctuation:,  task:text_find  punctuation:(  variable:r_204  punctuation:,  string:"204 No Content"  punctuation:,  number:0  punctuation:)  operator:>=  number:0  keyword:and  task:text_find  punctuation:(  variable:r_204  punctuation:,  string:"Content-Length:"  punctuation:,  number:0  punctuation:)  operator:<  number:0  punctuation:)
+237 |     ; HEAD must suppress body
+    | comment:; HEAD must suppress body
+238 |     flex c_head = Socket.open(r) { failure _
+    | keyword:flex  variable:c_head  operator:=  type:Socket  punctuation:.  method:open  punctuation:(  region:r  punctuation:)  punctuation:{  keyword:failure  keyword:_
+239 |         <-
+    | keyword:<-
+240 |     }
+    | punctuation:}
+241 |     c_head.connect("127.0.0.1", port) { failure _
+    | variable:c_head  punctuation:.  method:connect  punctuation:(  string:"127.0.0.1"  punctuation:,  variable:port  punctuation:)  punctuation:{  keyword:failure  keyword:_
+242 |         <-
+    | keyword:<-
+243 |     }
+    | punctuation:}
+244 |     c_head.poll(2, 500) { 0 }
+    | variable:c_head  punctuation:.  method:poll  punctuation:(  number:2  punctuation:,  number:500  punctuation:)  punctuation:{  number:0  punctuation:}
+245 |     c_head.write("HEAD /head-body HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n") { failure _
+    | variable:c_head  punctuation:.  method:write  punctuation:(  string:"HEAD /head-body HTTP/1.1  escape:\r  escape:\n  string:Host: 127.0.0.1  escape:\r  escape:\n  string:Connection: close  escape:\r  escape:\n  escape:\r  escape:\n  string:"  punctuation:)  punctuation:{  keyword:failure  keyword:_
+246 |         0
+    | number:0
+247 |     }
+    | punctuation:}
+248 |     fixed r_head = read_short(c_head, r)
+    | keyword:fixed  variable:r_head  operator:=  task:read_short  punctuation:(  variable:c_head  punctuation:,  region:r  punctuation:)
+249 |     c_head.close() { failure _ }
+    | variable:c_head  punctuation:.  method:close  punctuation:(  punctuation:)  punctuation:{  keyword:failure  keyword:_  punctuation:}
+250 |     show("head no-body: ", text_find(r_head, "200 OK", 0) >= 0 and text_find(r_head, "hello", 0) < 0)
+    | builtin-fn:show  punctuation:(  string:"head no-body: "  punctuation:,  task:text_find  punctuation:(  variable:r_head  punctuation:,  string:"200 OK"  punctuation:,  number:0  punctuation:)  operator:>=  number:0  keyword:and  task:text_find  punctuation:(  variable:r_head  punctuation:,  string:"hello"  punctuation:,  number:0  punctuation:)  operator:<  number:0  punctuation:)
+252 |     ; 413 Payload Too Large (max_body = 16)
+    | comment:; 413 Payload Too Large (max_body = 16)
+253 |     flex c_413 = Socket.open(r) { failure _
+    | keyword:flex  variable:c_413  operator:=  type:Socket  punctuation:.  method:open  punctuation:(  region:r  punctuation:)  punctuation:{  keyword:failure  keyword:_
+254 |         <-
+    | keyword:<-
+255 |     }
+    | punctuation:}
+256 |     c_413.connect("127.0.0.1", port) { failure _
+    | variable:c_413  punctuation:.  method:connect  punctuation:(  string:"127.0.0.1"  punctuation:,  variable:port  punctuation:)  punctuation:{  keyword:failure  keyword:_
+257 |         <-
+    | keyword:<-
+258 |     }
+    | punctuation:}
+259 |     c_413.poll(2, 500) { 0 }
+    | variable:c_413  punctuation:.  method:poll  punctuation:(  number:2  punctuation:,  number:500  punctuation:)  punctuation:{  number:0  punctuation:}
+260 |     c_413.write("POST /health HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 32\r\n\r\n01234567890123456789012345678901") { failure _
+    | variable:c_413  punctuation:.  method:write  punctuation:(  string:"POST /health HTTP/1.1  escape:\r  escape:\n  string:Host: 127.0.0.1  escape:\r  escape:\n  string:Content-Length: 32  escape:\r  escape:\n  escape:\r  escape:\n  string:01234567890123456789012345678901"  punctuation:)  punctuation:{  keyword:failure  keyword:_
+261 |         0
+    | number:0
+262 |     }
+    | punctuation:}
+263 |     fixed r_413 = read_short(c_413, r)
+    | keyword:fixed  variable:r_413  operator:=  task:read_short  punctuation:(  variable:c_413  punctuation:,  region:r  punctuation:)
+264 |     c_413.close() { failure _ }
+    | variable:c_413  punctuation:.  method:close  punctuation:(  punctuation:)  punctuation:{  keyword:failure  keyword:_  punctuation:}
+265 |     show("413 ok: ", text_find(r_413, "413 Payload Too Large", 0) >= 0)
+    | builtin-fn:show  punctuation:(  string:"413 ok: "  punctuation:,  task:text_find  punctuation:(  variable:r_413  punctuation:,  string:"413 Payload Too Large"  punctuation:,  number:0  punctuation:)  operator:>=  number:0  punctuation:)
+267 |     ; One-shot stop during active keep-alive connection must shut down server promptly
+    | comment:; One-shot stop during active keep-alive connection must shut down server promptly
+268 |     flex c_ka = Socket.open(r) { failure _
+    | keyword:flex  variable:c_ka  operator:=  type:Socket  punctuation:.  method:open  punctuation:(  region:r  punctuation:)  punctuation:{  keyword:failure  keyword:_
+269 |         <-
+    | keyword:<-
+270 |     }
+    | punctuation:}
+271 |     c_ka.connect("127.0.0.1", port) { failure _
+    | variable:c_ka  punctuation:.  method:connect  punctuation:(  string:"127.0.0.1"  punctuation:,  variable:port  punctuation:)  punctuation:{  keyword:failure  keyword:_
+272 |         <-
+    | keyword:<-
+273 |     }
+    | punctuation:}
+274 |     c_ka.poll(2, 500) { 0 }
+    | variable:c_ka  punctuation:.  method:poll  punctuation:(  number:2  punctuation:,  number:500  punctuation:)  punctuation:{  number:0  punctuation:}
+275 |     c_ka.write("GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n") { failure _
+    | variable:c_ka  punctuation:.  method:write  punctuation:(  string:"GET /health HTTP/1.1  escape:\r  escape:\n  string:Host: 127.0.0.1  escape:\r  escape:\n  escape:\r  escape:\n  string:"  punctuation:)  punctuation:{  keyword:failure  keyword:_
+276 |         0
+    | number:0
+277 |     }
+    | punctuation:}
+278 |     c_ka.poll(1, 500) { 0 }
+    | variable:c_ka  punctuation:.  method:poll  punctuation:(  number:1  punctuation:,  number:500  punctuation:)  punctuation:{  number:0  punctuation:}
+279 |     fixed ka1 = c_ka.read(4096, r) { "" }
+    | keyword:fixed  variable:ka1  operator:=  variable:c_ka  punctuation:.  method:read  punctuation:(  number:4096  punctuation:,  region:r  punctuation:)  punctuation:{  string:""  punctuation:}
+280 |     1 ->> stop_ch
+    | number:1  operator:->>  variable:stop_ch
+281 |     sleep_ms(100)
+    | task:sleep_ms  punctuation:(  number:100  punctuation:)
+282 |     c_ka.close() { failure _ }
+    | variable:c_ka  punctuation:.  method:close  punctuation:(  punctuation:)  punctuation:{  keyword:failure  keyword:_  punctuation:}
+283 |     <<- srv { failure _ }
+    | operator:<<-  variable:srv  punctuation:{  keyword:failure  keyword:_  punctuation:}
+284 |     show("stop ok: true")
+    | builtin-fn:show  punctuation:(  string:"stop ok: true"  punctuation:)
+285 | fi
+    | keyword:fi

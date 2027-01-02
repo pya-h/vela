@@ -540,16 +540,63 @@ fn same_file(a: &Path, b: &Path) -> bool {
     }
 }
 
-fn compiler_supports_gc_sections(program: &str) -> bool {
+fn compiler_supports_gc_sections(driver: &str, trailing_args: &[&str]) -> bool {
     if !cfg!(any(target_os = "linux", target_os = "macos")) {
         return false;
     }
-    let name = Path::new(program)
+    for arg in trailing_args {
+        if *arg == "-target"
+            || arg.starts_with("--target=")
+            || *arg == "-r"
+            || *arg == "-pg"
+            || arg.contains("--no-gc-sections")
+            || arg.contains("mingw")
+            || arg.contains("darwin")
+            || arg.contains("wasm")
+        {
+            return false;
+        }
+    }
+    let name = Path::new(driver)
         .file_name()
         .and_then(|n| n.to_str())
-        .unwrap_or(program)
+        .unwrap_or(driver)
         .to_ascii_lowercase();
-    !matches!(name.as_str(), "tcc" | "cl" | "cl.exe")
+    if name.contains("mingw") || name.contains("darwin") || name.contains("wasm") {
+        return false;
+    }
+    if name == "cc" || name == "gcc" || name == "clang" {
+        return true;
+    }
+    if name.starts_with("gcc-") || name.starts_with("clang-") {
+        return name != "clang-cl";
+    }
+    false
+}
+
+fn split_cc_command(cc: &str) -> (&str, Vec<&str>, Vec<&str>) {
+    let mut words = cc.split_whitespace();
+    let program = words.next().unwrap_or("cc");
+    let mut rest: Vec<&str> = words.collect();
+    let mut prefix: Vec<&str> = Vec::new();
+    let base = |s: &str| {
+        Path::new(s)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or(s)
+            .to_ascii_lowercase()
+    };
+    let prog_base = base(program);
+    if matches!(prog_base.as_str(), "ccache" | "sccache") && !rest.is_empty() {
+        let wrapped = rest.remove(0);
+        prefix.push(wrapped);
+        if base(wrapped) == "zig" && rest.first().copied() == Some("cc") {
+            prefix.push(rest.remove(0));
+        }
+    } else if prog_base == "zig" && rest.first().copied() == Some("cc") {
+        prefix.push(rest.remove(0));
+    }
+    (program, prefix, rest)
 }
 
 fn compile_c(
@@ -573,8 +620,14 @@ fn compile_c(
         error,
     })?;
 
-    let mut words = cc.split_whitespace();
-    let program = words.next().unwrap_or("cc");
+    let (program, prefix, trailing) = split_cc_command(cc);
+    let effective_driver = if prefix.last().copied() == Some("cc") {
+        "clang"
+    } else if let Some(&wrapped) = prefix.first() {
+        wrapped
+    } else {
+        program
+    };
     // Prefix `./` so a filename starting with `-` isn't parsed as a compiler flag.
     let output = if output.is_relative() && output.to_string_lossy().starts_with('-') {
         Path::new(".").join(output)
@@ -582,8 +635,10 @@ fn compile_c(
         output.to_path_buf()
     };
     let mut cmd = Command::new(program);
+    // Keep subcommands (e.g. `zig cc`) and compiler wrappers before flags.
+    cmd.args(&prefix);
     cmd.arg("-std=c11").arg("-O2");
-    if compiler_supports_gc_sections(program) {
+    if compiler_supports_gc_sections(effective_driver, &trailing) {
         cmd.arg("-ffunction-sections").arg("-fdata-sections");
         if cfg!(target_os = "macos") {
             cmd.arg("-Wl,-dead_strip");
@@ -593,7 +648,7 @@ fn compile_c(
     }
     let result = cmd
         // After defaults so user flags in `CC` override them.
-        .args(words)
+        .args(&trailing)
         .arg("-I")
         .arg(&build_dir.path)
         .arg(&c_path)
@@ -684,5 +739,34 @@ mod tests {
         assert!(!first_path.exists());
         assert!(second_path.is_dir());
         fs::remove_dir_all(second_path).unwrap();
+    }
+
+    #[test]
+    fn split_cc_and_gc_sections_handle_zig_wrappers_and_cross_targets() {
+        let (prog, prefix, trailing) = split_cc_command("zig cc -O3");
+        assert_eq!(prog, "zig");
+        assert_eq!(prefix, vec!["cc"]);
+        assert_eq!(trailing, vec!["-O3"]);
+        assert!(compiler_supports_gc_sections("clang", &trailing));
+
+        let (prog2, prefix2, trailing2) = split_cc_command("ccache tcc -O1");
+        assert_eq!(prog2, "ccache");
+        assert_eq!(prefix2, vec!["tcc"]);
+        assert_eq!(trailing2, vec!["-O1"]);
+        assert!(!compiler_supports_gc_sections("tcc", &trailing2));
+
+        let (prog3, prefix3, trailing3) = split_cc_command("ccache zig cc -O2");
+        assert_eq!(prog3, "ccache");
+        assert_eq!(prefix3, vec!["zig", "cc"]);
+        assert_eq!(trailing3, vec!["-O2"]);
+
+        assert!(!compiler_supports_gc_sections(
+            "clang",
+            &["--target=aarch64-apple-darwin"]
+        ));
+        assert!(!compiler_supports_gc_sections("x86_64-w64-mingw32-gcc", &[]));
+        assert!(compiler_supports_gc_sections("gcc-14", &["-O3"]));
+        assert!(!compiler_supports_gc_sections("clang-cl", &[]));
+        assert!(!compiler_supports_gc_sections("tcc", &[]));
     }
 }

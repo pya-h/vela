@@ -1,0 +1,17 @@
+splice maps: 2 22
+iter mutate: 1 3
+rmw short-circuit: false
+actor ok: true
+json roundtrip: true
+te-gzip: rejected
+te-chunked-gzip: rejected
+te-dup-chunked: rejected
+bare-lf: rejected
+te-gzip-chunked: accepted
+server up: true
+close-hdr single: true
+cl-cap single: true
+204 no-cl: true
+head no-body: true
+413 ok: true
+stop ok: true

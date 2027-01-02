@@ -2249,6 +2249,14 @@ def main():
                     + bins
                 )
 
+    if args.filter:
+        print("\n" + "=" * 84)
+        print("Filtered run (--filter set): skipping overwrite of RESULTS.md and RESULTS.html")
+        print("=" * 84)
+        if has_failure:
+            sys.exit(1)
+        return
+
     # Output Markdown Report
     report_path_md = BENCH_DIR / "RESULTS.md"
     with open(report_path_md, "w", encoding="utf-8") as f:
