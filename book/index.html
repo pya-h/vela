@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dawn" data-font="sans" data-width="normal">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>The Vela Programming Language</title>
+  <meta name="description" content="Learn the Vela programming language from zero to mastery: syntax, regions, concurrency, web servers, GUIs, and idiomatic design.">
+  <link rel="stylesheet" href="assets/book.css">
+  <script>
+    try {
+      var t = localStorage.getItem("vela-book-theme");
+      if (t) document.documentElement.dataset.theme = t;
+      var f = localStorage.getItem("vela-book-font");
+      if (f) document.documentElement.dataset.font = f;
+      var w = localStorage.getItem("vela-book-width");
+      if (w) document.documentElement.dataset.width = w;
+    } catch (e) {}
+  </script>
+</head>
+<body data-page="index.html">
+  <div class="read-progress" id="read-progress" aria-hidden="true"></div>
+  <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+
+  <div class="book-shell">
+    <aside class="sidebar" aria-label="Table of contents">
+      <div class="sidebar-brand">
+        <a class="brand-link" href="index.html">
+          <span class="brand-mark"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v14"/><path d="M12 3c4 4 6 8 6 12H12"/><path d="M4 17h16l-2 4H6l-2-4Z"/></svg></span>
+          <span>The Vela Book</span>
+        </a>
+        <div class="progress-ring-wrap" title="Reading progress">
+          <svg class="progress-ring" viewBox="0 0 24 24" aria-hidden="true">
+            <circle class="progress-ring-track" cx="12" cy="12" r="9"/>
+            <circle class="progress-ring-fill" id="progress-ring-fill" cx="12" cy="12" r="9"/>
+          </svg>
+          <span id="progress-ring-text">0/24</span>
+        </div>
+      </div>
+
+      <div class="sidebar-filter">
+        <input id="sidebar-filter-input" type="search" placeholder="Filter chapters…" aria-label="Filter chapters">
+      </div>
+
+      <nav class="sidebar-nav" id="sidebar-nav"></nav>
+
+      <div class="sidebar-footer">
+        <a href="../vela.html">← All Vela Docs</a>
+        <span class="ver-pill">v0.1.6</span>
+      </div>
+    </aside>
+
+    <div class="main-col">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button type="button" class="icon-btn" id="sidebar-toggle" aria-label="Toggle sidebar" title="Toggle sidebar (S)"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+          <div class="topbar-crumb"><strong>The Vela Programming Language</strong></div>
+        </div>
+
+        <div class="topbar-right">
+          <button type="button" class="search-trigger" data-open-search aria-label="Search the book">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            <span class="lbl">Search book…</span>
+            <kbd>/</kbd>
+          </button>
+
+          <div class="settings-wrap">
+            <button type="button" class="icon-btn" id="settings-toggle" aria-label="Reading settings" title="Theme & typography (T cycles theme)"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="3.5"/><path d="M12 3v2.5M12 18.5V21M4.2 7.5l2.2 1.3M17.6 15.2l2.2 1.3M4.2 16.5l2.2-1.3M17.6 8.8l2.2-1.3"/></svg></button>
+            <div class="settings-popover" id="settings-popover" role="dialog" aria-label="Reading preferences">
+              <div class="settings-group">
+                <span class="settings-label">Theme</span>
+                <div class="theme-grid">
+                  <button type="button" class="theme-swatch" data-set-theme="dawn"><span class="swatch-dot" style="background:#faf9f6"></span>Dawn</button>
+                  <button type="button" class="theme-swatch" data-set-theme="sail"><span class="swatch-dot" style="background:#0b1220"></span>Sail</button>
+                  <button type="button" class="theme-swatch" data-set-theme="parchment"><span class="swatch-dot" style="background:#f3ecdd"></span>Parchment</button>
+                  <button type="button" class="theme-swatch" data-set-theme="midnight"><span class="swatch-dot" style="background:#101114"></span>Midnight</button>
+                </div>
+              </div>
+              <div class="settings-group">
+                <span class="settings-label">Reading Font</span>
+                <div class="seg-row">
+                  <button type="button" class="seg-btn" data-set-font="sans">Sans</button>
+                  <button type="button" class="seg-btn" data-set-font="serif">Serif</button>
+                </div>
+              </div>
+              <div class="settings-group">
+                <span class="settings-label">Text Size</span>
+                <div class="seg-row tri">
+                  <button type="button" class="seg-btn" id="font-dec">A−</button>
+                  <span class="size-readout" id="size-readout">16.5px</span>
+                  <button type="button" class="seg-btn" id="font-inc">A+</button>
+                </div>
+              </div>
+              <div class="settings-group">
+                <span class="settings-label">Page Width</span>
+                <div class="seg-row">
+                  <button type="button" class="seg-btn" data-set-width="normal">Focused</button>
+                  <button type="button" class="seg-btn" data-set-width="wide">Wide</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <main class="content-grid no-outline">
+        <article class="article article-cover">
+<section class="cover-hero">
+  <div class="cover-eyebrow">Official Interactive Guide · Vela v0.1.6</div>
+  <h1 class="cover-title">The <span>Vela</span> Programming Language</h1>
+  <p class="cover-sub">
+    A complete, hands-on book for learning Vela from your first <code>show("Hello, Vela!")</code>
+    all the way to memory-safe regions, fearless concurrency, reactive events, HTTP/WebSocket APIs,
+    and native 2D desktop apps.
+  </p>
+  <div class="cover-actions">
+    <a class="btn-primary" href="ch01-getting-started.html">Start Reading →</a>
+    <a class="btn-secondary" id="continue-reading-btn" href="ch01-getting-started.html" hidden>Continue Reading →</a>
+    <a class="btn-secondary" href="appendix-c-coming-from-other-languages.html">Coming from Rust / Go / Python?</a>
+  </div>
+  <svg class="cover-sail-svg" viewBox="0 0 200 200" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+  <path d="M98 18v126"/>
+  <path d="M98 22c44 34 62 72 62 114H98" fill="currentColor" fill-opacity="0.22"/>
+  <path d="M98 46c-28 24-44 54-46 90h46" fill="currentColor" fill-opacity="0.1"/>
+  <path d="M26 146h148l-18 30H44l-18-30Z" fill="currentColor" fill-opacity="0.18"/>
+  <path d="M18 184c18 6 36-6 54 0s36-6 54 0 36-6 54 0"/>
+</svg>
+</section>
+
+<section class="cover-highlights">
+  <div class="stat-card">
+    <div class="stat-val">Zero GC</div>
+    <div class="stat-lbl">Region-based memory freed all at once at block exit</div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-val">Native C11</div>
+    <div class="stat-lbl">Small, fast binaries — ~70 KB web server at <code>-O2</code></div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-val">4 Tools</div>
+    <div class="stat-lbl">Channels, Commitments, Actors &amp; SafeBlocks built in</div>
+  </div>
+  <div class="stat-card">
+    <div class="stat-val">24 Chapters</div>
+    <div class="stat-lbl">21 guided lessons + 3 quick-reference appendices</div>
+  </div>
+</section>
+
+<section class="part-section">
+  <div class="part-heading"><span class="part-badge">Part I</span><h3>Getting Started</h3></div>
+  <div class="chapter-grid">
+    <a class="chapter-card" href="ch01-getting-started.html" data-href="ch01-getting-started.html"><span class="chapter-card-num"><span>Chapter 1</span><span class="chapter-card-done">✓ Done</span></span><span class="chapter-card-title">Welcome to Vela</span><span class="chapter-card-desc">Why Vela exists, its core philosophy, installing the compiler, and running Hello Vela.</span></a>
+    <a class="chapter-card" href="ch02-first-program.html" data-href="ch02-first-program.html"><span class="chapter-card-num"><span>Chapter 2</span><span class="chapter-card-done">✓ Done</span></span><span class="chapter-card-title">Building a First Program</span><span class="chapter-card-desc">Write an interactive CLI guessing game using input, loops, matching, and error handling.</span></a>
+  </div>
+</section>
+
+<section class="part-section">
+  <div class="part-heading"><span class="part-badge">Part II</span><h3>Language Foundations</h3></div>
+  <div class="chapter-grid">
+    <a class="chapter-card" href="ch03-variables-and-types.html" data-href="ch03-variables-and-types.html"><span class="chapter-card-num"><span>Chapter 3</span><span class="chapter-card-done">✓ Done</span></span><span class="chapter-card-title">Variables, Mutability & Types</span><span class="chapter-card-desc">Master fixed, flex, bind, hold, scalar types, text interpolation, macros, and operators.</span></a>
+    <a class="chapter-card" href="ch04-tasks-and-control-flow.html" data-href="ch04-tasks-and-control-flow.html"><span class="chapter-card-num"><span>Chapter 4</span><span class="chapter-card-done">✓ Done</span></span><span class="chapter-card-title">Tasks & Control Flow</span><span class="chapter-card-desc">Tasks, parameters, multiple returns, when, loop, each ranges, finally results, and assert.</span></a>
+    <a class="chapter-card" href="ch05-shapes-kinds-and-patterns.html" data-href="ch05-shapes-kinds-and-patterns.html"><span class="chapter-card-num"><span>Chapter 5</span><span class="chapter-card-done">✓ Done</span></span><span class="chapter-card-title">Shapes, Kinds & Matching</span><span class="chapter-card-desc">Model data with shapes, tagged kinds, methods, exhaustive match, tuples, and arrays.</span></a>
+    <a class="chapter-card" href="ch06-errors-and-maybe.html" data-href="ch06-errors-and-maybe.html"><span class="chapter-card-num"><span>Chapter 6</span><span class="chapter-card-done">✓ Done</span></span><span class="chapter-card-title">Maybe & Error Handling</span><span class="chapter-card-desc">Replace null and exceptions with maybe, T ~ E, Plan B blocks, ! propagation, and pipes.</span></a>
+  </div>
+</section>
+
+<section class="part-section">
+  <div class="part-heading"><span class="part-badge">Part III</span><h3>Memory & Abstraction</h3></div>
+  <div class="chapter-grid">
+    <a class="chapter-card" href="ch07-regions-and-memory.html" data-href="ch07-regions-and-memory.html"><span class="chapter-card-num"><span>Chapter 7</span><span class="chapter-card-done">✓ Done</span></span><span class="chapter-card-title">Understanding Regions</span><span class="chapter-card-desc">How regions prevent dangling pointers and leaks without a GC or borrow checker.</span></a>
+    <a class="chapter-card" href="ch08-collections-and-text.html" data-href="ch08-collections-and-text.html"><span class="chapter-card-num"><span>Chapter 8</span><span class="chapter-card-done">✓ Done</span></span><span class="chapter-card-title">Slices, Maps, Text & Iterators</span><span class="chapter-card-desc">Growable slices, insertion-ordered maps, UTF-8 text tools, and lazy iterator chains.</span></a>
+    <a class="chapter-card" href="ch09-generics-and-patterns.html" data-href="ch09-generics-and-patterns.html"><span class="chapter-card-num"><span>Chapter 9</span><span class="chapter-card-done">✓ Done</span></span><span class="chapter-card-title">Generics, Patterns & Lambdas</span><span class="chapter-card-desc">Type parameters, structural patterns, type groups, closures, and startup decorators.</span></a>
+    <a class="chapter-card" href="ch10-modules-and-testing.html" data-href="ch10-modules-and-testing.html"><span class="chapter-card-num"><span>Chapter 10</span><span class="chapter-card-done">✓ Done</span></span><span class="chapter-card-title">Modules & Testing</span><span class="chapter-card-desc">Split code cleanly across files with include and priv, and test with #test and vela test.</span></a>
+  </div>
+</section>
+
+<section class="part-section">
+  <div class="part-heading"><span class="part-badge">Part IV</span><h3>Concurrency & Reactivity</h3></div>
+  <div class="chapter-grid">
+    <a class="chapter-card" href="ch11-channels-and-ownership.html" data-href="ch11-channels-and-ownership.html"><span class="chapter-card-num"><span>Chapter 11</span><span class="chapter-card-done">✓ Done</span></span><span class="chapter-card-title">Channels, Ownership & Select</span><span class="chapter-card-desc">Pass values safely across threads with Chan[T], linear own moves, and select.</span></a>
+    <a class="chapter-card" href="ch12-commitments.html" data-href="ch12-commitments.html"><span class="chapter-card-num"><span>Chapter 12</span><span class="chapter-card-done">✓ Done</span></span><span class="chapter-card-title">Structured Concurrency</span><span class="chapter-card-desc">Run background work without function coloring using rush, Commitment[T], and pipes.</span></a>
+    <a class="chapter-card" href="ch13-actors.html" data-href="ch13-actors.html"><span class="chapter-card-num"><span>Chapter 13</span><span class="chapter-card-done">✓ Done</span></span><span class="chapter-card-title">Actors & Isolated State</span><span class="chapter-card-desc">Encapsulate mutable state inside FIFO mailbox actors running on an M:N worker pool.</span></a>
+    <a class="chapter-card" href="ch14-safeblocks.html" data-href="ch14-safeblocks.html"><span class="chapter-card-num"><span>Chapter 14</span><span class="chapter-card-done">✓ Done</span></span><span class="chapter-card-title">SafeBlocks & Shared State</span><span class="chapter-card-desc">Opt-in deadlock-free locking with Tier 1 &amp;{...} and Tier 2 striped locks.</span></a>
+    <a class="chapter-card" href="ch15-events.html" data-href="ch15-events.html"><span class="chapter-card-num"><span>Chapter 15</span><span class="chapter-card-done">✓ Done</span></span><span class="chapter-card-title">Reactive Events</span><span class="chapter-card-desc">React to field writes, reads, method hooks, and object lifecycles safely.</span></a>
+  </div>
+</section>
+
+<section class="part-section">
+  <div class="part-heading"><span class="part-badge">Part V</span><h3>Building Real Applications</h3></div>
+  <div class="chapter-grid">
+    <a class="chapter-card" href="ch16-cli-files-json.html" data-href="ch16-cli-files-json.html"><span class="chapter-card-num"><span>Chapter 16</span><span class="chapter-card-done">✓ Done</span></span><span class="chapter-card-title">CLI Tools, Files & JSON</span><span class="chapter-card-desc">Build practical tools with std/sys, std/files, std/time, std/random, std/json, and Int512.</span></a>
+    <a class="chapter-card" href="ch17-web-development.html" data-href="ch17-web-development.html"><span class="chapter-card-num"><span>Chapter 17</span><span class="chapter-card-done">✓ Done</span></span><span class="chapter-card-title">Web Development</span><span class="chapter-card-desc">HTTP/1.1 servers, routing, SSE streaming, WebSockets, JSON APIs, and parallel clients.</span></a>
+    <a class="chapter-card" href="ch18-gui-development.html" data-href="ch18-gui-development.html"><span class="chapter-card-num"><span>Chapter 18</span><span class="chapter-card-done">✓ Done</span></span><span class="chapter-card-title">GUI Development</span><span class="chapter-card-desc">Build responsive 2D desktop apps with widgets, per-frame regions, and headless tests.</span></a>
+  </div>
+</section>
+
+<section class="part-section">
+  <div class="part-heading"><span class="part-badge">Part VI</span><h3>Mastery & Tooling</h3></div>
+  <div class="chapter-grid">
+    <a class="chapter-card" href="ch19-writing-idiomatic-vela.html" data-href="ch19-writing-idiomatic-vela.html"><span class="chapter-card-num"><span>Chapter 19</span><span class="chapter-card-done">✓ Done</span></span><span class="chapter-card-title">Idiomatic, Fast Vela</span><span class="chapter-card-desc">Mental models, architecture patterns, and high-level performance characteristics.</span></a>
+    <a class="chapter-card" href="ch20-tooling-and-debugging.html" data-href="ch20-tooling-and-debugging.html"><span class="chapter-card-num"><span>Chapter 20</span><span class="chapter-card-done">✓ Done</span></span><span class="chapter-card-title">Tooling & Debugging</span><span class="chapter-card-desc">Master compiler flags, diagnostics, vela lsp, VS Code, and Vela Studio.</span></a>
+    <a class="chapter-card" href="ch21-whats-coming.html" data-href="ch21-whats-coming.html"><span class="chapter-card-num"><span>Chapter 21</span><span class="chapter-card-done">✓ Done</span></span><span class="chapter-card-title">What's Coming to Vela</span><span class="chapter-card-desc">Generational Pools and the essential tooling &amp; standard-library foundations coming soon.</span></a>
+  </div>
+</section>
+
+<section class="part-section">
+  <div class="part-heading"><span class="part-badge">Appendices</span><h3>Quick Reference</h3></div>
+  <div class="chapter-grid">
+    <a class="chapter-card" href="appendix-a-keywords-and-operators.html" data-href="appendix-a-keywords-and-operators.html"><span class="chapter-card-num"><span>Appendix A</span><span class="chapter-card-done">✓ Done</span></span><span class="chapter-card-title">Keywords & Operators</span><span class="chapter-card-desc">All 48 reserved words, declaration modifiers, operators, and escape sequences.</span></a>
+    <a class="chapter-card" href="appendix-b-stdlib-reference.html" data-href="appendix-b-stdlib-reference.html"><span class="chapter-card-num"><span>Appendix B</span><span class="chapter-card-done">✓ Done</span></span><span class="chapter-card-title">Standard Library Map</span><span class="chapter-card-desc">Overview of all 13 std/ modules and their main types and tasks.</span></a>
+    <a class="chapter-card" href="appendix-c-coming-from-other-languages.html" data-href="appendix-c-coming-from-other-languages.html"><span class="chapter-card-num"><span>Appendix C</span><span class="chapter-card-done">✓ Done</span></span><span class="chapter-card-title">Language Cheat Sheet</span><span class="chapter-card-desc">Side-by-side mental models for Rust, Go, Python, and C programmers.</span></a>
+  </div>
+</section>
+</article>
+        
+      </main>
+
+      <footer class="book-footer">
+        The Vela Programming Language · v0.1.6 ·
+        <a href="../vela.html">Language Reference</a> ·
+        <a href="../std.html">Stdlib Docs</a> ·
+        <a href="../ide.html">Vela Studio</a> ·
+        <a href="index.html">Book Cover</a>
+        <div style="margin-top:0.25rem;font-size:0.74rem;opacity:0.8">Shortcuts: <kbd>/</kbd> search · <kbd>←</kbd>/<kbd>→</kbd> prev/next · <kbd>T</kbd> theme · <kbd>S</kbd> sidebar</div>
+      </footer>
+    </div>
+  </div>
+
+  <div class="search-modal" id="search-modal" role="dialog" aria-modal="true" aria-label="Search the Vela Book">
+    <div class="search-dialog">
+      <div class="search-input-row">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input id="search-input" type="search" placeholder="Search chapters, syntax, regions, channels, web, gui…" autocomplete="off">
+        <button type="button" class="icon-btn" onclick="document.getElementById('search-modal').classList.remove('open')" aria-label="Close search">Esc</button>
+      </div>
+      <div class="search-results" id="search-results"></div>
+      <div class="search-foot">
+        <span><kbd>↑</kbd><kbd>↓</kbd> navigate · <kbd>Enter</kbd> open</span>
+        <span>Offline instant search</span>
+      </div>
+    </div>
+  </div>
+
+  <button type="button" class="back-to-top" id="back-to-top" aria-label="Back to top" title="Back to top">↑</button>
+
+  <script src="assets/toc.js"></script>
+  <script src="assets/search-index.js"></script>
+  <script src="assets/book.js"></script>
+</body>
+</html>

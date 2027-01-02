@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dawn" data-font="sans" data-width="normal">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Slices, Maps, Text &amp; Iterators — The Vela Book</title>
+  <meta name="description" content="Master [T]@r slices, [K: V]@r maps, std/txt string helpers, and std/collections lazy iterators &amp; sorting.">
+  <link rel="stylesheet" href="assets/book.css">
+  <script>
+    try {
+      var t = localStorage.getItem("vela-book-theme");
+      if (t) document.documentElement.dataset.theme = t;
+      var f = localStorage.getItem("vela-book-font");
+      if (f) document.documentElement.dataset.font = f;
+      var w = localStorage.getItem("vela-book-width");
+      if (w) document.documentElement.dataset.width = w;
+    } catch (e) {}
+  </script>
+</head>
+<body data-page="ch08-collections-and-text.html">
+  <div class="read-progress" id="read-progress" aria-hidden="true"></div>
+  <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+
+  <div class="book-shell">
+    <aside class="sidebar" aria-label="Table of contents">
+      <div class="sidebar-brand">
+        <a class="brand-link" href="index.html">
+          <span class="brand-mark"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v14"/><path d="M12 3c4 4 6 8 6 12H12"/><path d="M4 17h16l-2 4H6l-2-4Z"/></svg></span>
+          <span>The Vela Book</span>
+        </a>
+        <div class="progress-ring-wrap" title="Reading progress">
+          <svg class="progress-ring" viewBox="0 0 24 24" aria-hidden="true">
+            <circle class="progress-ring-track" cx="12" cy="12" r="9"/>
+            <circle class="progress-ring-fill" id="progress-ring-fill" cx="12" cy="12" r="9"/>
+          </svg>
+          <span id="progress-ring-text">0/24</span>
+        </div>
+      </div>
+
+      <div class="sidebar-filter">
+        <input id="sidebar-filter-input" type="search" placeholder="Filter chapters…" aria-label="Filter chapters">
+      </div>
+
+      <nav class="sidebar-nav" id="sidebar-nav"></nav>
+
+      <div class="sidebar-footer">
+        <a href="../vela.html">← All Vela Docs</a>
+        <span class="ver-pill">v0.1.6</span>
+      </div>
+    </aside>
+
+    <div class="main-col">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button type="button" class="icon-btn" id="sidebar-toggle" aria-label="Toggle sidebar" title="Toggle sidebar (S)"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+          <div class="topbar-crumb"><span class="crumb-book">The Vela Book</span><span>›</span><strong>Slices, Maps, Text &amp; Iterators</strong></div>
+        </div>
+
+        <div class="topbar-right">
+          <button type="button" class="search-trigger" data-open-search aria-label="Search the book">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            <span class="lbl">Search book…</span>
+            <kbd>/</kbd>
+          </button>
+
+          <div class="settings-wrap">
+            <button type="button" class="icon-btn" id="settings-toggle" aria-label="Reading settings" title="Theme & typography (T cycles theme)"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="3.5"/><path d="M12 3v2.5M12 18.5V21M4.2 7.5l2.2 1.3M17.6 15.2l2.2 1.3M4.2 16.5l2.2-1.3M17.6 8.8l2.2-1.3"/></svg></button>
+            <div class="settings-popover" id="settings-popover" role="dialog" aria-label="Reading preferences">
+              <div class="settings-group">
+                <span class="settings-label">Theme</span>
+                <div class="theme-grid">
+                  <button type="button" class="theme-swatch" data-set-theme="dawn"><span class="swatch-dot" style="background:#faf9f6"></span>Dawn</button>
+                  <button type="button" class="theme-swatch" data-set-theme="sail"><span class="swatch-dot" style="background:#0b1220"></span>Sail</button>
+                  <button type="button" class="theme-swatch" data-set-theme="parchment"><span class="swatch-dot" style="background:#f3ecdd"></span>Parchment</button>
+                  <button type="button" class="theme-swatch" data-set-theme="midnight"><span class="swatch-dot" style="background:#101114"></span>Midnight</button>
+                </div>
+              </div>
+              <div class="settings-group">
+                <span class="settings-label">Reading Font</span>
+                <div class="seg-row">
+                  <button type="button" class="seg-btn" data-set-font="sans">Sans</button>
+                  <button type="button" class="seg-btn" data-set-font="serif">Serif</button>
+                </div>
+              </div>
+              <div class="settings-group">
+                <span class="settings-label">Text Size</span>
+                <div class="seg-row tri">
+                  <button type="button" class="seg-btn" id="font-dec">A−</button>
+                  <span class="size-readout" id="size-readout">16.5px</span>
+                  <button type="button" class="seg-btn" id="font-inc">A+</button>
+                </div>
+              </div>
+              <div class="settings-group">
+                <span class="settings-label">Page Width</span>
+                <div class="seg-row">
+                  <button type="button" class="seg-btn" data-set-width="normal">Focused</button>
+                  <button type="button" class="seg-btn" data-set-width="wide">Wide</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <main class="content-grid">
+        <article class="article"><div class="chapter-eyebrow"><span>Part III · Memory &amp; Abstraction</span><span class="chapter-meta" id="reading-time"></span></div><h1>8 · Slices, Maps, Text &amp; Iterators</h1><p class="lead">Work fluently with growable slices, insertion-ordered hash maps, UTF-8 text utilities, and zero-allocation lazy iterators.</p>
+<h2 id="growable-slices-t-r">Growable Slices: [T]@r</h2>
+<p>
+  Unlike fixed arrays <code>[T#n]</code>, a slice <code>[T]@r</code> lives in a region and can grow
+  or shrink dynamically. Create one with <code>new [T]() at r</code>, with <code>:=</code> inside a
+  default region, or with <code>[1, 2, 3, ...] at r</code>:
+</p>
+
+<div class="code-card" data-verify="run" data-file="slices_demo.vela" data-expected="removed=b last=d len=2
+first=a second=c"><div class="code-header"><span class="code-title"><span class="code-dot" aria-hidden="true"></span>slices_demo.vela</span><div class="code-actions"><span class="code-badge-verified" title="Compiled and tested with vela 0.1.6">✓ Verified</span><span class="code-lang">vela</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div></div><pre><code data-lang="vela">task main()
+    region r default
+    flex queue := ["b", "d"]
+    queue.add(0, "a")       ; insert at index 0 -&gt; a, b, d
+    queue.add(2, "c")       ; insert at index 2 -&gt; a, b, c, d
+    fixed removed = queue.del(1)  ; remove "b"
+    fixed last = queue.del()      ; remove "d"
+    show("removed=", removed, " last=", last, " len=", queue.len)
+    show("first=", queue[0], " second=", queue[1])
+fi</code></pre><details class="code-output"><summary>Expected output</summary><pre><code>removed=b last=d len=2
+first=a second=c</code></pre></details></div>
+
+<p>You can also initialize <code>n</code> copies of a value at runtime with <code>new [int]([0#count]) at r</code> and take sub-slices using ranges like <code>xs[1..4]</code>.</p>
+
+<h2 id="maps-k-v-r">Maps: [K: V]@r</h2>
+<p>
+  Maps store key–value pairs in a region and preserve <strong>insertion order</strong> when you iterate
+  over them. For text keys, <code>[:V]</code> is a crisp shorthand for <code>[text: V]</code>.
+</p>
+<ul>
+  <li><code>m[k] = v</code> inserts or updates a key.</li>
+  <li><code>m[#k]</code> returns a <code>maybe V</code> (safe lookup with no crash on missing keys!).</li>
+  <li><code>m.has(k)</code>, <code>m.del(k)</code>, <code>m.keys at r</code>, and <code>m.len</code> cover everyday tasks.</li>
+</ul>
+
+<div class="code-card" data-verify="run" data-file="maps_demo.vela" data-expected="apple: 1.25
+pear: 0.9
+plum: 1.5
+has pear? true mango=0
+after del len=2"><div class="code-header"><span class="code-title"><span class="code-dot" aria-hidden="true"></span>maps_demo.vela</span><div class="code-actions"><span class="code-badge-verified" title="Compiled and tested with vela 0.1.6">✓ Verified</span><span class="code-lang">vela</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div></div><pre><code data-lang="vela">task main()
+    region r default
+    flex prices := ["apple": 1.25, "pear": 0.90]
+    prices["plum"] = 1.50
+
+    each fruit, price in prices
+        show(fruit, ": ", price)
+    fi
+
+    fixed mango = prices[#"mango"] { 0.0 }
+    show("has pear? ", prices.has("pear"), " mango=", mango)
+    prices.del("pear")
+    show("after del len=", prices.len)
+fi</code></pre><details class="code-output"><summary>Expected output</summary><pre><code>apple: 1.25
+pear: 0.9
+plum: 1.5
+has pear? true mango=0
+after del len=2</code></pre></details></div>
+
+<aside class="callout callout-tip"><div class="callout-title"><span aria-hidden="true">✦</span> Always prefer m[#k] for untrusted keys</div><p>Reading <code>m[k]</code> assumes the key exists (and traps if missing). Reading <code>m[#k] { default }</code> returns a <code>maybe V</code> so missing keys are handled gracefully at compile time.</p></aside>
+
+<h2 id="text-manipulation-with-std-txt">Text Manipulation With std/txt</h2>
+<p>
+  Strings have built-in <code>.len</code>, slicing <code>s[a..b]</code>, byte indexing <code>s[i]</code>,
+  concatenation <code>a + b at r</code>, and <code>==</code>/<code>&lt;</code> comparison. For higher-level
+  UTF-8 helpers, include <code>std/txt</code>:
+</p>
+
+<div class="code-card" data-verify="run" data-file="txt_demo.vela" data-expected="joined: vela | regions | actors
+upper: SAIL
+replace: vela fast
+starts with vela? true"><div class="code-header"><span class="code-title"><span class="code-dot" aria-hidden="true"></span>txt_demo.vela</span><div class="code-actions"><span class="code-badge-verified" title="Compiled and tested with vela 0.1.6">✓ Verified</span><span class="code-lang">vela</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div></div><pre><code data-lang="vela">include std/txt { trim, split, join, replace, to_upper, starts_with }
+
+task main()
+    region r default
+    fixed clean = trim("  vela,regions,actors  ")
+    fixed parts = split(clean, ",", r)
+    fixed joined = join(parts, " | ", r)
+    show("joined: ", joined)
+    show("upper: ", to_upper("sail", r))
+    show("replace: ", replace("go fast", "go", "vela", r))
+    show("starts with vela? ", starts_with(clean, "vela"))
+fi</code></pre><details class="code-output"><summary>Expected output</summary><pre><code>joined: vela | regions | actors
+upper: SAIL
+replace: vela fast
+starts with vela? true</code></pre></details></div>
+
+<h2 id="lazy-iterators-algorithms-std-collections">Lazy Iterators &amp; Algorithms (std/collections)</h2>
+<p>
+  <code>std/collections</code> provides functional helpers (<code>map</code>, <code>filter</code>,
+  <code>fold</code>, <code>take</code>, <code>skip</code>, <code>enumerate</code>, <code>zip</code>,
+  <code>find</code>, <code>all</code>, <code>any</code>) plus sorting and searching
+  (<code>sort</code>, <code>sort_by</code>, <code>reverse</code>, <code>binary_search</code>,
+  <code>contains</code>, <code>index_of</code>). Chaining <code>.filter(...)</code> and
+  <code>.map(...)</code> is <strong>lazy</strong> — it gathers zero intermediate slices!
+</p>
+
+<div class="code-card" data-verify="run" data-file="collections_demo.vela" data-expected="wet=2 total=8
+sorted: [3, 7, 19, 25, 42]
+has 19? true"><div class="code-header"><span class="code-title"><span class="code-dot" aria-hidden="true"></span>collections_demo.vela</span><div class="code-actions"><span class="code-badge-verified" title="Compiled and tested with vela 0.1.6">✓ Verified</span><span class="code-lang">vela</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div></div><pre><code data-lang="vela">include std/collections
+
+shape Reading
+    day: int
+    rain: float
+fi
+
+task main()
+    region r default
+    flex log: [Reading]@r = new [Reading]() at r
+    log.add(Reading { day: 1, rain: 2.5 })
+    log.add(Reading { day: 2, rain: 0.0 })
+    log.add(Reading { day: 3, rain: 4.5 })
+    log.add(Reading { day: 4, rain: 1.0 })
+
+    fixed wet_days = log.filter(x -&gt; x.rain &gt; 1.0).fold(0, (n, _) -&gt; n + 1)
+    fixed total = log.map(x -&gt; x.rain).fold(0.0, (s, x) -&gt; s + x)
+    show("wet=", wet_days, " total=", total)
+
+    flex scores := [42, 7, 19, 3, 25]
+    collections.sort(scores)
+    show("sorted: ", scores)
+    show("has 19? ", collections.contains(scores, 19))
+fi</code></pre><details class="code-output"><summary>Expected output</summary><pre><code>wet=2 total=8
+sorted: [3, 7, 19, 25, 42]
+has 19? true</code></pre></details></div>
+
+<div class="checkpoint"><div class="checkpoint-head">Checkpoint</div><p>What does <code>prices[#"mango"]</code> return compared to <code>prices["mango"]</code>?</p><details><summary>Reveal answer</summary><div class="checkpoint-answer"><code>prices[#"mango"]</code> returns a <code>maybe float</code> (<code>none</code> when absent), letting you supply a Plan B fallback safely instead of trapping.</div></details></div>
+<div class="chapter-complete-bar"><span>Finished reading this chapter? Track your progress locally.</span><button type="button" id="mark-complete-btn" class="complete-btn">Mark chapter complete</button></div><nav class="chapter-pager" aria-label="Chapter navigation"><a class="pager-card prev" href="ch07-regions-and-memory.html"><span class="pager-dir">← Previous</span><span class="pager-title">7. Understanding Regions &amp; Memory Safety</span></a><a class="pager-card next" href="ch09-generics-and-patterns.html"><span class="pager-dir">Next →</span><span class="pager-title">9. Generics, Patterns, Lambdas &amp; Decorators</span></a></nav></article>
+        <aside class="outline" aria-label="On this page"><div class="outline-title">On this page</div><ul id="outline-list"></ul></aside>
+      </main>
+
+      <footer class="book-footer">
+        The Vela Programming Language · v0.1.6 ·
+        <a href="../vela.html">Language Reference</a> ·
+        <a href="../std.html">Stdlib Docs</a> ·
+        <a href="../ide.html">Vela Studio</a> ·
+        <a href="index.html">Book Cover</a>
+        <div style="margin-top:0.25rem;font-size:0.74rem;opacity:0.8">Shortcuts: <kbd>/</kbd> search · <kbd>←</kbd>/<kbd>→</kbd> prev/next · <kbd>T</kbd> theme · <kbd>S</kbd> sidebar</div>
+      </footer>
+    </div>
+  </div>
+
+  <div class="search-modal" id="search-modal" role="dialog" aria-modal="true" aria-label="Search the Vela Book">
+    <div class="search-dialog">
+      <div class="search-input-row">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input id="search-input" type="search" placeholder="Search chapters, syntax, regions, channels, web, gui…" autocomplete="off">
+        <button type="button" class="icon-btn" onclick="document.getElementById('search-modal').classList.remove('open')" aria-label="Close search">Esc</button>
+      </div>
+      <div class="search-results" id="search-results"></div>
+      <div class="search-foot">
+        <span><kbd>↑</kbd><kbd>↓</kbd> navigate · <kbd>Enter</kbd> open</span>
+        <span>Offline instant search</span>
+      </div>
+    </div>
+  </div>
+
+  <button type="button" class="back-to-top" id="back-to-top" aria-label="Back to top" title="Back to top">↑</button>
+
+  <script src="assets/toc.js"></script>
+  <script src="assets/search-index.js"></script>
+  <script src="assets/book.js"></script>
+</body>
+</html>

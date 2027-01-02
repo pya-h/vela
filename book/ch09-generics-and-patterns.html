@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dawn" data-font="sans" data-width="normal">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Generics, Patterns, Lambdas &amp; Decorators — The Vela Book</title>
+  <meta name="description" content="Generic tasks and shapes, builtin bounds, pattern interfaces, type groups P..., capturing lambdas, and $decorators.">
+  <link rel="stylesheet" href="assets/book.css">
+  <script>
+    try {
+      var t = localStorage.getItem("vela-book-theme");
+      if (t) document.documentElement.dataset.theme = t;
+      var f = localStorage.getItem("vela-book-font");
+      if (f) document.documentElement.dataset.font = f;
+      var w = localStorage.getItem("vela-book-width");
+      if (w) document.documentElement.dataset.width = w;
+    } catch (e) {}
+  </script>
+</head>
+<body data-page="ch09-generics-and-patterns.html">
+  <div class="read-progress" id="read-progress" aria-hidden="true"></div>
+  <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+
+  <div class="book-shell">
+    <aside class="sidebar" aria-label="Table of contents">
+      <div class="sidebar-brand">
+        <a class="brand-link" href="index.html">
+          <span class="brand-mark"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v14"/><path d="M12 3c4 4 6 8 6 12H12"/><path d="M4 17h16l-2 4H6l-2-4Z"/></svg></span>
+          <span>The Vela Book</span>
+        </a>
+        <div class="progress-ring-wrap" title="Reading progress">
+          <svg class="progress-ring" viewBox="0 0 24 24" aria-hidden="true">
+            <circle class="progress-ring-track" cx="12" cy="12" r="9"/>
+            <circle class="progress-ring-fill" id="progress-ring-fill" cx="12" cy="12" r="9"/>
+          </svg>
+          <span id="progress-ring-text">0/24</span>
+        </div>
+      </div>
+
+      <div class="sidebar-filter">
+        <input id="sidebar-filter-input" type="search" placeholder="Filter chapters…" aria-label="Filter chapters">
+      </div>
+
+      <nav class="sidebar-nav" id="sidebar-nav"></nav>
+
+      <div class="sidebar-footer">
+        <a href="../vela.html">← All Vela Docs</a>
+        <span class="ver-pill">v0.1.6</span>
+      </div>
+    </aside>
+
+    <div class="main-col">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button type="button" class="icon-btn" id="sidebar-toggle" aria-label="Toggle sidebar" title="Toggle sidebar (S)"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+          <div class="topbar-crumb"><span class="crumb-book">The Vela Book</span><span>›</span><strong>Generics, Patterns, Lambdas &amp; Decorators</strong></div>
+        </div>
+
+        <div class="topbar-right">
+          <button type="button" class="search-trigger" data-open-search aria-label="Search the book">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            <span class="lbl">Search book…</span>
+            <kbd>/</kbd>
+          </button>
+
+          <div class="settings-wrap">
+            <button type="button" class="icon-btn" id="settings-toggle" aria-label="Reading settings" title="Theme & typography (T cycles theme)"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="3.5"/><path d="M12 3v2.5M12 18.5V21M4.2 7.5l2.2 1.3M17.6 15.2l2.2 1.3M4.2 16.5l2.2-1.3M17.6 8.8l2.2-1.3"/></svg></button>
+            <div class="settings-popover" id="settings-popover" role="dialog" aria-label="Reading preferences">
+              <div class="settings-group">
+                <span class="settings-label">Theme</span>
+                <div class="theme-grid">
+                  <button type="button" class="theme-swatch" data-set-theme="dawn"><span class="swatch-dot" style="background:#faf9f6"></span>Dawn</button>
+                  <button type="button" class="theme-swatch" data-set-theme="sail"><span class="swatch-dot" style="background:#0b1220"></span>Sail</button>
+                  <button type="button" class="theme-swatch" data-set-theme="parchment"><span class="swatch-dot" style="background:#f3ecdd"></span>Parchment</button>
+                  <button type="button" class="theme-swatch" data-set-theme="midnight"><span class="swatch-dot" style="background:#101114"></span>Midnight</button>
+                </div>
+              </div>
+              <div class="settings-group">
+                <span class="settings-label">Reading Font</span>
+                <div class="seg-row">
+                  <button type="button" class="seg-btn" data-set-font="sans">Sans</button>
+                  <button type="button" class="seg-btn" data-set-font="serif">Serif</button>
+                </div>
+              </div>
+              <div class="settings-group">
+                <span class="settings-label">Text Size</span>
+                <div class="seg-row tri">
+                  <button type="button" class="seg-btn" id="font-dec">A−</button>
+                  <span class="size-readout" id="size-readout">16.5px</span>
+                  <button type="button" class="seg-btn" id="font-inc">A+</button>
+                </div>
+              </div>
+              <div class="settings-group">
+                <span class="settings-label">Page Width</span>
+                <div class="seg-row">
+                  <button type="button" class="seg-btn" data-set-width="normal">Focused</button>
+                  <button type="button" class="seg-btn" data-set-width="wide">Wide</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <main class="content-grid">
+        <article class="article"><div class="chapter-eyebrow"><span>Part III · Memory &amp; Abstraction</span><span class="chapter-meta" id="reading-time"></span></div><h1>9 · Generics, Patterns, Lambdas &amp; Decorators</h1><p class="lead">Write reusable abstractions with type parameters, structural patterns, variadic type groups, closures, and startup decorators.</p>
+<h2 id="generic-tasks-shapes">Generic Tasks &amp; Shapes</h2>
+<p>
+  Put type parameters inside angle brackets <code>&lt;T&gt;</code>. When the body needs to compare,
+  print, or tuple-pack values of <code>T</code>, declare a built-in constraint right after a colon:
+</p>
+
+<div class="table-wrap"><table><thead><tr><th>Constraint</th><th>Allows inside generic body</th></tr></thead><tbody><tr><td><code>ordered</code></td><td>Comparisons <code>&lt;</code>, <code>&lt;=</code>, <code>&gt;</code>, <code>&gt;=</code></td></tr><tr><td><code>same</code></td><td>Equality <code>==</code> and <code>!=</code></td></tr><tr><td><code>similar</code></td><td>Item-by-item similarity <code>~=</code> and <code>&lt;&gt;</code></td></tr><tr><td><code>shown</code></td><td>Printing with <code>show</code> and string formatting</td></tr><tr><td><code>frozen</code></td><td>Safe to store inside immutable tuples</td></tr></tbody></table></div>
+
+<div class="code-card" data-verify="run" data-file="generics_demo.vela" data-expected="top score = 94
+rank: 1"><div class="code-header"><span class="code-title"><span class="code-dot" aria-hidden="true"></span>generics_demo.vela</span><div class="code-actions"><span class="code-badge-verified" title="Compiled and tested with vela 0.1.6">✓ Verified</span><span class="code-lang">vela</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div></div><pre><code data-lang="vela">task largest&lt;T: ordered&gt;(xs: [T]@r) -&gt; maybe T
+    flex top: maybe T = none
+    each v in xs
+        when top is {best}
+            when v &gt; best
+                top = v
+            fi
+        else
+            top = v
+        fi
+    fi
+    &lt;- top
+fi
+
+shape Labelled&lt;T: shown&gt;
+    label: text
+    value: T
+fi
+
+task main()
+    region r default
+    fixed scores := [78, 94, 85]
+    show("top score = ", largest(scores) { 0 })
+    fixed item = Labelled { label: "rank", value: 1 }
+    show(item.label, ": ", item.value)
+fi</code></pre><details class="code-output"><summary>Expected output</summary><pre><code>top score = 94
+rank: 1</code></pre></details></div>
+
+<h2 id="patterns-shared-behavior-across-shapes">Patterns (Shared Behavior Across Shapes)</h2>
+<p>
+  A <code>pattern</code> is Vela's clean alternative to traits or interfaces: it specifies required
+  fields and method signatures — and can even supply <strong>default method implementations</strong>!
+  Shapes adopt a pattern using <code>::</code>:
+</p>
+
+<div class="code-card" data-verify="run" data-file="patterns_demo.vela" data-expected="book=770 lamp=2880"><div class="code-header"><span class="code-title"><span class="code-dot" aria-hidden="true"></span>patterns_demo.vela</span><div class="code-actions"><span class="code-badge-verified" title="Compiled and tested with vela 0.1.6">✓ Verified</span><span class="code-lang">vela</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div></div><pre><code data-lang="vela">pattern Priced
+    name: text
+    cents() -&gt; int
+
+    with_tax(percent: int) -&gt; int
+        &lt;- .cents() + .cents() * percent / 100
+    fi
+fi
+
+shape Book::Priced
+    name: text
+    pages: int
+
+    cents() -&gt; int
+        &lt;- 500 + .pages
+    fi
+fi
+
+shape Lamp::Priced
+    name: text
+    watts: int
+
+    cents() -&gt; int
+        &lt;- 2000 + .watts * 10
+    fi
+
+    with_tax(percent: int) -&gt; int
+        &lt;- .cents() + .cents() * percent * 2 / 100
+    fi
+fi
+
+task bill&lt;T: Priced&gt;(item: T, tax: int) -&gt; int
+    &lt;- item.with_tax(tax)
+fi
+
+task main()
+    fixed b = Book { name: "Atlas", pages: 200 }
+    fixed l = Lamp { name: "Desk", watts: 40 }
+    show("book=", bill(b, 10), " lamp=", bill(l, 10))
+fi</code></pre><details class="code-output"><summary>Expected output</summary><pre><code>book=770 lamp=2880</code></pre></details></div>
+
+<h2 id="tasks-as-values-lambdas">Tasks as Values &amp; Lambdas</h2>
+<p>
+  Functions are first-class values with type <code>(Arg1, Arg2) -&gt; Ret</code>. One-line lambdas
+  use <code>-&gt;</code> without boilerplate. When a lambda needs to <strong>capture</strong> variables
+  from the surrounding scope, mark its storage region explicitly with <code>[@r]</code> (or
+  <code>[flex @r]</code> when it mutates its captured copy):
+</p>
+
+<div class="code-card" data-verify="run" data-file="lambdas_demo.vela" data-expected="double 6 = 12
+11 12 13"><div class="code-header"><span class="code-title"><span class="code-dot" aria-hidden="true"></span>lambdas_demo.vela</span><div class="code-actions"><span class="code-badge-verified" title="Compiled and tested with vela 0.1.6">✓ Verified</span><span class="code-lang">vela</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div></div><pre><code data-lang="vela">task apply(x: int, f: (int) -&gt; int) -&gt; int
+    &lt;- f(x)
+fi
+
+task make_counter(r: region, start: int) -&gt; [flex @r]() -&gt; int
+    flex n = start
+    &lt;- [flex @r]() -&gt; int
+        n = n + 1
+        &lt;- n
+    fi
+fi
+
+task main()
+    region r default
+    show("double 6 = ", apply(6, x -&gt; x * 2))
+
+    flex next = make_counter(r, 10)
+    show(next(), " ", next(), " ", next())
+fi</code></pre><details class="code-output"><summary>Expected output</summary><pre><code>double 6 = 12
+11 12 13</code></pre></details></div>
+
+<h2 id="variadic-type-groups-p">Variadic Type Groups (P...)</h2>
+<p>
+  When writing wrappers or middleware, <code>P...</code> stands for any number and mix of parameter
+  types. Forward them cleanly with <code>args...</code>:
+</p>
+
+<div class="code-card" data-verify="run" data-file="type_groups.vela" data-expected="add(3,4) =&gt; 7"><div class="code-header"><span class="code-title"><span class="code-dot" aria-hidden="true"></span>type_groups.vela</span><div class="code-actions"><span class="code-badge-verified" title="Compiled and tested with vela 0.1.6">✓ Verified</span><span class="code-lang">vela</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div></div><pre><code data-lang="vela">task traced&lt;P..., R: shown&gt;(f: (P...) -&gt; R, label: text, args: P...) -&gt; R
+    fixed res = f(args...)
+    show(label, " =&gt; ", res)
+    &lt;- res
+fi
+
+task add(a: int, b: int) -&gt; int
+    &lt;- a + b
+fi
+
+task main()
+    traced(add, "add(3,4)", 3, 4)
+fi</code></pre><details class="code-output"><summary>Expected output</summary><pre><code>add(3,4) =&gt; 7</code></pre></details></div>
+
+<h2 id="startup-decorators-decorator">Startup Decorators ($decorator)</h2>
+<p>
+  Placing <code>$name</code> or <code>$name(args)</code> above a task runs that decorator task
+  <strong>once at startup before <code>main()</code></strong>, passing the decorated task as its
+  first argument. This powers Vela's declarative web routes (<code>$get("/notes")</code>) and
+  registration registries!
+</p>
+
+<div class="code-card" data-verify="run" data-file="decorators.vela" data-expected="registered: health -&gt; ok
+total registered = 1"><div class="code-header"><span class="code-title"><span class="code-dot" aria-hidden="true"></span>decorators.vela</span><div class="code-actions"><span class="code-badge-verified" title="Compiled and tested with vela 0.1.6">✓ Verified</span><span class="code-lang">vela</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div></div><pre><code data-lang="vela">shape Registry
+    shared flex count: int = 0
+fi
+
+task register(handler: () -&gt; text, name: text)
+    Registry.count++
+    show("registered: ", name, " -&gt; ", handler())
+fi
+
+$register("health")
+task health() -&gt; text
+    &lt;- "ok"
+fi
+
+task main()
+    show("total registered = ", Registry.count)
+fi</code></pre><details class="code-output"><summary>Expected output</summary><pre><code>registered: health -&gt; ok
+total registered = 1</code></pre></details></div>
+
+<div class="checkpoint"><div class="checkpoint-head">Checkpoint</div><p>Why does a capturing lambda write <code>[@r]</code> or <code>[flex @r]</code> in Vela?</p><details><summary>Reveal answer</summary><div class="checkpoint-answer">Because captured variables are copied into region <code>r</code> so the closure stays memory-safe and can never dangle after the outer stack frame returns.</div></details></div>
+<div class="chapter-complete-bar"><span>Finished reading this chapter? Track your progress locally.</span><button type="button" id="mark-complete-btn" class="complete-btn">Mark chapter complete</button></div><nav class="chapter-pager" aria-label="Chapter navigation"><a class="pager-card prev" href="ch08-collections-and-text.html"><span class="pager-dir">← Previous</span><span class="pager-title">8. Slices, Maps, Text &amp; Iterators</span></a><a class="pager-card next" href="ch10-modules-and-testing.html"><span class="pager-dir">Next →</span><span class="pager-title">10. Modules, Organization &amp; Testing</span></a></nav></article>
+        <aside class="outline" aria-label="On this page"><div class="outline-title">On this page</div><ul id="outline-list"></ul></aside>
+      </main>
+
+      <footer class="book-footer">
+        The Vela Programming Language · v0.1.6 ·
+        <a href="../vela.html">Language Reference</a> ·
+        <a href="../std.html">Stdlib Docs</a> ·
+        <a href="../ide.html">Vela Studio</a> ·
+        <a href="index.html">Book Cover</a>
+        <div style="margin-top:0.25rem;font-size:0.74rem;opacity:0.8">Shortcuts: <kbd>/</kbd> search · <kbd>←</kbd>/<kbd>→</kbd> prev/next · <kbd>T</kbd> theme · <kbd>S</kbd> sidebar</div>
+      </footer>
+    </div>
+  </div>
+
+  <div class="search-modal" id="search-modal" role="dialog" aria-modal="true" aria-label="Search the Vela Book">
+    <div class="search-dialog">
+      <div class="search-input-row">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input id="search-input" type="search" placeholder="Search chapters, syntax, regions, channels, web, gui…" autocomplete="off">
+        <button type="button" class="icon-btn" onclick="document.getElementById('search-modal').classList.remove('open')" aria-label="Close search">Esc</button>
+      </div>
+      <div class="search-results" id="search-results"></div>
+      <div class="search-foot">
+        <span><kbd>↑</kbd><kbd>↓</kbd> navigate · <kbd>Enter</kbd> open</span>
+        <span>Offline instant search</span>
+      </div>
+    </div>
+  </div>
+
+  <button type="button" class="back-to-top" id="back-to-top" aria-label="Back to top" title="Back to top">↑</button>
+
+  <script src="assets/toc.js"></script>
+  <script src="assets/search-index.js"></script>
+  <script src="assets/book.js"></script>
+</body>
+</html>

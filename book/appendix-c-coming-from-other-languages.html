@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dawn" data-font="sans" data-width="normal">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Coming from Rust, Go, Python &amp; C — The Vela Book</title>
+  <meta name="description" content="Side-by-side mental-model cheat sheet for Rust, Go, Python, and C developers.">
+  <link rel="stylesheet" href="assets/book.css">
+  <script>
+    try {
+      var t = localStorage.getItem("vela-book-theme");
+      if (t) document.documentElement.dataset.theme = t;
+      var f = localStorage.getItem("vela-book-font");
+      if (f) document.documentElement.dataset.font = f;
+      var w = localStorage.getItem("vela-book-width");
+      if (w) document.documentElement.dataset.width = w;
+    } catch (e) {}
+  </script>
+</head>
+<body data-page="appendix-c-coming-from-other-languages.html">
+  <div class="read-progress" id="read-progress" aria-hidden="true"></div>
+  <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+
+  <div class="book-shell">
+    <aside class="sidebar" aria-label="Table of contents">
+      <div class="sidebar-brand">
+        <a class="brand-link" href="index.html">
+          <span class="brand-mark"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v14"/><path d="M12 3c4 4 6 8 6 12H12"/><path d="M4 17h16l-2 4H6l-2-4Z"/></svg></span>
+          <span>The Vela Book</span>
+        </a>
+        <div class="progress-ring-wrap" title="Reading progress">
+          <svg class="progress-ring" viewBox="0 0 24 24" aria-hidden="true">
+            <circle class="progress-ring-track" cx="12" cy="12" r="9"/>
+            <circle class="progress-ring-fill" id="progress-ring-fill" cx="12" cy="12" r="9"/>
+          </svg>
+          <span id="progress-ring-text">0/24</span>
+        </div>
+      </div>
+
+      <div class="sidebar-filter">
+        <input id="sidebar-filter-input" type="search" placeholder="Filter chapters…" aria-label="Filter chapters">
+      </div>
+
+      <nav class="sidebar-nav" id="sidebar-nav"></nav>
+
+      <div class="sidebar-footer">
+        <a href="../vela.html">← All Vela Docs</a>
+        <span class="ver-pill">v0.1.6</span>
+      </div>
+    </aside>
+
+    <div class="main-col">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button type="button" class="icon-btn" id="sidebar-toggle" aria-label="Toggle sidebar" title="Toggle sidebar (S)"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+          <div class="topbar-crumb"><span class="crumb-book">The Vela Book</span><span>›</span><strong>Coming from Rust, Go, Python &amp; C</strong></div>
+        </div>
+
+        <div class="topbar-right">
+          <button type="button" class="search-trigger" data-open-search aria-label="Search the book">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            <span class="lbl">Search book…</span>
+            <kbd>/</kbd>
+          </button>
+
+          <div class="settings-wrap">
+            <button type="button" class="icon-btn" id="settings-toggle" aria-label="Reading settings" title="Theme & typography (T cycles theme)"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="3.5"/><path d="M12 3v2.5M12 18.5V21M4.2 7.5l2.2 1.3M17.6 15.2l2.2 1.3M4.2 16.5l2.2-1.3M17.6 8.8l2.2-1.3"/></svg></button>
+            <div class="settings-popover" id="settings-popover" role="dialog" aria-label="Reading preferences">
+              <div class="settings-group">
+                <span class="settings-label">Theme</span>
+                <div class="theme-grid">
+                  <button type="button" class="theme-swatch" data-set-theme="dawn"><span class="swatch-dot" style="background:#faf9f6"></span>Dawn</button>
+                  <button type="button" class="theme-swatch" data-set-theme="sail"><span class="swatch-dot" style="background:#0b1220"></span>Sail</button>
+                  <button type="button" class="theme-swatch" data-set-theme="parchment"><span class="swatch-dot" style="background:#f3ecdd"></span>Parchment</button>
+                  <button type="button" class="theme-swatch" data-set-theme="midnight"><span class="swatch-dot" style="background:#101114"></span>Midnight</button>
+                </div>
+              </div>
+              <div class="settings-group">
+                <span class="settings-label">Reading Font</span>
+                <div class="seg-row">
+                  <button type="button" class="seg-btn" data-set-font="sans">Sans</button>
+                  <button type="button" class="seg-btn" data-set-font="serif">Serif</button>
+                </div>
+              </div>
+              <div class="settings-group">
+                <span class="settings-label">Text Size</span>
+                <div class="seg-row tri">
+                  <button type="button" class="seg-btn" id="font-dec">A−</button>
+                  <span class="size-readout" id="size-readout">16.5px</span>
+                  <button type="button" class="seg-btn" id="font-inc">A+</button>
+                </div>
+              </div>
+              <div class="settings-group">
+                <span class="settings-label">Page Width</span>
+                <div class="seg-row">
+                  <button type="button" class="seg-btn" data-set-width="normal">Focused</button>
+                  <button type="button" class="seg-btn" data-set-width="wide">Wide</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <main class="content-grid">
+        <article class="article"><div class="chapter-eyebrow"><span>Appendices</span><span class="chapter-meta" id="reading-time"></span></div><h1>C · Coming from Rust, Go, Python &amp; C</h1><p class="lead">Translate your existing programming instincts into idiomatic Vela in five minutes.</p>
+<h2 id="quick-translation-table">Quick Translation Table</h2>
+<div class="table-wrap"><table><thead><tr><th>Concept</th><th>Rust</th><th>Go</th><th>Python</th><th>Vela</th></tr></thead><tbody><tr><td>Immutable binding</td><td><code>let x = 1;</code></td><td><code>const</code> / convention</td><td>convention</td><td><code>fixed x = 1</code></td></tr><tr><td>Mutable binding</td><td><code>let mut x = 1;</code></td><td><code>x := 1</code></td><td><code>x = 1</code></td><td><code>flex x = 1</code></td></tr><tr><td>Function</td><td><code>fn f(a: i64) -&gt; i64</code></td><td><code>func f(a int) int</code></td><td><code>def f(a):</code></td><td><code>task f(a: int) -&gt; int</code></td></tr><tr><td>Struct / Sum type</td><td><code>struct</code> / <code>enum</code></td><td><code>struct</code> / interface</td><td><code>dataclass</code> / <code>Union</code></td><td><code>shape</code> / <code>kind</code></td></tr><tr><td>Interface / Trait</td><td><code>trait</code></td><td><code>interface</code></td><td><code>Protocol</code></td><td><code>pattern</code></td></tr><tr><td>Optional</td><td><code>Option&lt;T&gt;</code></td><td><code>*T</code> / <code>(T, bool)</code></td><td><code>Optional[T]</code></td><td><code>maybe T</code> (<code>none</code>)</td></tr><tr><td>Errors</td><td><code>Result&lt;T, E&gt;</code> + <code>?</code></td><td><code>(T, error)</code></td><td><code>try / except</code></td><td><code>T ~ E</code> + <code>!</code> / Plan B</td></tr><tr><td>Memory cleanup</td><td>RAII + Borrow Checker</td><td>Garbage Collector</td><td>Refcount + GC</td><td>Lexical <code>region</code> arenas</td></tr><tr><td>Async / Spawn</td><td><code>async</code> / <code>tokio::spawn</code></td><td><code>go fn()</code></td><td><code>asyncio</code></td><td><code>rush task()</code> (colorless!)</td></tr><tr><td>Channel</td><td><code>mpsc::channel</code></td><td><code>make(chan T, n)</code></td><td><code>queue.Queue</code></td><td><code>chan_new&lt;T&gt;(n)</code> / <code>own</code></td></tr><tr><td>Block end</td><td><code>}</code></td><td><code>}</code></td><td>indentation</td><td><code>fi</code></td></tr></tbody></table></div>
+
+<h2 id="key-mindset-shifts">Key Mindset Shifts</h2>
+<ul>
+  <li><strong>From Rust:</strong> Instead of per-value lifetimes, group allocations into lexical <code>region</code> blocks. Keep <code>fixed</code> deep immutability, use <code>!</code> instead of <code>?</code>, and enjoy colorless <code>rush</code>!</li>
+  <li><strong>From Go:</strong> You keep crisp channels, <code>select</code>, and simple syntax — while gaining zero GC, sum types (<code>kind</code>), exhaustive <code>match</code>, and tiny ~14–98 KB binaries.</li>
+  <li><strong>From Python:</strong> Decorators (<code>$get</code>), readable words (<code>and</code>, <code>or</code>, <code>not</code>), and <code>std/json</code> / <code>std/web</code> feel instantly familiar — backed by static types and native speed.</li>
+  <li><strong>From C:</strong> You keep stack-first layout and predictable C11 performance — while dropping <code>malloc</code>/<code>free</code>, null pointers, buffer guesswork, and manual mutex ordering.</li>
+</ul>
+<div class="chapter-complete-bar"><span>Finished reading this chapter? Track your progress locally.</span><button type="button" id="mark-complete-btn" class="complete-btn">Mark chapter complete</button></div><nav class="chapter-pager" aria-label="Chapter navigation"><a class="pager-card prev" href="appendix-b-stdlib-reference.html"><span class="pager-dir">← Previous</span><span class="pager-title">B. Standard Library Reference Map</span></a></nav></article>
+        <aside class="outline" aria-label="On this page"><div class="outline-title">On this page</div><ul id="outline-list"></ul></aside>
+      </main>
+
+      <footer class="book-footer">
+        The Vela Programming Language · v0.1.6 ·
+        <a href="../vela.html">Language Reference</a> ·
+        <a href="../std.html">Stdlib Docs</a> ·
+        <a href="../ide.html">Vela Studio</a> ·
+        <a href="index.html">Book Cover</a>
+        <div style="margin-top:0.25rem;font-size:0.74rem;opacity:0.8">Shortcuts: <kbd>/</kbd> search · <kbd>←</kbd>/<kbd>→</kbd> prev/next · <kbd>T</kbd> theme · <kbd>S</kbd> sidebar</div>
+      </footer>
+    </div>
+  </div>
+
+  <div class="search-modal" id="search-modal" role="dialog" aria-modal="true" aria-label="Search the Vela Book">
+    <div class="search-dialog">
+      <div class="search-input-row">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input id="search-input" type="search" placeholder="Search chapters, syntax, regions, channels, web, gui…" autocomplete="off">
+        <button type="button" class="icon-btn" onclick="document.getElementById('search-modal').classList.remove('open')" aria-label="Close search">Esc</button>
+      </div>
+      <div class="search-results" id="search-results"></div>
+      <div class="search-foot">
+        <span><kbd>↑</kbd><kbd>↓</kbd> navigate · <kbd>Enter</kbd> open</span>
+        <span>Offline instant search</span>
+      </div>
+    </div>
+  </div>
+
+  <button type="button" class="back-to-top" id="back-to-top" aria-label="Back to top" title="Back to top">↑</button>
+
+  <script src="assets/toc.js"></script>
+  <script src="assets/search-index.js"></script>
+  <script src="assets/book.js"></script>
+</body>
+</html>

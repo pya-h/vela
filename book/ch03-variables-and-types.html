@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dawn" data-font="sans" data-width="normal">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Variables, Mutability &amp; Types — The Vela Book</title>
+  <meta name="description" content="Learn fixed, flex, bind, hold, scalar types, text interpolation, macros, and operators.">
+  <link rel="stylesheet" href="assets/book.css">
+  <script>
+    try {
+      var t = localStorage.getItem("vela-book-theme");
+      if (t) document.documentElement.dataset.theme = t;
+      var f = localStorage.getItem("vela-book-font");
+      if (f) document.documentElement.dataset.font = f;
+      var w = localStorage.getItem("vela-book-width");
+      if (w) document.documentElement.dataset.width = w;
+    } catch (e) {}
+  </script>
+</head>
+<body data-page="ch03-variables-and-types.html">
+  <div class="read-progress" id="read-progress" aria-hidden="true"></div>
+  <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+
+  <div class="book-shell">
+    <aside class="sidebar" aria-label="Table of contents">
+      <div class="sidebar-brand">
+        <a class="brand-link" href="index.html">
+          <span class="brand-mark"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v14"/><path d="M12 3c4 4 6 8 6 12H12"/><path d="M4 17h16l-2 4H6l-2-4Z"/></svg></span>
+          <span>The Vela Book</span>
+        </a>
+        <div class="progress-ring-wrap" title="Reading progress">
+          <svg class="progress-ring" viewBox="0 0 24 24" aria-hidden="true">
+            <circle class="progress-ring-track" cx="12" cy="12" r="9"/>
+            <circle class="progress-ring-fill" id="progress-ring-fill" cx="12" cy="12" r="9"/>
+          </svg>
+          <span id="progress-ring-text">0/24</span>
+        </div>
+      </div>
+
+      <div class="sidebar-filter">
+        <input id="sidebar-filter-input" type="search" placeholder="Filter chapters…" aria-label="Filter chapters">
+      </div>
+
+      <nav class="sidebar-nav" id="sidebar-nav"></nav>
+
+      <div class="sidebar-footer">
+        <a href="../vela.html">← All Vela Docs</a>
+        <span class="ver-pill">v0.1.6</span>
+      </div>
+    </aside>
+
+    <div class="main-col">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button type="button" class="icon-btn" id="sidebar-toggle" aria-label="Toggle sidebar" title="Toggle sidebar (S)"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+          <div class="topbar-crumb"><span class="crumb-book">The Vela Book</span><span>›</span><strong>Variables, Mutability &amp; Types</strong></div>
+        </div>
+
+        <div class="topbar-right">
+          <button type="button" class="search-trigger" data-open-search aria-label="Search the book">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            <span class="lbl">Search book…</span>
+            <kbd>/</kbd>
+          </button>
+
+          <div class="settings-wrap">
+            <button type="button" class="icon-btn" id="settings-toggle" aria-label="Reading settings" title="Theme & typography (T cycles theme)"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="3.5"/><path d="M12 3v2.5M12 18.5V21M4.2 7.5l2.2 1.3M17.6 15.2l2.2 1.3M4.2 16.5l2.2-1.3M17.6 8.8l2.2-1.3"/></svg></button>
+            <div class="settings-popover" id="settings-popover" role="dialog" aria-label="Reading preferences">
+              <div class="settings-group">
+                <span class="settings-label">Theme</span>
+                <div class="theme-grid">
+                  <button type="button" class="theme-swatch" data-set-theme="dawn"><span class="swatch-dot" style="background:#faf9f6"></span>Dawn</button>
+                  <button type="button" class="theme-swatch" data-set-theme="sail"><span class="swatch-dot" style="background:#0b1220"></span>Sail</button>
+                  <button type="button" class="theme-swatch" data-set-theme="parchment"><span class="swatch-dot" style="background:#f3ecdd"></span>Parchment</button>
+                  <button type="button" class="theme-swatch" data-set-theme="midnight"><span class="swatch-dot" style="background:#101114"></span>Midnight</button>
+                </div>
+              </div>
+              <div class="settings-group">
+                <span class="settings-label">Reading Font</span>
+                <div class="seg-row">
+                  <button type="button" class="seg-btn" data-set-font="sans">Sans</button>
+                  <button type="button" class="seg-btn" data-set-font="serif">Serif</button>
+                </div>
+              </div>
+              <div class="settings-group">
+                <span class="settings-label">Text Size</span>
+                <div class="seg-row tri">
+                  <button type="button" class="seg-btn" id="font-dec">A−</button>
+                  <span class="size-readout" id="size-readout">16.5px</span>
+                  <button type="button" class="seg-btn" id="font-inc">A+</button>
+                </div>
+              </div>
+              <div class="settings-group">
+                <span class="settings-label">Page Width</span>
+                <div class="seg-row">
+                  <button type="button" class="seg-btn" data-set-width="normal">Focused</button>
+                  <button type="button" class="seg-btn" data-set-width="wide">Wide</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <main class="content-grid">
+        <article class="article"><div class="chapter-eyebrow"><span>Part II · Language Foundations</span><span class="chapter-meta" id="reading-time"></span></div><h1>3 · Variables, Mutability &amp; Types</h1><p class="lead">Vela puts immutability front and center with four crystal-clear binding keywords, a compact static type system, and expressive literals.</p>
+<h2 id="the-four-binding-keywords">The Four Binding Keywords</h2>
+<p>
+  Every variable declaration starts with one of four words that tell both the compiler and future readers
+  <em>exactly</em> what may change: the <strong>variable binding</strong> (repointing it to a new value)
+  and/or the <strong>contents</strong> inside it (mutating fields, array items, slice elements, or pointed-to values).
+</p>
+
+<div class="table-wrap"><table><thead><tr><th>Keyword</th><th>Can reassign variable?</th><th>Can mutate contents?</th><th>Typical use</th></tr></thead><tbody><tr><td><code>fixed</code></td><td>No</td><td>No (deeply!)</td><td>Default choice for almost everything.</td></tr><tr><td><code>bind</code></td><td>No</td><td>Yes</td><td>A handle, buffer, or config object updated in place.</td></tr><tr><td><code>hold</code></td><td>Yes</td><td>No</td><td>Replacing a whole snapshot (e.g. latest immutable state).</td></tr><tr><td><code>flex</code></td><td>Yes</td><td>Yes</td><td>Loop counters, accumulators, freely mutable state.</td></tr></tbody></table></div>
+
+<div class="code-card" data-verify="run" data-file="bindings.vela" data-expected="1 10 5 3"><div class="code-header"><span class="code-title"><span class="code-dot" aria-hidden="true"></span>bindings.vela</span><div class="code-actions"><span class="code-badge-verified" title="Compiled and tested with vela 0.1.6">✓ Verified</span><span class="code-lang">vela</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div></div><pre><code data-lang="vela">shape Point
+    x: int
+    y: int
+fi
+
+task main()
+    fixed p = Point { x: 1, y: 2 }     ; immutable binding &amp; fields
+    flex total = 0                     ; can reassign &amp; mutate
+    total += 10
+
+    bind cursor = Point { x: 0, y: 0 } ; can mutate fields, cannot reassign cursor
+    cursor.x = 5
+
+    hold snapshot = Point { x: 1, y: 1 } ; can replace whole value, cannot edit .x
+    snapshot = Point { x: 2, y: 3 }
+
+    show(p.x, " ", total, " ", cursor.x, " ", snapshot.y)
+fi</code></pre><details class="code-output"><summary>Expected output</summary><pre><code>1 10 5 3</code></pre></details></div>
+
+<aside class="callout callout-why"><div class="callout-title"><span aria-hidden="true">◆</span> Deep immutability with fixed</div><p>Unlike languages where <code>const</code> only stops reassignment of a reference while letting its fields change, Vela's <code>fixed</code> guarantees immutability <strong>at every depth</strong>. You cannot hand a <code>fixed</code> slice or pointer to anything that might mutate it. That single rule eliminates an entire class of spooky action-at-a-distance bugs.</p></aside>
+
+<h2 id="scalar-types">Scalar Types</h2>
+<p>Vela has a small, predictable set of built-in value types:</p>
+
+<div class="table-wrap"><table><thead><tr><th>Type</th><th>Size / Meaning</th><th>Example</th></tr></thead><tbody><tr><td><code>int</code> (alias <code>int64</code>)</td><td>64-bit signed integer</td><td><code>42</code>, <code>-7</code>, <code>1_000_000</code></td></tr><tr><td><code>int8</code>, <code>int16</code>, <code>int32</code></td><td>Fixed-width signed integers</td><td><code>int32(12)</code></td></tr><tr><td><code>unit</code> (alias <code>uint8</code>)</td><td>Unsigned byte, 0..255</td><td><code>unit(200)</code></td></tr><tr><td><code>uint16</code>, <code>uint32</code>, <code>uint64</code> (<code>uint</code>)</td><td>Fixed-width unsigned integers</td><td><code>uint64(99)</code></td></tr><tr><td><code>float</code> (alias <code>float64</code>)</td><td>64-bit IEEE-754 float</td><td><code>3.14159</code>, <code>1.5e-3</code></td></tr><tr><td><code>float32</code></td><td>32-bit IEEE-754 float</td><td><code>float32(2.5)</code></td></tr><tr><td><code>bool</code></td><td>Boolean truth value</td><td><code>true</code>, <code>false</code></td></tr><tr><td><code>char</code></td><td>Single byte character</td><td><code>'a'</code>, <code>'\n'</code></td></tr><tr><td><code>text</code></td><td>Length-tracked UTF-8 string</td><td><code>"hello"</code></td></tr><tr><td><code>nothing</code></td><td>No value (void return type)</td><td>Used only as a task return type</td></tr></tbody></table></div>
+
+<p>Number literals support visual underscores and hex (<code>0x</code>), binary (<code>0b</code>), and octal (<code>0o</code>) prefixes:</p>
+
+<div class="code-card" data-verify="run" data-file="numbers.vela" data-expected="65280 165 493 250000"><div class="code-header"><span class="code-title"><span class="code-dot" aria-hidden="true"></span>numbers.vela</span><div class="code-actions"><span class="code-badge-verified" title="Compiled and tested with vela 0.1.6">✓ Verified</span><span class="code-lang">vela</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div></div><pre><code data-lang="vela">task main()
+    fixed dec = 1_000_000
+    fixed hex = 0xff_00
+    fixed bin = 0b1010_0101
+    fixed oct = 0o755
+    fixed ratio: float = float(dec) / 4.0
+    show(hex, " ", bin, " ", oct, " ", ratio)
+fi</code></pre><details class="code-output"><summary>Expected output</summary><pre><code>65280 165 493 250000</code></pre></details></div>
+
+<h2 id="no-implicit-narrowing">No Implicit Narrowing</h2>
+<p>
+  Vela never silently loses precision. Convert explicitly using the target type name like a function:
+  <code>float(n)</code>, <code>int(x)</code>, <code>unit(byte)</code>, or parse text with
+  <code>int("42") 0</code>. Parsing text returns a <code>T ~ ParseError</code>, so you always
+  provide a Plan B or handle the failure.
+</p>
+
+<h2 id="text-string-interpolation">Text &amp; String Interpolation</h2>
+<p>
+  Strings in Vela are UTF-8 byte slices that know their length (<code>s.len</code>) and compare by content
+  with <code>==</code>. Inside double quotes, any expression wrapped in <code>{...}</code> is
+  interpolated straight into the string — and you escape literal braces as <code>\{</code> and <code>\}</code>:
+</p>
+
+<div class="code-card" data-verify="run" data-file="text_interp.vela" data-expected="Hello from Vela #1! len=4
+Literal braces: {id}
+Length of lang: 4, equal? true"><div class="code-header"><span class="code-title"><span class="code-dot" aria-hidden="true"></span>text_interp.vela</span><div class="code-actions"><span class="code-badge-verified" title="Compiled and tested with vela 0.1.6">✓ Verified</span><span class="code-lang">vela</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div></div><pre><code data-lang="vela">task main()
+    region r default
+    fixed lang = "Vela"
+    fixed version = 1
+    fixed msg = "Hello from {lang} #{version}! len={lang.len}" at r
+    show(msg)
+    show("Literal braces: \{id\}")
+    show("Length of lang: ", lang.len, ", equal? ", lang == "Vela")
+fi</code></pre><details class="code-output"><summary>Expected output</summary><pre><code>Hello from Vela #1! len=4
+Literal braces: {id}
+Length of lang: 4, equal? true</code></pre></details></div>
+
+<aside class="callout callout-tip"><div class="callout-title"><span aria-hidden="true">✦</span> Watch out for braces inside strings!</div><p>Because <code>{...}</code> triggers interpolation inside double-quoted strings, anytime you need a literal brace — such as JSON text or web routes like <code>"/users/\{id\}"</code> — escape it with a backslash: <code>\{</code> and <code>\}</code>.</p></aside>
+
+<h2 id="constants-macros-name">Constants &amp; Macros (#NAME)</h2>
+<p>
+  Top-level compile-time constants are written with a leading <code>#</code> and no type annotation.
+  They can even be used as array lengths:
+</p>
+
+<div class="code-card" data-verify="run" data-file="macros.vela" data-expected="Grid has 12 cells"><div class="code-header"><span class="code-title"><span class="code-dot" aria-hidden="true"></span>macros.vela</span><div class="code-actions"><span class="code-badge-verified" title="Compiled and tested with vela 0.1.6">✓ Verified</span><span class="code-lang">vela</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div></div><pre><code data-lang="vela">#WIDTH = 4
+#HEIGHT = 3
+#CELLS = WIDTH * HEIGHT
+#TITLE = "Grid"
+
+task main()
+    fixed board = [0#CELLS]
+    show(TITLE, " has ", board.len, " cells")
+fi</code></pre><details class="code-output"><summary>Expected output</summary><pre><code>Grid has 12 cells</code></pre></details></div>
+
+<h2 id="operators-logical-bitwise-assignment">Operators: Logical, Bitwise &amp; Assignment</h2>
+<p>
+  Vela uses readable words for boolean logic — <code>and</code>, <code>or</code>, <code>not</code>,
+  <code>xor</code>, <code>nand</code>, <code>nor</code> — plus prefix <code>!</code> as a shorthand for <code>not</code>
+  (while postfix <code>!</code> propagates errors, covered in Chapter 6).
+  Bitwise operators use distinct symbols so you never confuse <code>&amp;</code> with <code>and</code>:
+</p>
+
+<div class="code-card" data-verify="run" data-file="operators.vela" data-expected="and=1 or=7 xor=6
+shl=12 shr=2
+logic: true true true false
+power: 1024
+n=16"><div class="code-header"><span class="code-title"><span class="code-dot" aria-hidden="true"></span>operators.vela</span><div class="code-actions"><span class="code-badge-verified" title="Compiled and tested with vela 0.1.6">✓ Verified</span><span class="code-lang">vela</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div></div><pre><code data-lang="vela">task main()
+    fixed a = 0b0011
+    fixed b = 0b0101
+    show("and=", a &amp; b, " or=", a | b, " xor=", a ^^ b)
+    show("shl=", a &lt;&lt; 2, " shr=", b &gt;&gt; 1)
+
+    fixed p = true
+    fixed q = false
+    show("logic: ", p and !q, " ", p xor q, " ", p nand q, " ", p nor q)
+    show("power: ", 2 ** 10)
+
+    flex n = 10
+    n += 5
+    n++
+    show("n=", n)
+fi</code></pre><details class="code-output"><summary>Expected output</summary><pre><code>and=1 or=7 xor=6
+shl=12 shr=2
+logic: true true true false
+power: 1024
+n=16</code></pre></details></div>
+
+<h2 id="shortcut-allocation-with">Shortcut Allocation With :=</h2>
+<p>
+  When a block has an active <code>region r default</code>, the declaration operator <code>:=</code>
+  allocates slice literals, map literals, or explicitly typed pointers directly in that default region
+  without repeating <code>at r</code>. (It's only for declarations, never reassignment.)
+</p>
+
+<div class="code-card" data-verify="run" data-file="colon_assign.vela" data-expected="nums=4 ada=98"><div class="code-header"><span class="code-title"><span class="code-dot" aria-hidden="true"></span>colon_assign.vela</span><div class="code-actions"><span class="code-badge-verified" title="Compiled and tested with vela 0.1.6">✓ Verified</span><span class="code-lang">vela</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div></div><pre><code data-lang="vela">task main()
+    region r default
+    flex nums := [10, 20, 30]
+    nums.add(40)
+    flex scores := ["ada": 98, "bob": 87]
+    show("nums=", nums.len, " ada=", scores["ada"])
+fi</code></pre><details class="code-output"><summary>Expected output</summary><pre><code>nums=4 ada=98</code></pre></details></div>
+
+<div class="checkpoint"><div class="checkpoint-head">Checkpoint</div><p>You have a configuration value whose fields you never want to change, yet occasionally you want to replace the entire value with a freshly loaded one. Which binding keyword fits best?</p><details><summary>Reveal answer</summary><div class="checkpoint-answer"><code>hold</code>! It allows reassigning the variable as a whole while keeping its contents immutable.</div></details></div>
+<div class="chapter-complete-bar"><span>Finished reading this chapter? Track your progress locally.</span><button type="button" id="mark-complete-btn" class="complete-btn">Mark chapter complete</button></div><nav class="chapter-pager" aria-label="Chapter navigation"><a class="pager-card prev" href="ch02-first-program.html"><span class="pager-dir">← Previous</span><span class="pager-title">2. Building a First Program</span></a><a class="pager-card next" href="ch04-tasks-and-control-flow.html"><span class="pager-dir">Next →</span><span class="pager-title">4. Tasks &amp; Control Flow</span></a></nav></article>
+        <aside class="outline" aria-label="On this page"><div class="outline-title">On this page</div><ul id="outline-list"></ul></aside>
+      </main>
+
+      <footer class="book-footer">
+        The Vela Programming Language · v0.1.6 ·
+        <a href="../vela.html">Language Reference</a> ·
+        <a href="../std.html">Stdlib Docs</a> ·
+        <a href="../ide.html">Vela Studio</a> ·
+        <a href="index.html">Book Cover</a>
+        <div style="margin-top:0.25rem;font-size:0.74rem;opacity:0.8">Shortcuts: <kbd>/</kbd> search · <kbd>←</kbd>/<kbd>→</kbd> prev/next · <kbd>T</kbd> theme · <kbd>S</kbd> sidebar</div>
+      </footer>
+    </div>
+  </div>
+
+  <div class="search-modal" id="search-modal" role="dialog" aria-modal="true" aria-label="Search the Vela Book">
+    <div class="search-dialog">
+      <div class="search-input-row">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input id="search-input" type="search" placeholder="Search chapters, syntax, regions, channels, web, gui…" autocomplete="off">
+        <button type="button" class="icon-btn" onclick="document.getElementById('search-modal').classList.remove('open')" aria-label="Close search">Esc</button>
+      </div>
+      <div class="search-results" id="search-results"></div>
+      <div class="search-foot">
+        <span><kbd>↑</kbd><kbd>↓</kbd> navigate · <kbd>Enter</kbd> open</span>
+        <span>Offline instant search</span>
+      </div>
+    </div>
+  </div>
+
+  <button type="button" class="back-to-top" id="back-to-top" aria-label="Back to top" title="Back to top">↑</button>
+
+  <script src="assets/toc.js"></script>
+  <script src="assets/search-index.js"></script>
+  <script src="assets/book.js"></script>
+</body>
+</html>

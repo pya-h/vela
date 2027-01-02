@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dawn" data-font="sans" data-width="normal">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Shapes, Kinds, Methods &amp; Matching — The Vela Book</title>
+  <meta name="description" content="Structs with shapes, enums with kinds, read/priv/shared/alters methods, exhaustive match, and operator overloading.">
+  <link rel="stylesheet" href="assets/book.css">
+  <script>
+    try {
+      var t = localStorage.getItem("vela-book-theme");
+      if (t) document.documentElement.dataset.theme = t;
+      var f = localStorage.getItem("vela-book-font");
+      if (f) document.documentElement.dataset.font = f;
+      var w = localStorage.getItem("vela-book-width");
+      if (w) document.documentElement.dataset.width = w;
+    } catch (e) {}
+  </script>
+</head>
+<body data-page="ch05-shapes-kinds-and-patterns.html">
+  <div class="read-progress" id="read-progress" aria-hidden="true"></div>
+  <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+
+  <div class="book-shell">
+    <aside class="sidebar" aria-label="Table of contents">
+      <div class="sidebar-brand">
+        <a class="brand-link" href="index.html">
+          <span class="brand-mark"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v14"/><path d="M12 3c4 4 6 8 6 12H12"/><path d="M4 17h16l-2 4H6l-2-4Z"/></svg></span>
+          <span>The Vela Book</span>
+        </a>
+        <div class="progress-ring-wrap" title="Reading progress">
+          <svg class="progress-ring" viewBox="0 0 24 24" aria-hidden="true">
+            <circle class="progress-ring-track" cx="12" cy="12" r="9"/>
+            <circle class="progress-ring-fill" id="progress-ring-fill" cx="12" cy="12" r="9"/>
+          </svg>
+          <span id="progress-ring-text">0/24</span>
+        </div>
+      </div>
+
+      <div class="sidebar-filter">
+        <input id="sidebar-filter-input" type="search" placeholder="Filter chapters…" aria-label="Filter chapters">
+      </div>
+
+      <nav class="sidebar-nav" id="sidebar-nav"></nav>
+
+      <div class="sidebar-footer">
+        <a href="../vela.html">← All Vela Docs</a>
+        <span class="ver-pill">v0.1.6</span>
+      </div>
+    </aside>
+
+    <div class="main-col">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button type="button" class="icon-btn" id="sidebar-toggle" aria-label="Toggle sidebar" title="Toggle sidebar (S)"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+          <div class="topbar-crumb"><span class="crumb-book">The Vela Book</span><span>›</span><strong>Shapes, Kinds, Methods &amp; Matching</strong></div>
+        </div>
+
+        <div class="topbar-right">
+          <button type="button" class="search-trigger" data-open-search aria-label="Search the book">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            <span class="lbl">Search book…</span>
+            <kbd>/</kbd>
+          </button>
+
+          <div class="settings-wrap">
+            <button type="button" class="icon-btn" id="settings-toggle" aria-label="Reading settings" title="Theme & typography (T cycles theme)"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="3.5"/><path d="M12 3v2.5M12 18.5V21M4.2 7.5l2.2 1.3M17.6 15.2l2.2 1.3M4.2 16.5l2.2-1.3M17.6 8.8l2.2-1.3"/></svg></button>
+            <div class="settings-popover" id="settings-popover" role="dialog" aria-label="Reading preferences">
+              <div class="settings-group">
+                <span class="settings-label">Theme</span>
+                <div class="theme-grid">
+                  <button type="button" class="theme-swatch" data-set-theme="dawn"><span class="swatch-dot" style="background:#faf9f6"></span>Dawn</button>
+                  <button type="button" class="theme-swatch" data-set-theme="sail"><span class="swatch-dot" style="background:#0b1220"></span>Sail</button>
+                  <button type="button" class="theme-swatch" data-set-theme="parchment"><span class="swatch-dot" style="background:#f3ecdd"></span>Parchment</button>
+                  <button type="button" class="theme-swatch" data-set-theme="midnight"><span class="swatch-dot" style="background:#101114"></span>Midnight</button>
+                </div>
+              </div>
+              <div class="settings-group">
+                <span class="settings-label">Reading Font</span>
+                <div class="seg-row">
+                  <button type="button" class="seg-btn" data-set-font="sans">Sans</button>
+                  <button type="button" class="seg-btn" data-set-font="serif">Serif</button>
+                </div>
+              </div>
+              <div class="settings-group">
+                <span class="settings-label">Text Size</span>
+                <div class="seg-row tri">
+                  <button type="button" class="seg-btn" id="font-dec">A−</button>
+                  <span class="size-readout" id="size-readout">16.5px</span>
+                  <button type="button" class="seg-btn" id="font-inc">A+</button>
+                </div>
+              </div>
+              <div class="settings-group">
+                <span class="settings-label">Page Width</span>
+                <div class="seg-row">
+                  <button type="button" class="seg-btn" data-set-width="normal">Focused</button>
+                  <button type="button" class="seg-btn" data-set-width="wide">Wide</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <main class="content-grid">
+        <article class="article"><div class="chapter-eyebrow"><span>Part II · Language Foundations</span><span class="chapter-meta" id="reading-time"></span></div><h1>5 · Shapes, Kinds, Methods &amp; Matching</h1><p class="lead">Model domain data cleanly with shapes (structs), kinds (tagged unions), methods, operator overloading, tuples, and fixed arrays.</p>
+<h2 id="shapes-structured-data">Shapes: Structured Data</h2>
+<p>
+  A <code>shape</code> groups named fields and optional methods together. Fields can carry default values,
+  and you can control visibility cleanly:
+</p>
+<ul>
+  <li><code>read</code> — anyone can read the field, only the shape's own methods can modify it.</li>
+  <li><code>priv</code> — only code inside the same file can access it.</li>
+  <li><code>shared</code> — belongs to the shape type itself (one value for the whole program), accessed as <code>Type.field</code> or <code>Type.method()</code>.</li>
+</ul>
+
+<div class="code-card" data-verify="run" data-file="account.vela" data-expected="Ada: 150
+deposits: 2"><div class="code-header"><span class="code-title"><span class="code-dot" aria-hidden="true"></span>account.vela</span><div class="code-actions"><span class="code-badge-verified" title="Compiled and tested with vela 0.1.6">✓ Verified</span><span class="code-lang">vela</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div></div><pre><code data-lang="vela">shape Account
+    owner: text
+    read balance: int = 0
+    shared read total_deposits: int = 0
+
+    shared open(owner: text, initial: int = 0) -&gt; Account
+        flex acct = Account { owner: owner }
+        acct.deposit(initial)
+        &lt;- acct
+    fi
+
+    alters deposit(amount: int)
+        .balance += amount
+        Account.total_deposits++
+    fi
+
+    str(r: region) -&gt; text@r
+        &lt;- "{.owner}: {.balance}" at r
+    fi
+fi
+
+task main()
+    flex ada = Account.open("Ada", 100)
+    ada.deposit(50)
+    show(ada)
+    show("deposits: ", Account.total_deposits)
+fi</code></pre><details class="code-output"><summary>Expected output</summary><pre><code>Ada: 150
+deposits: 2</code></pre></details></div>
+
+<p>
+  Inside a shape's methods, <code>.balance</code> accesses the field on the current instance (<code>.this</code>).
+  Any method that modifies fields must be marked <code>alters</code> — so the compiler refuses to let you call
+  <code>ada.deposit(50)</code> on a <code>fixed</code> account!
+</p>
+<p>
+  Defining a <code>str(r: region) -&gt; text@r</code> method automatically teaches <code>show(ada)</code>
+  and string interpolation <code>"{ada}"</code> how to print your type.
+</p>
+
+<h2 id="kinds-tagged-unions-sum-types">Kinds: Tagged Unions (Sum Types)</h2>
+<p>
+  A <code>kind</code> represents a value that is <em>one of</em> several named variants, each optionally
+  carrying its own fields. Combined with exhaustive <code>match</code>, kinds let the compiler catch
+  missing cases before your program ever runs:
+</p>
+
+<div class="code-card" data-verify="run" data-file="figures.vela" data-expected="area = 12
+scaled area = 48
+dot area = 0"><div class="code-header"><span class="code-title"><span class="code-dot" aria-hidden="true"></span>figures.vela</span><div class="code-actions"><span class="code-badge-verified" title="Compiled and tested with vela 0.1.6">✓ Verified</span><span class="code-lang">vela</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div></div><pre><code data-lang="vela">#PI = 3.14159
+
+kind Figure
+    Circle(radius: float)
+    Rect(w: float, h: float)
+    Dot
+
+    area() -&gt; float
+        &lt;- match .this
+        case Circle r = PI * r * r
+        case Rect w h = w * h
+        case Dot = 0.0
+        fi
+    fi
+
+    alters scale(factor: float)
+        match .this
+        case Circle r
+            .this = Circle(r * factor)
+        case Rect w h
+            .this = Rect(w * factor, h * factor)
+        case Dot
+        fi
+    fi
+fi
+
+task main()
+    flex fig = Rect(3.0, 4.0)
+    show("area = ", fig.area())
+    fig.scale(2.0)
+    show("scaled area = ", fig.area())
+    show("dot area = ", Dot.area())
+fi</code></pre><details class="code-output"><summary>Expected output</summary><pre><code>area = 12
+scaled area = 48
+dot area = 0</code></pre></details></div>
+
+<p>
+  Notice you can refer to variants bare (<code>Dot</code>) when unambiguous, or qualified
+  (<code>Figure.Dot</code>) when two kinds share a variant name.
+</p>
+
+<h2 id="matching-destructuring-with-is">Matching &amp; Destructuring With is</h2>
+<p>
+  Use <code>match ... case ... fi</code> when handling all variants (it can also return a value using <code>=</code>).
+  When you only care about one variant, <code>when val is Pattern</code> keeps your code concise:
+</p>
+
+<div class="code-card" data-verify="run" data-file="match_is.vela" data-expected="large
+packet #7 carries 42"><div class="code-header"><span class="code-title"><span class="code-dot" aria-hidden="true"></span>match_is.vela</span><div class="code-actions"><span class="code-badge-verified" title="Compiled and tested with vela 0.1.6">✓ Verified</span><span class="code-lang">vela</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div></div><pre><code data-lang="vela">kind Packet
+    Ping
+    Data(id: int, value: int)
+fi
+
+task describe(p: Packet) -&gt; text
+    &lt;- match p
+    case Ping = "ping"
+    case Data _ v = when v &gt; 10
+        "large"
+    else
+        "small"
+    fi
+    fi
+fi
+
+task main()
+    fixed p = Data(7, 42)
+    show(describe(p))
+    when p is Data id val and val &gt; 20
+        show("packet #", id, " carries ", val)
+    fi
+fi</code></pre><details class="code-output"><summary>Expected output</summary><pre><code>large
+packet #7 carries 42</code></pre></details></div>
+
+<h2 id="kind-imitation-composing-variants">Kind Imitation (Composing Variants)</h2>
+<p>
+  Kinds can <strong>imitate</strong> other kinds with <code>::</code>, inheriting all of their variants
+  and accepting values of the parent kind automatically — awesome for layered error types (covered in Chapter 6):
+</p>
+
+<div class="code-card"><div class="code-header"><span class="code-title"><span class="code-dot" aria-hidden="true"></span>snippet — kind imitation</span><div class="code-actions"><span class="code-lang">vela</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div></div><pre><code data-lang="vela">kind ParseErr
+    Empty
+    BadDigit
+fi
+
+kind ConfigErr::ParseErr
+    MissingFile
+fi</code></pre></div>
+
+<p>You can even combine multiple parent kinds with <code>&amp;</code>: <code>kind AppErr::IoErr &amp; ParseErr fi</code>.</p>
+
+<h2 id="operator-overloading">Operator Overloading</h2>
+<p>
+  Shapes can implement standard operator method names — <code>plus</code> (<code>+</code>),
+  <code>minus</code> (<code>-</code>), <code>times</code> (<code>*</code>), <code>div</code> (<code>/</code>),
+  <code>rem</code> (<code>%</code>), <code>neg</code> (unary <code>-</code>), and <code>cmp</code>
+  (<code>&lt;</code>, <code>&lt;=</code>, <code>&gt;</code>, <code>&gt;=</code>):
+</p>
+
+<div class="code-card" data-verify="run" data-file="vec2.vela" data-expected="c=(5,4) d=(-5,-4)"><div class="code-header"><span class="code-title"><span class="code-dot" aria-hidden="true"></span>vec2.vela</span><div class="code-actions"><span class="code-badge-verified" title="Compiled and tested with vela 0.1.6">✓ Verified</span><span class="code-lang">vela</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div></div><pre><code data-lang="vela">shape Vec2
+    x: int
+    y: int
+
+    plus(other: Vec2) -&gt; Vec2
+        &lt;- Vec2 { x: .x + other.x, y: .y + other.y }
+    fi
+
+    neg() -&gt; Vec2
+        &lt;- Vec2 { x: -.x, y: -.y }
+    fi
+fi
+
+task main()
+    fixed c = Vec2 { x: 2, y: 5 } + Vec2 { x: 3, y: -1 }
+    fixed d = -c
+    show("c=(", c.x, ",", c.y, ") d=(", d.x, ",", d.y, ")")
+fi</code></pre><details class="code-output"><summary>Expected output</summary><pre><code>c=(5,4) d=(-5,-4)</code></pre></details></div>
+
+<h2 id="tuples-fixed-arrays-type-aliases">Tuples, Fixed Arrays &amp; Type Aliases</h2>
+<ul>
+  <li><strong>Tuples</strong> <code>(A, B)</code> hold 2 or more immutable values together. Access by index (<code>t.0</code>, <code>t.1</code>) or unpack: <code>fixed name, score = entry</code>.</li>
+  <li><strong>Fixed Arrays</strong> <code>[T#n]</code> live directly on the stack with compile-time length <code>n</code>. Repeat a value with <code>[0#8]</code>.</li>
+  <li><strong>Type Aliases</strong> use <code>alias NewName =&gt; ExistingType</code> to simplify repeated signatures.</li>
+</ul>
+
+<div class="code-card" data-verify="run" data-file="tuples_arrays.vela" data-expected="Ada=99 grid.len=4"><div class="code-header"><span class="code-title"><span class="code-dot" aria-hidden="true"></span>tuples_arrays.vela</span><div class="code-actions"><span class="code-badge-verified" title="Compiled and tested with vela 0.1.6">✓ Verified</span><span class="code-lang">vela</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div></div><pre><code data-lang="vela">alias Pair =&gt; (text, int)
+
+task main()
+    fixed entry: Pair = ("Ada", 99)
+    fixed name, score = entry
+    fixed grid: [int#4] = [0#4]
+    show(name, "=", score, " grid.len=", grid.len)
+fi</code></pre><details class="code-output"><summary>Expected output</summary><pre><code>Ada=99 grid.len=4</code></pre></details></div>
+
+<div class="checkpoint"><div class="checkpoint-head">Checkpoint</div><p>What happens if you add a new variant to a <code>kind</code> that is matched in three places across your codebase?</p><details><summary>Reveal answer</summary><div class="checkpoint-answer">The compiler reports an exhaustiveness error at every <code>match</code> that doesn't handle the new variant (unless it has a wildcard <code>case _</code>).</div></details></div>
+<div class="chapter-complete-bar"><span>Finished reading this chapter? Track your progress locally.</span><button type="button" id="mark-complete-btn" class="complete-btn">Mark chapter complete</button></div><nav class="chapter-pager" aria-label="Chapter navigation"><a class="pager-card prev" href="ch04-tasks-and-control-flow.html"><span class="pager-dir">← Previous</span><span class="pager-title">4. Tasks &amp; Control Flow</span></a><a class="pager-card next" href="ch06-errors-and-maybe.html"><span class="pager-dir">Next →</span><span class="pager-title">6. Maybe &amp; Error Handling</span></a></nav></article>
+        <aside class="outline" aria-label="On this page"><div class="outline-title">On this page</div><ul id="outline-list"></ul></aside>
+      </main>
+
+      <footer class="book-footer">
+        The Vela Programming Language · v0.1.6 ·
+        <a href="../vela.html">Language Reference</a> ·
+        <a href="../std.html">Stdlib Docs</a> ·
+        <a href="../ide.html">Vela Studio</a> ·
+        <a href="index.html">Book Cover</a>
+        <div style="margin-top:0.25rem;font-size:0.74rem;opacity:0.8">Shortcuts: <kbd>/</kbd> search · <kbd>←</kbd>/<kbd>→</kbd> prev/next · <kbd>T</kbd> theme · <kbd>S</kbd> sidebar</div>
+      </footer>
+    </div>
+  </div>
+
+  <div class="search-modal" id="search-modal" role="dialog" aria-modal="true" aria-label="Search the Vela Book">
+    <div class="search-dialog">
+      <div class="search-input-row">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input id="search-input" type="search" placeholder="Search chapters, syntax, regions, channels, web, gui…" autocomplete="off">
+        <button type="button" class="icon-btn" onclick="document.getElementById('search-modal').classList.remove('open')" aria-label="Close search">Esc</button>
+      </div>
+      <div class="search-results" id="search-results"></div>
+      <div class="search-foot">
+        <span><kbd>↑</kbd><kbd>↓</kbd> navigate · <kbd>Enter</kbd> open</span>
+        <span>Offline instant search</span>
+      </div>
+    </div>
+  </div>
+
+  <button type="button" class="back-to-top" id="back-to-top" aria-label="Back to top" title="Back to top">↑</button>
+
+  <script src="assets/toc.js"></script>
+  <script src="assets/search-index.js"></script>
+  <script src="assets/book.js"></script>
+</body>
+</html>

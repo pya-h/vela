@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dawn" data-font="sans" data-width="normal">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Building a First Program — The Vela Book</title>
+  <meta name="description" content="Hands-on walkthrough of variables, loops, input with scan, random numbers, matching, and Plan B fallbacks.">
+  <link rel="stylesheet" href="assets/book.css">
+  <script>
+    try {
+      var t = localStorage.getItem("vela-book-theme");
+      if (t) document.documentElement.dataset.theme = t;
+      var f = localStorage.getItem("vela-book-font");
+      if (f) document.documentElement.dataset.font = f;
+      var w = localStorage.getItem("vela-book-width");
+      if (w) document.documentElement.dataset.width = w;
+    } catch (e) {}
+  </script>
+</head>
+<body data-page="ch02-first-program.html">
+  <div class="read-progress" id="read-progress" aria-hidden="true"></div>
+  <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+
+  <div class="book-shell">
+    <aside class="sidebar" aria-label="Table of contents">
+      <div class="sidebar-brand">
+        <a class="brand-link" href="index.html">
+          <span class="brand-mark"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v14"/><path d="M12 3c4 4 6 8 6 12H12"/><path d="M4 17h16l-2 4H6l-2-4Z"/></svg></span>
+          <span>The Vela Book</span>
+        </a>
+        <div class="progress-ring-wrap" title="Reading progress">
+          <svg class="progress-ring" viewBox="0 0 24 24" aria-hidden="true">
+            <circle class="progress-ring-track" cx="12" cy="12" r="9"/>
+            <circle class="progress-ring-fill" id="progress-ring-fill" cx="12" cy="12" r="9"/>
+          </svg>
+          <span id="progress-ring-text">0/24</span>
+        </div>
+      </div>
+
+      <div class="sidebar-filter">
+        <input id="sidebar-filter-input" type="search" placeholder="Filter chapters…" aria-label="Filter chapters">
+      </div>
+
+      <nav class="sidebar-nav" id="sidebar-nav"></nav>
+
+      <div class="sidebar-footer">
+        <a href="../vela.html">← All Vela Docs</a>
+        <span class="ver-pill">v0.1.6</span>
+      </div>
+    </aside>
+
+    <div class="main-col">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button type="button" class="icon-btn" id="sidebar-toggle" aria-label="Toggle sidebar" title="Toggle sidebar (S)"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+          <div class="topbar-crumb"><span class="crumb-book">The Vela Book</span><span>›</span><strong>Building a First Program</strong></div>
+        </div>
+
+        <div class="topbar-right">
+          <button type="button" class="search-trigger" data-open-search aria-label="Search the book">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            <span class="lbl">Search book…</span>
+            <kbd>/</kbd>
+          </button>
+
+          <div class="settings-wrap">
+            <button type="button" class="icon-btn" id="settings-toggle" aria-label="Reading settings" title="Theme & typography (T cycles theme)"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="3.5"/><path d="M12 3v2.5M12 18.5V21M4.2 7.5l2.2 1.3M17.6 15.2l2.2 1.3M4.2 16.5l2.2-1.3M17.6 8.8l2.2-1.3"/></svg></button>
+            <div class="settings-popover" id="settings-popover" role="dialog" aria-label="Reading preferences">
+              <div class="settings-group">
+                <span class="settings-label">Theme</span>
+                <div class="theme-grid">
+                  <button type="button" class="theme-swatch" data-set-theme="dawn"><span class="swatch-dot" style="background:#faf9f6"></span>Dawn</button>
+                  <button type="button" class="theme-swatch" data-set-theme="sail"><span class="swatch-dot" style="background:#0b1220"></span>Sail</button>
+                  <button type="button" class="theme-swatch" data-set-theme="parchment"><span class="swatch-dot" style="background:#f3ecdd"></span>Parchment</button>
+                  <button type="button" class="theme-swatch" data-set-theme="midnight"><span class="swatch-dot" style="background:#101114"></span>Midnight</button>
+                </div>
+              </div>
+              <div class="settings-group">
+                <span class="settings-label">Reading Font</span>
+                <div class="seg-row">
+                  <button type="button" class="seg-btn" data-set-font="sans">Sans</button>
+                  <button type="button" class="seg-btn" data-set-font="serif">Serif</button>
+                </div>
+              </div>
+              <div class="settings-group">
+                <span class="settings-label">Text Size</span>
+                <div class="seg-row tri">
+                  <button type="button" class="seg-btn" id="font-dec">A−</button>
+                  <span class="size-readout" id="size-readout">16.5px</span>
+                  <button type="button" class="seg-btn" id="font-inc">A+</button>
+                </div>
+              </div>
+              <div class="settings-group">
+                <span class="settings-label">Page Width</span>
+                <div class="seg-row">
+                  <button type="button" class="seg-btn" data-set-width="normal">Focused</button>
+                  <button type="button" class="seg-btn" data-set-width="wide">Wide</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <main class="content-grid">
+        <article class="article"><div class="chapter-eyebrow"><span>Part I · Getting Started</span><span class="chapter-meta" id="reading-time"></span></div><h1>2 · Building a First Program</h1><p class="lead">The best way to feel how Vela clicks together is to build a real small program right now: an interactive number guessing game.</p>
+<h2 id="what-we-re-building">What We're Building</h2>
+<p>
+  In this chapter we'll build a tiny interactive <strong>Number Guessing Game</strong> in about 45 lines of Vela.
+  Even before we explain every rule formally, you'll see five core Vela ideas working together:
+</p>
+<ul>
+  <li>Importing from the standard library with <code>include</code></li>
+  <li>Immutable (<code>fixed</code>) vs mutable (<code>flex</code>) variables</li>
+  <li>Reading user input safely with <code>scan</code> and handling bad input with a <strong>Plan B</strong> block</li>
+  <li>Using <code>when</code>, <code>else when</code>, and <code>loop</code> / <code>each</code></li>
+  <li>Returning early with <code>&lt;-</code> and testing with <code>assert</code></li>
+</ul>
+
+<h2 id="step-1-print-a-welcome-banner-and-pick-a-secret">Step 1: Print a Welcome Banner and Pick a Secret</h2>
+<p>
+  Let's pull <code>random_int</code> from <code>std/random</code>. Notice how imports name the module
+  path and optionally list the exact items inside curly braces:
+</p>
+
+<div class="code-card" data-verify="check" data-file="guess_step1.vela"><div class="code-header"><span class="code-title"><span class="code-dot" aria-hidden="true"></span>guess_step1.vela</span><div class="code-actions"><span class="code-badge-verified" title="Compiled and tested with vela 0.1.6">✓ Verified</span><span class="code-lang">vela</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div></div><pre><code data-lang="vela">include std/random { random_int }
+
+task main()
+    fixed secret = random_int(1, 20)
+    show("Guess the secret number between 1 and 20!")
+    show("Hint for now: ", secret)
+fi</code></pre></div>
+
+<p>
+  Here <code>fixed</code> creates a variable whose value cannot be changed later.
+  Type inference figures out that <code>secret</code> is an <code>int</code>.
+</p>
+
+<h2 id="step-2-read-a-guess-safely">Step 2: Read a Guess Safely</h2>
+<p>
+  Vela has no unchecked exceptions. When you read an integer from the terminal with
+  <code>scan("Your guess: ", int)</code>, the call might fail (for instance if the user types
+  <code>"hello"</code> or presses EOF). Vela forces you to handle that possibility right at the
+  call site — using a concise <strong>Plan B block</strong> inside curly braces:
+</p>
+
+<div class="code-card"><div class="code-header"><span class="code-title"><span class="code-dot" aria-hidden="true"></span>snippet — safe input</span><div class="code-actions"><span class="code-lang">vela</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div></div><pre><code data-lang="vela">fixed guess = scan("Your guess: ", int) { failure err
+    show("Please type a whole number!")
+    continue
+}</code></pre></div>
+
+<p>
+  Look how natural that reads: if <code>scan</code> succeeds, <code>guess</code> gets the integer;
+  if it fails, the Plan B block prints a friendly reminder and jumps straight to the next loop pass
+  with <code>continue</code>. You can't accidentally ignore an input error or crash with a stack trace.
+</p>
+
+<h2 id="step-3-compare-loop-and-finish">Step 3: Compare, Loop, and Finish</h2>
+<p>
+  Let's give the player up to 6 attempts using <code>each attempt in 1..=6</code> (an inclusive range
+  from 1 through 6). We'll extract a clean helper task <code>evaluate_guess</code> that returns a
+  <code>text</code> hint and use <code>break</code> as soon as they guess right:
+</p>
+
+<div class="code-card" data-verify="check" data-file="guess.vela"><div class="code-header"><span class="code-title"><span class="code-dot" aria-hidden="true"></span>guess.vela</span><div class="code-actions"><span class="code-badge-verified" title="Compiled and tested with vela 0.1.6">✓ Verified</span><span class="code-lang">vela</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div></div><pre><code data-lang="vela">include std/random { random_int }
+
+task evaluate_guess(guess: int, secret: int) -&gt; text
+    when guess &lt; secret
+        &lt;- "Too low!"
+    else when guess &gt; secret
+        &lt;- "Too high!"
+    else
+        &lt;- "Correct!"
+    fi
+fi
+
+task main()
+    fixed secret = random_int(1, 20)
+    flex won = false
+
+    show("=== Vela Guessing Game (1 to 20) ===")
+    each attempt in 1..=6
+        region prompt_r default
+        fixed guess = scan("Attempt {attempt}/6: " at prompt_r, int) { failure _
+            show("  Not a valid number — try again.")
+            continue
+        }
+
+        fixed verdict = evaluate_guess(guess, secret)
+        show("  ", verdict)
+
+        when guess == secret
+            won = true
+            break
+        fi
+    fi
+
+    when won
+        show("You nailed it!")
+    else
+        show("Out of tries! The secret was ", secret, ".")
+    fi
+fi</code></pre></div>
+
+<aside class="callout callout-note"><div class="callout-title"><span aria-hidden="true">ℹ</span> Why a small region appeared inside the loop</div><p>Static string literals like <code>"Too low!"</code> live for the entire lifetime of the program without needing a region. Building a new interpolated prompt like <code>"Attempt {attempt}/6: "</code> allocates dynamic text, so <code>region prompt_r default</code> holds it for that turn and frees it automatically when the loop iteration ends. You'll master regions deeply in Chapter 7.</p></aside>
+
+<h2 id="step-4-run-it-with-scripted-input">Step 4: Run It With Scripted Input</h2>
+<p>
+  Let's also write a completely deterministic mini-game driver using a pre-planned slice of guesses
+  so you can watch the exact output right here (and verify it automatically!):
+</p>
+
+<div class="code-card" data-verify="run" data-file="guess_demo.vela" data-expected="Attempt 1: 10 -&gt; Too low!
+Attempt 2: 16 -&gt; Too high!
+Attempt 3: 12 -&gt; Too low!
+Attempt 4: 13 -&gt; Correct!
+You won!"><div class="code-header"><span class="code-title"><span class="code-dot" aria-hidden="true"></span>guess_demo.vela</span><div class="code-actions"><span class="code-badge-verified" title="Compiled and tested with vela 0.1.6">✓ Verified</span><span class="code-lang">vela</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div></div><pre><code data-lang="vela">task evaluate_guess(guess: int, secret: int) -&gt; text
+    when guess &lt; secret
+        &lt;- "Too low!"
+    else when guess &gt; secret
+        &lt;- "Too high!"
+    else
+        &lt;- "Correct!"
+    fi
+fi
+
+task main()
+    fixed secret = 13
+    fixed guesses = [10, 16, 12, 13]
+    flex won = false
+
+    each i, guess in guesses
+        fixed verdict = evaluate_guess(guess, secret)
+        show("Attempt ", i + 1, ": ", guess, " -&gt; ", verdict)
+        when guess == secret
+            won = true
+            break
+        fi
+    fi
+
+    when won
+        show("You won!")
+    else
+        show("Better luck next time.")
+    fi
+fi</code></pre><details class="code-output"><summary>Expected output</summary><pre><code>Attempt 1: 10 -&gt; Too low!
+Attempt 2: 16 -&gt; Too high!
+Attempt 3: 12 -&gt; Too low!
+Attempt 4: 13 -&gt; Correct!
+You won!</code></pre></details></div>
+
+<p>Notice <code>each i, guess in guesses</code> gives you both the zero-based index <code>i</code> and each element <code>guess</code> in one clean line!</p>
+
+<aside class="callout callout-try"><div class="callout-title"><span aria-hidden="true">✎</span> Practice Exercises</div><ol>
+  <li>Change the range in <code>guess.vela</code> to <code>1..=100</code> and give the player 7 tries.</li>
+  <li>Reject guesses outside <code>1..=100</code> with a helpful message and <code>continue</code>.</li>
+  <li>Count how many valid guesses the player actually used (don't count invalid text entries).</li>
+</ol></aside>
+
+<div class="checkpoint"><div class="checkpoint-head">Checkpoint</div><p>In <code>guess.vela</code>, why did we write <code>fixed guess</code> inside the loop instead of <code>flex guess</code>?</p><details><summary>Reveal answer</summary><div class="checkpoint-answer">Because each loop pass creates a fresh <code>guess</code> binding that never gets reassigned within that pass. Using <code>fixed</code> by default makes intent clearer and lets the compiler protect you from accidental edits.</div></details></div>
+<div class="chapter-complete-bar"><span>Finished reading this chapter? Track your progress locally.</span><button type="button" id="mark-complete-btn" class="complete-btn">Mark chapter complete</button></div><nav class="chapter-pager" aria-label="Chapter navigation"><a class="pager-card prev" href="ch01-getting-started.html"><span class="pager-dir">← Previous</span><span class="pager-title">1. Welcome to Vela</span></a><a class="pager-card next" href="ch03-variables-and-types.html"><span class="pager-dir">Next →</span><span class="pager-title">3. Variables, Mutability &amp; Types</span></a></nav></article>
+        <aside class="outline" aria-label="On this page"><div class="outline-title">On this page</div><ul id="outline-list"></ul></aside>
+      </main>
+
+      <footer class="book-footer">
+        The Vela Programming Language · v0.1.6 ·
+        <a href="../vela.html">Language Reference</a> ·
+        <a href="../std.html">Stdlib Docs</a> ·
+        <a href="../ide.html">Vela Studio</a> ·
+        <a href="index.html">Book Cover</a>
+        <div style="margin-top:0.25rem;font-size:0.74rem;opacity:0.8">Shortcuts: <kbd>/</kbd> search · <kbd>←</kbd>/<kbd>→</kbd> prev/next · <kbd>T</kbd> theme · <kbd>S</kbd> sidebar</div>
+      </footer>
+    </div>
+  </div>
+
+  <div class="search-modal" id="search-modal" role="dialog" aria-modal="true" aria-label="Search the Vela Book">
+    <div class="search-dialog">
+      <div class="search-input-row">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input id="search-input" type="search" placeholder="Search chapters, syntax, regions, channels, web, gui…" autocomplete="off">
+        <button type="button" class="icon-btn" onclick="document.getElementById('search-modal').classList.remove('open')" aria-label="Close search">Esc</button>
+      </div>
+      <div class="search-results" id="search-results"></div>
+      <div class="search-foot">
+        <span><kbd>↑</kbd><kbd>↓</kbd> navigate · <kbd>Enter</kbd> open</span>
+        <span>Offline instant search</span>
+      </div>
+    </div>
+  </div>
+
+  <button type="button" class="back-to-top" id="back-to-top" aria-label="Back to top" title="Back to top">↑</button>
+
+  <script src="assets/toc.js"></script>
+  <script src="assets/search-index.js"></script>
+  <script src="assets/book.js"></script>
+</body>
+</html>

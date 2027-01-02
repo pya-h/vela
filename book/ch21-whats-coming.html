@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dawn" data-font="sans" data-width="normal">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>What&#x27;s Coming to Vela — The Vela Book</title>
+  <meta name="description" content="Overview of definite upcoming Vela features: Generational Pools, core developer tooling, standard library essentials, and IDE/platform polish.">
+  <link rel="stylesheet" href="assets/book.css">
+  <script>
+    try {
+      var t = localStorage.getItem("vela-book-theme");
+      if (t) document.documentElement.dataset.theme = t;
+      var f = localStorage.getItem("vela-book-font");
+      if (f) document.documentElement.dataset.font = f;
+      var w = localStorage.getItem("vela-book-width");
+      if (w) document.documentElement.dataset.width = w;
+    } catch (e) {}
+  </script>
+</head>
+<body data-page="ch21-whats-coming.html">
+  <div class="read-progress" id="read-progress" aria-hidden="true"></div>
+  <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+
+  <div class="book-shell">
+    <aside class="sidebar" aria-label="Table of contents">
+      <div class="sidebar-brand">
+        <a class="brand-link" href="index.html">
+          <span class="brand-mark"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v14"/><path d="M12 3c4 4 6 8 6 12H12"/><path d="M4 17h16l-2 4H6l-2-4Z"/></svg></span>
+          <span>The Vela Book</span>
+        </a>
+        <div class="progress-ring-wrap" title="Reading progress">
+          <svg class="progress-ring" viewBox="0 0 24 24" aria-hidden="true">
+            <circle class="progress-ring-track" cx="12" cy="12" r="9"/>
+            <circle class="progress-ring-fill" id="progress-ring-fill" cx="12" cy="12" r="9"/>
+          </svg>
+          <span id="progress-ring-text">0/24</span>
+        </div>
+      </div>
+
+      <div class="sidebar-filter">
+        <input id="sidebar-filter-input" type="search" placeholder="Filter chapters…" aria-label="Filter chapters">
+      </div>
+
+      <nav class="sidebar-nav" id="sidebar-nav"></nav>
+
+      <div class="sidebar-footer">
+        <a href="../vela.html">← All Vela Docs</a>
+        <span class="ver-pill">v0.1.6</span>
+      </div>
+    </aside>
+
+    <div class="main-col">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button type="button" class="icon-btn" id="sidebar-toggle" aria-label="Toggle sidebar" title="Toggle sidebar (S)"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+          <div class="topbar-crumb"><span class="crumb-book">The Vela Book</span><span>›</span><strong>What&#x27;s Coming to Vela</strong></div>
+        </div>
+
+        <div class="topbar-right">
+          <button type="button" class="search-trigger" data-open-search aria-label="Search the book">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            <span class="lbl">Search book…</span>
+            <kbd>/</kbd>
+          </button>
+
+          <div class="settings-wrap">
+            <button type="button" class="icon-btn" id="settings-toggle" aria-label="Reading settings" title="Theme & typography (T cycles theme)"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="3.5"/><path d="M12 3v2.5M12 18.5V21M4.2 7.5l2.2 1.3M17.6 15.2l2.2 1.3M4.2 16.5l2.2-1.3M17.6 8.8l2.2-1.3"/></svg></button>
+            <div class="settings-popover" id="settings-popover" role="dialog" aria-label="Reading preferences">
+              <div class="settings-group">
+                <span class="settings-label">Theme</span>
+                <div class="theme-grid">
+                  <button type="button" class="theme-swatch" data-set-theme="dawn"><span class="swatch-dot" style="background:#faf9f6"></span>Dawn</button>
+                  <button type="button" class="theme-swatch" data-set-theme="sail"><span class="swatch-dot" style="background:#0b1220"></span>Sail</button>
+                  <button type="button" class="theme-swatch" data-set-theme="parchment"><span class="swatch-dot" style="background:#f3ecdd"></span>Parchment</button>
+                  <button type="button" class="theme-swatch" data-set-theme="midnight"><span class="swatch-dot" style="background:#101114"></span>Midnight</button>
+                </div>
+              </div>
+              <div class="settings-group">
+                <span class="settings-label">Reading Font</span>
+                <div class="seg-row">
+                  <button type="button" class="seg-btn" data-set-font="sans">Sans</button>
+                  <button type="button" class="seg-btn" data-set-font="serif">Serif</button>
+                </div>
+              </div>
+              <div class="settings-group">
+                <span class="settings-label">Text Size</span>
+                <div class="seg-row tri">
+                  <button type="button" class="seg-btn" id="font-dec">A−</button>
+                  <span class="size-readout" id="size-readout">16.5px</span>
+                  <button type="button" class="seg-btn" id="font-inc">A+</button>
+                </div>
+              </div>
+              <div class="settings-group">
+                <span class="settings-label">Page Width</span>
+                <div class="seg-row">
+                  <button type="button" class="seg-btn" data-set-width="normal">Focused</button>
+                  <button type="button" class="seg-btn" data-set-width="wide">Wide</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <main class="content-grid">
+        <article class="article"><div class="chapter-eyebrow"><span>Part VI · Mastery &amp; Tooling</span><span class="chapter-meta" id="reading-time"></span></div><h1>21 · What&#x27;s Coming to Vela</h1><p class="lead">A grounded look at the features committed for upcoming Vela releases — from Generational Pools to the everyday tooling and standard-library essentials every production language needs.</p>
+<h2 id="what-belongs-in-this-chapter">What Belongs in This Chapter</h2>
+<p>
+  Vela is actively evolving, yet this chapter intentionally avoids speculative ideas that might or
+  might not land. Everything below falls into two concrete buckets: <strong>committed core additions</strong>
+  such as Generational Pools, and <strong>everyday essentials</strong> that every complete programming
+  language provides for real-world software.
+</p>
+
+<h2 id="generational-pools">Generational Pools</h2>
+<p>
+  Regions excel when allocations share a clean phase — a loop pass, an HTTP request, or a GUI frame.
+  Long-lived systems with constant creation and deletion (games, WebSocket hubs, editors, caches,
+  and cyclic graphs) need a way to <strong>recycle individual items safely</strong> inside a region.
+  That is what <strong>Generational Pools</strong> bring to Vela.
+</p>
+
+<aside class="callout callout-note"><div class="callout-title"><span aria-hidden="true">ℹ</span> Syntax is still being finalized</div><p>Pools are definitely coming to Vela, while their exact surface syntax is still being finalized. This section intentionally focuses on the core concept, benefits, and impact — once Pools ship, this chapter will be expanded with runnable syntax and step-by-step examples.</p></aside>
+
+<figure class="diagram-card"><svg viewBox="0 0 680 170" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Generational Pool handle lookup and stale-handle safety">
+  <rect x="16" y="24" width="160" height="52" rx="10" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.8"/>
+  <text x="96" y="47" font-size="12" font-weight="700" fill="var(--fg)" text-anchor="middle">Live Handle</text>
+  <text x="96" y="65" font-size="11" fill="var(--accent)" text-anchor="middle">(slot: 1, gen: 2)</text>
+
+  <rect x="16" y="96" width="160" height="52" rx="10" fill="var(--danger-soft)" stroke="var(--danger)" stroke-width="1.8"/>
+  <text x="96" y="119" font-size="12" font-weight="700" fill="var(--fg)" text-anchor="middle">Stale Handle</text>
+  <text x="96" y="137" font-size="11" fill="var(--danger)" text-anchor="middle">(slot: 1, gen: 1)</text>
+
+  <path d="M176 50 L236 66" stroke="var(--ok)" stroke-width="2.2" marker-end="url(#p-ok)"/>
+  <path d="M176 122 L236 96" stroke="var(--danger)" stroke-width="2" stroke-dasharray="5 3" marker-end="url(#p-bad)"/>
+
+  <rect x="242" y="18" width="236" height="134" rx="12" fill="var(--bg-subtle)" stroke="var(--border-strong)" stroke-width="1.8"/>
+  <text x="360" y="38" font-size="11.5" font-weight="700" fill="var(--fg-muted)" text-anchor="middle">Pool Arena (inside a region)</text>
+  <rect x="258" y="48" width="204" height="28" rx="6" fill="var(--bg-elev)" stroke="var(--border)"/>
+  <text x="272" y="66" font-size="11" fill="var(--fg-soft)">slot 0 · gen 1 · [item A]</text>
+  <rect x="258" y="82" width="204" height="28" rx="6" fill="var(--ok-soft)" stroke="var(--ok)" stroke-width="1.5"/>
+  <text x="272" y="100" font-size="11" font-weight="700" fill="var(--fg)">slot 1 · gen 2 · [item B]</text>
+  <rect x="258" y="116" width="204" height="28" rx="6" fill="none" stroke="var(--border-strong)" stroke-dasharray="4 3"/>
+  <text x="272" y="134" font-size="11" fill="var(--fg-muted)">slot 2 · gen 4 · (free list)</text>
+
+  <path d="M478 66 L526 52" stroke="var(--ok)" stroke-width="2.2" marker-end="url(#p-ok)"/>
+  <path d="M478 98 L526 118" stroke="var(--danger)" stroke-width="2" stroke-dasharray="5 3" marker-end="url(#p-bad)"/>
+
+  <rect x="532" y="28" width="132" height="46" rx="10" fill="var(--ok-soft)" stroke="var(--ok)" stroke-width="1.6"/>
+  <text x="598" y="50" font-size="11.5" font-weight="700" fill="var(--ok)" text-anchor="middle">gen matches</text>
+  <text x="598" y="66" font-size="10.5" fill="var(--fg-soft)" text-anchor="middle">returns item B</text>
+
+  <rect x="532" y="96" width="132" height="46" rx="10" fill="var(--danger-soft)" stroke="var(--danger)" stroke-width="1.6"/>
+  <text x="598" y="118" font-size="11.5" font-weight="700" fill="var(--danger)" text-anchor="middle">gen mismatch</text>
+  <text x="598" y="134" font-size="10.5" fill="var(--fg-soft)" text-anchor="middle">safely returns none</text>
+
+  <defs>
+    <marker id="p-ok" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto"><path d="M0,1 L7,4 L0,7 Z" fill="var(--ok)"/></marker>
+    <marker id="p-bad" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto"><path d="M0,1 L7,4 L0,7 Z" fill="var(--danger)"/></marker>
+  </defs>
+</svg><figcaption class="diagram-caption">A Generational Pool pairs each reusable slot with a generation counter: removing an item bumps the slot's generation so older handles safely resolve to <code>none</code>.</figcaption></figure>
+
+<h3 id="how-pools-work-conceptually">How Pools Work Conceptually</h3>
+<ul>
+  <li><strong>Reusable slot arena:</strong> A pool lives inside a region and stores objects in indexed slots, keeping a free list of removed positions so new insertions reuse memory in <em>O(1)</em> time.</li>
+  <li><strong>Generation-checked handles:</strong> Instead of returning a raw pointer, inserting hands back a tiny copyable handle containing a <em>(slot index, generation)</em> pair.</li>
+  <li><strong>Safe removal:</strong> Removing an item marks the slot free and bumps its generation counter. Anyone still holding an older handle gets <code>none</code> on lookup rather than reading a dangling pointer or the wrong replacement object.</li>
+  <li><strong>Region cleanup still rules:</strong> When the owning region closes, the entire pool is still freed in one deterministic step — no garbage collector, no manual <code>free()</code> calls, and no reference-count cycle leaks.</li>
+</ul>
+
+<h3 id="what-pools-bring-to-vela">What Pools Bring to Vela</h3>
+<div class="card-grid"><div class="info-card"><div class="info-card-tag">Cyclic Graphs &amp;amp; Trees</div><h4>No GC or weak-ptr pain</h4><p>Nodes store copyable handles to each other, making doubly-linked lists, UI trees, and graphs natural and leak-free.</p></div><div class="info-card"><div class="info-card-tag">Flat Long-Lived Memory</div><h4>No region churn OOM</h4><p>Games, chat hubs, and caches can add and remove millions of objects inside a long-lived region with flat memory.</p></div><div class="info-card"><div class="info-card-tag">Free Weak References</div><h4>Zero dangling observers</h4><p>Any handle naturally becomes invalid the moment its target is removed — resolving safely to <code>none</code>.</p></div><div class="info-card"><div class="info-card-tag">Cross-Thread Handles</div><h4>Easy messaging</h4><p>Plain compact handles can travel freely across <code>Chan[T]</code> and <code>actor</code> boundaries without regional lifetime traps.</p></div></div>
+
+<h3 id="impact-on-performance-existing-code">Impact on Performance &amp; Existing Code</h3>
+<p>
+  <strong>Zero cost when unused:</strong> Programs that rely purely on stack values and lexical regions
+  keep the exact same speed, memory footprint, and binary size. When you <em>do</em> reach for a pool,
+  insert, lookup, and remove stay predictably <em>O(1)</em> with zero GC pauses and zero recursive
+  destructor avalanches — and dense/packed storage modes keep iteration cache-friendly for tight loops.
+</p>
+<p>
+  Introducing pools also unlocks deeper long-term improvements in Vela, such as reclaiming individual
+  large slice buffers and strengthening move semantics for <code>own</code> values.
+</p>
+
+<h2 id="essential-language-ecosystem-foundations-coming-soon">Essential Language &amp; Ecosystem Foundations Coming Soon</h2>
+<p>
+  Beyond Pools, several standard building blocks that developers expect in every mature language are
+  not in Vela yet and are planned as upcoming additions:
+</p>
+
+<div class="table-wrap"><table><thead><tr><th>Area</th><th>What's Coming Soon</th><th>Why It Matters</th></tr></thead><tbody><tr><td><strong>Developer Tooling</strong></td><td>Canonical formatter (<code>vela fmt</code>), project &amp; package manager (<code>vela.toml</code>), doc generator (<code>vela doc</code>), and source-level <code>.vela</code> debugging via <code>#line</code> source maps.</td><td>Consistent formatting, painless dependency sharing, generated API docs, and native stepping in <code>gdb</code> / <code>lldb</code>.</td></tr><tr><td><strong>TLS &amp; Networking</strong></td><td>Native TLS/HTTPS (<code>https://</code>, <code>wss://</code>), UDP sockets, and full streaming request/response bodies in <code>std/web</code>.</td><td>Production web services and API clients need encrypted transport out of the box.</td></tr><tr><td><strong>OS, Paths &amp; Processes</strong></td><td>Cross-platform path manipulation, directory creation/walking, file metadata, and spawning child processes with pipes and exit codes.</td><td>Essential for CLI tools, build scripts, automation, and desktop apps.</td></tr><tr><td><strong>Crypto, Encoding &amp; Compression</strong></td><td>SHA-256, HMAC, secure random bytes, Base64, Hex, URL encoding, and zlib/gzip helpers.</td><td>Common foundations for auth tokens, checksums, web payloads, and storage.</td></tr><tr><td><strong>Text, Regex &amp; Dates</strong></td><td>Regular expressions, full UTF-8 codepoint iteration, formatted numeric precision, and ISO-8601 date/calendar helpers in <code>std/time</code>.</td><td>Everyday validation, parsing, logging, and internationalized text handling.</td></tr><tr><td><strong>Core Collections</strong></td><td>Standard <code>Set</code>, double-ended queue (deque), and priority queue / binary heap.</td><td>Avoids rewriting fundamental data structures across projects.</td></tr><tr><td><strong>IDE &amp; Desktop Backends</strong></td><td>Symbol rename, find all references, and quick fixes in <code>vela lsp</code> / Vela Studio; native macOS and Windows window backends for <code>std/gui</code> alongside Linux X11 and headless mode.</td><td>Smooth refactoring workflows and cross-platform native desktop apps.</td></tr></tbody></table></div>
+
+<aside class="callout callout-tip"><div class="callout-title"><span aria-hidden="true">✦</span> Building with confidence today</div><p>Everything you learned in Chapters 1–20 — regions, immutability by default, shapes, kinds, exhaustive matching, explicit errors, channels, commitments, actors, SafeBlocks, and events — is Vela's durable core. Upcoming additions like Pools, tooling, and expanded stdlib modules are cleanly additive, so code you write today stays idiomatic as Vela grows.</p></aside>
+<div class="chapter-complete-bar"><span>Finished reading this chapter? Track your progress locally.</span><button type="button" id="mark-complete-btn" class="complete-btn">Mark chapter complete</button></div><nav class="chapter-pager" aria-label="Chapter navigation"><a class="pager-card prev" href="ch20-tooling-and-debugging.html"><span class="pager-dir">← Previous</span><span class="pager-title">20. Tooling, Vela Studio &amp; Debugging</span></a><a class="pager-card next" href="appendix-a-keywords-and-operators.html"><span class="pager-dir">Next →</span><span class="pager-title">A. Keywords, Modifiers &amp; Operators</span></a></nav></article>
+        <aside class="outline" aria-label="On this page"><div class="outline-title">On this page</div><ul id="outline-list"></ul></aside>
+      </main>
+
+      <footer class="book-footer">
+        The Vela Programming Language · v0.1.6 ·
+        <a href="../vela.html">Language Reference</a> ·
+        <a href="../std.html">Stdlib Docs</a> ·
+        <a href="../ide.html">Vela Studio</a> ·
+        <a href="index.html">Book Cover</a>
+        <div style="margin-top:0.25rem;font-size:0.74rem;opacity:0.8">Shortcuts: <kbd>/</kbd> search · <kbd>←</kbd>/<kbd>→</kbd> prev/next · <kbd>T</kbd> theme · <kbd>S</kbd> sidebar</div>
+      </footer>
+    </div>
+  </div>
+
+  <div class="search-modal" id="search-modal" role="dialog" aria-modal="true" aria-label="Search the Vela Book">
+    <div class="search-dialog">
+      <div class="search-input-row">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input id="search-input" type="search" placeholder="Search chapters, syntax, regions, channels, web, gui…" autocomplete="off">
+        <button type="button" class="icon-btn" onclick="document.getElementById('search-modal').classList.remove('open')" aria-label="Close search">Esc</button>
+      </div>
+      <div class="search-results" id="search-results"></div>
+      <div class="search-foot">
+        <span><kbd>↑</kbd><kbd>↓</kbd> navigate · <kbd>Enter</kbd> open</span>
+        <span>Offline instant search</span>
+      </div>
+    </div>
+  </div>
+
+  <button type="button" class="back-to-top" id="back-to-top" aria-label="Back to top" title="Back to top">↑</button>
+
+  <script src="assets/toc.js"></script>
+  <script src="assets/search-index.js"></script>
+  <script src="assets/book.js"></script>
+</body>
+</html>

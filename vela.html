@@ -6269,7 +6269,7 @@ CC=clang ./target/debug/vela program.vela -o program</pre>
         <li><code>vela test [path] [--filter &lt;pattern&gt;] [--release | --quick] [--cc &lt;cmd&gt;] [--no-notices] [--repeat-warnings]</code>:
           scans the given file or directory for tasks annotated with the <code>#test</code> decorator (defaulting to <code>--quick</code>), builds and runs each test in an isolated process, and reports ok, FAILED, traps, or failure values.</li>
         <li><code>vela lsp</code> / <code>vela --help | --version</code>:
-          launches the native Language Server Protocol daemon for editor integrations, prints usage, or prints the version (<code>vela 0.1.5</code>).</li>
+          launches the native Language Server Protocol daemon for editor integrations, prints usage, or prints the version (<code>vela 0.1.6</code>).</li>
       </ul>
       <pre>./target/debug/vela program.vela --emit-c -o program.c
 cc -std=c11 -O2 -ffunction-sections -fdata-sections -Wl,--gc-sections -I runtime program.c -o program -lm -lpthread</pre>

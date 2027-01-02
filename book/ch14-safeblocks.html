@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dawn" data-font="sans" data-width="normal">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SafeBlocks &amp; Shared State — The Vela Book</title>
+  <meta name="description" content="The safe qualifier, Tier 1 automatic &amp;{...} locks, Tier 2 explicit stripes &amp;[...]{...}, bounded waits, and choosing concurrency tools.">
+  <link rel="stylesheet" href="assets/book.css">
+  <script>
+    try {
+      var t = localStorage.getItem("vela-book-theme");
+      if (t) document.documentElement.dataset.theme = t;
+      var f = localStorage.getItem("vela-book-font");
+      if (f) document.documentElement.dataset.font = f;
+      var w = localStorage.getItem("vela-book-width");
+      if (w) document.documentElement.dataset.width = w;
+    } catch (e) {}
+  </script>
+</head>
+<body data-page="ch14-safeblocks.html">
+  <div class="read-progress" id="read-progress" aria-hidden="true"></div>
+  <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+
+  <div class="book-shell">
+    <aside class="sidebar" aria-label="Table of contents">
+      <div class="sidebar-brand">
+        <a class="brand-link" href="index.html">
+          <span class="brand-mark"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v14"/><path d="M12 3c4 4 6 8 6 12H12"/><path d="M4 17h16l-2 4H6l-2-4Z"/></svg></span>
+          <span>The Vela Book</span>
+        </a>
+        <div class="progress-ring-wrap" title="Reading progress">
+          <svg class="progress-ring" viewBox="0 0 24 24" aria-hidden="true">
+            <circle class="progress-ring-track" cx="12" cy="12" r="9"/>
+            <circle class="progress-ring-fill" id="progress-ring-fill" cx="12" cy="12" r="9"/>
+          </svg>
+          <span id="progress-ring-text">0/24</span>
+        </div>
+      </div>
+
+      <div class="sidebar-filter">
+        <input id="sidebar-filter-input" type="search" placeholder="Filter chapters…" aria-label="Filter chapters">
+      </div>
+
+      <nav class="sidebar-nav" id="sidebar-nav"></nav>
+
+      <div class="sidebar-footer">
+        <a href="../vela.html">← All Vela Docs</a>
+        <span class="ver-pill">v0.1.6</span>
+      </div>
+    </aside>
+
+    <div class="main-col">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button type="button" class="icon-btn" id="sidebar-toggle" aria-label="Toggle sidebar" title="Toggle sidebar (S)"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+          <div class="topbar-crumb"><span class="crumb-book">The Vela Book</span><span>›</span><strong>SafeBlocks &amp; Shared State</strong></div>
+        </div>
+
+        <div class="topbar-right">
+          <button type="button" class="search-trigger" data-open-search aria-label="Search the book">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            <span class="lbl">Search book…</span>
+            <kbd>/</kbd>
+          </button>
+
+          <div class="settings-wrap">
+            <button type="button" class="icon-btn" id="settings-toggle" aria-label="Reading settings" title="Theme & typography (T cycles theme)"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="3.5"/><path d="M12 3v2.5M12 18.5V21M4.2 7.5l2.2 1.3M17.6 15.2l2.2 1.3M4.2 16.5l2.2-1.3M17.6 8.8l2.2-1.3"/></svg></button>
+            <div class="settings-popover" id="settings-popover" role="dialog" aria-label="Reading preferences">
+              <div class="settings-group">
+                <span class="settings-label">Theme</span>
+                <div class="theme-grid">
+                  <button type="button" class="theme-swatch" data-set-theme="dawn"><span class="swatch-dot" style="background:#faf9f6"></span>Dawn</button>
+                  <button type="button" class="theme-swatch" data-set-theme="sail"><span class="swatch-dot" style="background:#0b1220"></span>Sail</button>
+                  <button type="button" class="theme-swatch" data-set-theme="parchment"><span class="swatch-dot" style="background:#f3ecdd"></span>Parchment</button>
+                  <button type="button" class="theme-swatch" data-set-theme="midnight"><span class="swatch-dot" style="background:#101114"></span>Midnight</button>
+                </div>
+              </div>
+              <div class="settings-group">
+                <span class="settings-label">Reading Font</span>
+                <div class="seg-row">
+                  <button type="button" class="seg-btn" data-set-font="sans">Sans</button>
+                  <button type="button" class="seg-btn" data-set-font="serif">Serif</button>
+                </div>
+              </div>
+              <div class="settings-group">
+                <span class="settings-label">Text Size</span>
+                <div class="seg-row tri">
+                  <button type="button" class="seg-btn" id="font-dec">A−</button>
+                  <span class="size-readout" id="size-readout">16.5px</span>
+                  <button type="button" class="seg-btn" id="font-inc">A+</button>
+                </div>
+              </div>
+              <div class="settings-group">
+                <span class="settings-label">Page Width</span>
+                <div class="seg-row">
+                  <button type="button" class="seg-btn" data-set-width="normal">Focused</button>
+                  <button type="button" class="seg-btn" data-set-width="wide">Wide</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <main class="content-grid">
+        <article class="article"><div class="chapter-eyebrow"><span>Part IV · Concurrency &amp; Reactivity</span><span class="chapter-meta" id="reading-time"></span></div><h1>14 · SafeBlocks &amp; Shared State</h1><p class="lead">When you genuinely want fast shared-memory state (like a sharded cache or bank ledger), SafeBlocks give you opt-in, deadlock-free read/write locking.</p>
+<h2 id="opt-in-shared-memory-with-safe">Opt-In Shared Memory With safe</h2>
+<p>
+  Channels and actors eliminate shared memory altogether — which is great for most code.
+  Yet for ultra-fast shared counters, lookup caches, or sharded tables, locking in place can be
+  even faster. Vela's <strong>SafeBlocks</strong> make shared memory safe by enforcing one rule:
+  <strong>you can only read or mutate a <code>safe</code> value inside a SafeBlock.</strong>
+</p>
+
+<figure class="diagram-card"><svg viewBox="0 0 680 132" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="SafeBlock automatic deadlock-free lock ordering">
+  <rect x="18" y="28" width="166" height="74" rx="10" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.6"/>
+  <text x="101" y="56" font-size="12" font-weight="700" fill="var(--fg)" text-anchor="middle">Worker 1</text>
+  <text x="101" y="76" font-size="11" fill="var(--fg-soft)" text-anchor="middle">transfer(&amp;a, &amp;b)</text>
+
+  <rect x="496" y="28" width="166" height="74" rx="10" fill="var(--accent-2-soft)" stroke="var(--accent-2)" stroke-width="1.6"/>
+  <text x="579" y="56" font-size="12" font-weight="700" fill="var(--fg)" text-anchor="middle">Worker 2</text>
+  <text x="579" y="76" font-size="11" fill="var(--fg-soft)" text-anchor="middle">transfer(&amp;b, &amp;a)</text>
+
+  <path d="M184 65 L234 65" stroke="var(--accent)" stroke-width="2" marker-end="url(#s-arr)"/>
+  <path d="M496 65 L446 65" stroke="var(--accent-2)" stroke-width="2" marker-end="url(#s-arr2)"/>
+
+  <rect x="242" y="20" width="196" height="90" rx="12" fill="var(--ok-soft)" stroke="var(--ok)" stroke-width="2"/>
+  <text x="340" y="48" font-size="12" font-weight="700" fill="var(--ok)" text-anchor="middle">Both lock in same order</text>
+  <text x="340" y="68" font-size="11" fill="var(--fg)" text-anchor="middle">1. lower address lock first</text>
+  <text x="340" y="86" font-size="11" fill="var(--fg)" text-anchor="middle">2. higher address lock second</text>
+  <text x="340" y="102" font-size="10" fill="var(--fg-soft)" text-anchor="middle">duplicates removed → no deadlock</text>
+
+  <defs>
+    <marker id="s-arr" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto"><path d="M0,1 L7,4 L0,7 Z" fill="var(--accent)"/></marker>
+    <marker id="s-arr2" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto"><path d="M0,1 L7,4 L0,7 Z" fill="var(--accent-2)"/></marker>
+  </defs>
+</svg><figcaption class="diagram-caption">Tier 1 SafeBlocks sort locks by address and remove duplicates automatically, making opposite-order transfer deadlocks impossible.</figcaption></figure>
+
+<h2 id="tier-1-automatic-deadlock-free-locking">Tier 1: Automatic Deadlock-Free Locking (&amp;{ ... })</h2>
+<p>
+  In Tier 1, you just write <code>&amp;{ ... }</code> around the critical section. The compiler infers
+  every <code>safe</code> value you touch, chooses shared read locks vs. exclusive write locks, sorts
+  all locks by address to prevent deadlocks, deduplicates self-transfers, and releases locks on every
+  exit path (including early <code>&lt;-</code> returns):
+</p>
+
+<div class="code-card" data-verify="run" data-file="safeblock_tier1.vela" data-expected="conserved total = 1000"><div class="code-header"><span class="code-title"><span class="code-dot" aria-hidden="true"></span>safeblock_tier1.vela</span><div class="code-actions"><span class="code-badge-verified" title="Compiled and tested with vela 0.1.6">✓ Verified</span><span class="code-lang">vela</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div></div><pre><code data-lang="vela">shape Account
+    id: int
+    balance: int
+fi
+
+task transfer(safe&amp; from: Account, safe&amp; to: Account, amount: int) -&gt; bool
+    &amp;{
+        when from.balance &lt; amount
+            &lt;- false
+        fi
+        from.balance -= amount
+        to.balance += amount
+        &lt;- true
+    }
+fi
+
+task worker(safe&amp; a: Account, safe&amp; b: Account, rounds: int)
+    each i in 0..rounds
+        transfer(&amp;a, &amp;b, 1)
+    fi
+fi
+
+task main()
+    safe flex checking = Account { id: 1, balance: 500 }
+    safe flex savings = Account { id: 2, balance: 500 }
+
+    ; Opposite lock orders run concurrently with ZERO deadlock!
+    fixed t1 = rush worker(&amp;checking, &amp;savings, 200)
+    fixed t2 = rush worker(&amp;savings, &amp;checking, 200)
+    &lt;&lt;- t1
+    &lt;&lt;- t2
+
+    fixed total = &amp;{ checking.balance + savings.balance }
+    show("conserved total = ", total)
+fi</code></pre><details class="code-output"><summary>Expected output</summary><pre><code>conserved total = 1000</code></pre></details></div>
+
+<h2 id="tier-2-explicit-stripes-read-locks">Tier 2: Explicit Stripes &amp; Read Locks (&amp;[...]{ ... })</h2>
+<p>
+  When working with sharded collections like <code>[safe int#8]</code>, Tier 2 lets you lock just the
+  exact stripe you need — with <code>fixed&amp;</code> for concurrent readers or <code>flex&amp;</code>
+  for exclusive writers:
+</p>
+
+<div class="code-card" data-verify="run" data-file="safeblock_tier2.vela" data-expected="bucket[2] = 45"><div class="code-header"><span class="code-title"><span class="code-dot" aria-hidden="true"></span>safeblock_tier2.vela</span><div class="code-actions"><span class="code-badge-verified" title="Compiled and tested with vela 0.1.6">✓ Verified</span><span class="code-lang">vela</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div></div><pre><code data-lang="vela">task bump_stripe(safe&amp; buckets: [safe int#8], idx: int, delta: int)
+    &amp;[flex&amp; slot = &amp;buckets[idx]] {
+        slot += delta
+    }
+fi
+
+task read_stripe(safe fixed&amp; buckets: [safe int#8], idx: int) -&gt; int
+    &amp;[fixed&amp; slot = &amp;buckets[idx]] {
+        &lt;- slot
+    }
+fi
+
+task main()
+    safe flex buckets: [safe int#8] = [10, 20, 30, 40, 50, 60, 70, 80]
+    bump_stripe(&amp;buckets, 2, 15)
+    show("bucket[2] = ", read_stripe(&amp;buckets, 2))
+fi</code></pre><details class="code-output"><summary>Expected output</summary><pre><code>bucket[2] = 45</code></pre></details></div>
+
+<h2 id="bounded-waits-lockerror">Bounded Waits &amp; LockError</h2>
+<p>
+  Add <code>after ms</code> inside a Tier 2 header to avoid waiting forever under heavy contention.
+  The block becomes failable and integrates cleanly with Vela's Plan B error handling
+  (<code>TimedOut</code>, <code>Cancelled</code>, <code>Poisoned</code>):
+</p>
+
+<div class="code-card"><div class="code-header"><span class="code-title"><span class="code-dot" aria-hidden="true"></span>snippet — bounded lock wait</span><div class="code-actions"><span class="code-lang">vela</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div></div><pre><code data-lang="vela">fixed ok: bool = &amp;[flex&amp; counter, after 50] {
+    counter++
+    true
+} { failure err
+    match err
+    case TimedOut = false
+    case Cancelled = false
+    case Poisoned = false
+    fi
+}</code></pre></div>
+
+<h2 id="choosing-your-concurrency-tool">Choosing Your Concurrency Tool</h2>
+<div class="table-wrap"><table><thead><tr><th>Need</th><th>Best Tool</th><th>Why</th></tr></thead><tbody><tr><td>Run independent tasks in parallel</td><td><code>rush</code> + <code>Commitment</code></td><td>Structured, colorless, zero boilerplate.</td></tr><tr><td>Work queues, pipelines, fan-out</td><td><code>Chan[own T]</code> + <code>select</code></td><td>Clear backpressure &amp; linear ownership.</td></tr><tr><td>Isolated stateful service / logger</td><td><code>actor</code></td><td>Lock-free sequential mailbox on M:N pool.</td></tr><tr><td>Fast shared cache / sharded table</td><td><code>safe</code> + SafeBlocks</td><td>Read-scaling rwlocks, deadlock-free sorting.</td></tr></tbody></table></div>
+
+<div class="checkpoint"><div class="checkpoint-head">Checkpoint</div><p>Why can <code>transfer(&amp;checking, &amp;savings, 1)</code> and <code>transfer(&amp;savings, &amp;checking, 1)</code> run simultaneously without deadlocking?</p><details><summary>Reveal answer</summary><div class="checkpoint-answer">Tier 1 SafeBlocks sort the locks by memory address before acquiring them, so both threads always lock in the exact same global order — and deduplicate self-transfers like <code>transfer(&amp;a, &amp;a, 50)</code>.</div></details></div>
+<div class="chapter-complete-bar"><span>Finished reading this chapter? Track your progress locally.</span><button type="button" id="mark-complete-btn" class="complete-btn">Mark chapter complete</button></div><nav class="chapter-pager" aria-label="Chapter navigation"><a class="pager-card prev" href="ch13-actors.html"><span class="pager-dir">← Previous</span><span class="pager-title">13. Actors &amp; Isolated State</span></a><a class="pager-card next" href="ch15-events.html"><span class="pager-dir">Next →</span><span class="pager-title">15. Reactive Events</span></a></nav></article>
+        <aside class="outline" aria-label="On this page"><div class="outline-title">On this page</div><ul id="outline-list"></ul></aside>
+      </main>
+
+      <footer class="book-footer">
+        The Vela Programming Language · v0.1.6 ·
+        <a href="../vela.html">Language Reference</a> ·
+        <a href="../std.html">Stdlib Docs</a> ·
+        <a href="../ide.html">Vela Studio</a> ·
+        <a href="index.html">Book Cover</a>
+        <div style="margin-top:0.25rem;font-size:0.74rem;opacity:0.8">Shortcuts: <kbd>/</kbd> search · <kbd>←</kbd>/<kbd>→</kbd> prev/next · <kbd>T</kbd> theme · <kbd>S</kbd> sidebar</div>
+      </footer>
+    </div>
+  </div>
+
+  <div class="search-modal" id="search-modal" role="dialog" aria-modal="true" aria-label="Search the Vela Book">
+    <div class="search-dialog">
+      <div class="search-input-row">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input id="search-input" type="search" placeholder="Search chapters, syntax, regions, channels, web, gui…" autocomplete="off">
+        <button type="button" class="icon-btn" onclick="document.getElementById('search-modal').classList.remove('open')" aria-label="Close search">Esc</button>
+      </div>
+      <div class="search-results" id="search-results"></div>
+      <div class="search-foot">
+        <span><kbd>↑</kbd><kbd>↓</kbd> navigate · <kbd>Enter</kbd> open</span>
+        <span>Offline instant search</span>
+      </div>
+    </div>
+  </div>
+
+  <button type="button" class="back-to-top" id="back-to-top" aria-label="Back to top" title="Back to top">↑</button>
+
+  <script src="assets/toc.js"></script>
+  <script src="assets/search-index.js"></script>
+  <script src="assets/book.js"></script>
+</body>
+</html>

@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dawn" data-font="sans" data-width="normal">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Writing Idiomatic, Fast Vela — The Vela Book</title>
+  <meta name="description" content="Idiomatic region patterns, binding choices, modeling with kinds/patterns, concurrency guide, and performance highlights.">
+  <link rel="stylesheet" href="assets/book.css">
+  <script>
+    try {
+      var t = localStorage.getItem("vela-book-theme");
+      if (t) document.documentElement.dataset.theme = t;
+      var f = localStorage.getItem("vela-book-font");
+      if (f) document.documentElement.dataset.font = f;
+      var w = localStorage.getItem("vela-book-width");
+      if (w) document.documentElement.dataset.width = w;
+    } catch (e) {}
+  </script>
+</head>
+<body data-page="ch19-writing-idiomatic-vela.html">
+  <div class="read-progress" id="read-progress" aria-hidden="true"></div>
+  <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+
+  <div class="book-shell">
+    <aside class="sidebar" aria-label="Table of contents">
+      <div class="sidebar-brand">
+        <a class="brand-link" href="index.html">
+          <span class="brand-mark"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v14"/><path d="M12 3c4 4 6 8 6 12H12"/><path d="M4 17h16l-2 4H6l-2-4Z"/></svg></span>
+          <span>The Vela Book</span>
+        </a>
+        <div class="progress-ring-wrap" title="Reading progress">
+          <svg class="progress-ring" viewBox="0 0 24 24" aria-hidden="true">
+            <circle class="progress-ring-track" cx="12" cy="12" r="9"/>
+            <circle class="progress-ring-fill" id="progress-ring-fill" cx="12" cy="12" r="9"/>
+          </svg>
+          <span id="progress-ring-text">0/24</span>
+        </div>
+      </div>
+
+      <div class="sidebar-filter">
+        <input id="sidebar-filter-input" type="search" placeholder="Filter chapters…" aria-label="Filter chapters">
+      </div>
+
+      <nav class="sidebar-nav" id="sidebar-nav"></nav>
+
+      <div class="sidebar-footer">
+        <a href="../vela.html">← All Vela Docs</a>
+        <span class="ver-pill">v0.1.6</span>
+      </div>
+    </aside>
+
+    <div class="main-col">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button type="button" class="icon-btn" id="sidebar-toggle" aria-label="Toggle sidebar" title="Toggle sidebar (S)"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+          <div class="topbar-crumb"><span class="crumb-book">The Vela Book</span><span>›</span><strong>Writing Idiomatic, Fast Vela</strong></div>
+        </div>
+
+        <div class="topbar-right">
+          <button type="button" class="search-trigger" data-open-search aria-label="Search the book">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            <span class="lbl">Search book…</span>
+            <kbd>/</kbd>
+          </button>
+
+          <div class="settings-wrap">
+            <button type="button" class="icon-btn" id="settings-toggle" aria-label="Reading settings" title="Theme & typography (T cycles theme)"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="3.5"/><path d="M12 3v2.5M12 18.5V21M4.2 7.5l2.2 1.3M17.6 15.2l2.2 1.3M4.2 16.5l2.2-1.3M17.6 8.8l2.2-1.3"/></svg></button>
+            <div class="settings-popover" id="settings-popover" role="dialog" aria-label="Reading preferences">
+              <div class="settings-group">
+                <span class="settings-label">Theme</span>
+                <div class="theme-grid">
+                  <button type="button" class="theme-swatch" data-set-theme="dawn"><span class="swatch-dot" style="background:#faf9f6"></span>Dawn</button>
+                  <button type="button" class="theme-swatch" data-set-theme="sail"><span class="swatch-dot" style="background:#0b1220"></span>Sail</button>
+                  <button type="button" class="theme-swatch" data-set-theme="parchment"><span class="swatch-dot" style="background:#f3ecdd"></span>Parchment</button>
+                  <button type="button" class="theme-swatch" data-set-theme="midnight"><span class="swatch-dot" style="background:#101114"></span>Midnight</button>
+                </div>
+              </div>
+              <div class="settings-group">
+                <span class="settings-label">Reading Font</span>
+                <div class="seg-row">
+                  <button type="button" class="seg-btn" data-set-font="sans">Sans</button>
+                  <button type="button" class="seg-btn" data-set-font="serif">Serif</button>
+                </div>
+              </div>
+              <div class="settings-group">
+                <span class="settings-label">Text Size</span>
+                <div class="seg-row tri">
+                  <button type="button" class="seg-btn" id="font-dec">A−</button>
+                  <span class="size-readout" id="size-readout">16.5px</span>
+                  <button type="button" class="seg-btn" id="font-inc">A+</button>
+                </div>
+              </div>
+              <div class="settings-group">
+                <span class="settings-label">Page Width</span>
+                <div class="seg-row">
+                  <button type="button" class="seg-btn" data-set-width="normal">Focused</button>
+                  <button type="button" class="seg-btn" data-set-width="wide">Wide</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <main class="content-grid">
+        <article class="article"><div class="chapter-eyebrow"><span>Part VI · Mastery &amp; Tooling</span><span class="chapter-meta" id="reading-time"></span></div><h1>19 · Writing Idiomatic, Fast Vela</h1><p class="lead">Bring everything together with the mental models that make Vela code clean, safe, tiny, and blazing fast.</p>
+<h2 id="five-habits-of-fluent-vela-programmers">Five Habits of Fluent Vela Programmers</h2>
+<div class="card-grid"><div class="info-card"><div class="info-card-tag">1. Default to fixed</div><h4>Narrow mutability</h4><p>Reach for <code>fixed</code> first; step up to <code>bind</code>, <code>hold</code>, or <code>flex</code> only when mutation is genuinely needed.</p></div><div class="info-card"><div class="info-card-tag">2. Think in phases</div><h4>One region per unit of work</h4><p>Loops, HTTP requests, and GUI frames each get a scratch region; only survivors get <code>.copy() at kept</code>.</p></div><div class="info-card"><div class="info-card-tag">3. Model states as kinds</div><h4>Let match verify you</h4><p>Prefer exhaustive <code>kind</code> variants and <code>T ~ E</code> over sentinel ints (<code>-1</code>) or boolean flags.</p></div><div class="info-card"><div class="info-card-tag">4. Handle errors inline</div><h4>Crisp Plan B blocks</h4><p>Use <code>!</code> to propagate and <code>{ failure e ... }</code> or pipes <code>|&gt;</code> to recover cleanly at boundaries.</p></div><div class="info-card"><div class="info-card-tag">5. Pick the lightest concurrency</div><h4>Match the problem</h4><p><code>rush</code> for parallel jobs, <code>Chan</code> for queues, <code>actor</code> for isolated state, <code>safe</code> for fast shared tables.</p></div></div>
+
+<h2 id="why-vela-runs-so-fast-with-tiny-binaries">Why Vela Runs So Fast With Tiny Binaries</h2>
+<p>
+  You rarely need to "optimize early" in Vela because the language design naturally avoids common
+  sources of overhead:
+</p>
+<ul>
+  <li><strong>Stack-first values</strong> — scalars, fixed arrays <code>[T#n]</code>, and small shapes never touch the heap.</li>
+  <li><strong>Bulk-free regions</strong> — allocating millions of short-lived nodes avoids per-object <code>free()</code> calls and GC pauses.</li>
+  <li><strong>ISO C11 backend</strong> — modern C compilers (<code>gcc</code>, <code>clang</code>, <code>zig cc</code>) vectorize tight loops and optimize straight-line code aggressively.</li>
+  <li><strong>Pay only for what you use</strong> — programs without events, actors, or web code don't pay for them.</li>
+</ul>
+
+<p>Selected highlights from Vela's v0.1.6 benchmark suite (compared against C, Rust, Go, and Zig on Linux):</p>
+
+<div class="table-wrap"><table><thead><tr><th>Workload</th><th>Vela Result</th><th>Highlight</th></tr></thead><tbody><tr><td>Binary Trees (depth 16)</td><td><strong>87.9 ms</strong> · 7.5 MB RSS</td><td><strong>#1 overall</strong> — 2.66× faster than C, 3.68× faster than Go.</td></tr><tr><td>Hash Map (5M ops)</td><td><strong>62.6 ms</strong> · 5.8 MB RSS</td><td><strong>#1 speed &amp; RSS</strong> — beats C, Zig, Rust, and Go.</td></tr><tr><td>Sharded Ledger (SafeBlocks)</td><td><strong>6.1 ms</strong> · 1.8 MB RSS</td><td><strong>#1 overall</strong> — beats Rust (6.2 ms), C (9.0 ms), Go (10.7 ms).</td></tr><tr><td>Token Ring (Channels)</td><td><strong>27.3 ms</strong> · 1.5 MB RSS</td><td><strong>#2 overall</strong> — 9.3× faster than C/Rust/Zig pthread baselines.</td></tr><tr><td>HTTP Web Server</td><td><strong>101,528 req/s</strong> · 2.0 MB RSS</td><td><strong>1.91× Go</strong> throughput; <strong>70.3 KB</strong> binary at <code>-O2</code> (stripped).</td></tr></tbody></table></div>
+
+<h2 id="designing-with-patterns-instead-of-inheritance">Designing With Patterns Instead of Inheritance</h2>
+<p>
+  Whenever you're tempted to build a class hierarchy, define a small <code>shape</code> for your data,
+  a <code>pattern</code> for shared behavior (with default methods where helpful), and generic tasks
+  <code>task process&lt;T: MyPattern&gt;(...)</code>. Your code stays flat, transparent, and easy to
+  test.
+</p>
+
+<h2 id="when-in-doubt-keep-it-boring-explicit">When in Doubt, Keep It Boring &amp; Explicit</h2>
+<p>
+  Vela rewards clarity: pass <code>r: region</code> last when a task allocates, prefer
+  <code>m[#k] { default }</code> over unchecked map indexing, close every channel and actor you spawn,
+  and wrap every real module invariant with <code>#test</code> tasks.
+</p>
+
+<div class="checkpoint"><div class="checkpoint-head">Checkpoint</div><p>You need to process 1,000,000 JSON lines from a log file, keeping only a tiny summary map. How should you structure regions?</p><details><summary>Reveal answer</summary><div class="checkpoint-answer">Keep a <code>summary_r</code> outside the loop for the final counts, and open a fresh <code>region line_r default</code> inside the loop body so each line's parsed JSON is freed immediately.</div></details></div>
+<div class="chapter-complete-bar"><span>Finished reading this chapter? Track your progress locally.</span><button type="button" id="mark-complete-btn" class="complete-btn">Mark chapter complete</button></div><nav class="chapter-pager" aria-label="Chapter navigation"><a class="pager-card prev" href="ch18-gui-development.html"><span class="pager-dir">← Previous</span><span class="pager-title">18. GUI Development with std/gui</span></a><a class="pager-card next" href="ch20-tooling-and-debugging.html"><span class="pager-dir">Next →</span><span class="pager-title">20. Tooling, Vela Studio &amp; Debugging</span></a></nav></article>
+        <aside class="outline" aria-label="On this page"><div class="outline-title">On this page</div><ul id="outline-list"></ul></aside>
+      </main>
+
+      <footer class="book-footer">
+        The Vela Programming Language · v0.1.6 ·
+        <a href="../vela.html">Language Reference</a> ·
+        <a href="../std.html">Stdlib Docs</a> ·
+        <a href="../ide.html">Vela Studio</a> ·
+        <a href="index.html">Book Cover</a>
+        <div style="margin-top:0.25rem;font-size:0.74rem;opacity:0.8">Shortcuts: <kbd>/</kbd> search · <kbd>←</kbd>/<kbd>→</kbd> prev/next · <kbd>T</kbd> theme · <kbd>S</kbd> sidebar</div>
+      </footer>
+    </div>
+  </div>
+
+  <div class="search-modal" id="search-modal" role="dialog" aria-modal="true" aria-label="Search the Vela Book">
+    <div class="search-dialog">
+      <div class="search-input-row">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input id="search-input" type="search" placeholder="Search chapters, syntax, regions, channels, web, gui…" autocomplete="off">
+        <button type="button" class="icon-btn" onclick="document.getElementById('search-modal').classList.remove('open')" aria-label="Close search">Esc</button>
+      </div>
+      <div class="search-results" id="search-results"></div>
+      <div class="search-foot">
+        <span><kbd>↑</kbd><kbd>↓</kbd> navigate · <kbd>Enter</kbd> open</span>
+        <span>Offline instant search</span>
+      </div>
+    </div>
+  </div>
+
+  <button type="button" class="back-to-top" id="back-to-top" aria-label="Back to top" title="Back to top">↑</button>
+
+  <script src="assets/toc.js"></script>
+  <script src="assets/search-index.js"></script>
+  <script src="assets/book.js"></script>
+</body>
+</html>

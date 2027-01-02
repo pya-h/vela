@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dawn" data-font="sans" data-width="normal">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Standard Library Reference Map — The Vela Book</title>
+  <meta name="description" content="Overview of all 13 Vela standard library modules in std/.">
+  <link rel="stylesheet" href="assets/book.css">
+  <script>
+    try {
+      var t = localStorage.getItem("vela-book-theme");
+      if (t) document.documentElement.dataset.theme = t;
+      var f = localStorage.getItem("vela-book-font");
+      if (f) document.documentElement.dataset.font = f;
+      var w = localStorage.getItem("vela-book-width");
+      if (w) document.documentElement.dataset.width = w;
+    } catch (e) {}
+  </script>
+</head>
+<body data-page="appendix-b-stdlib-reference.html">
+  <div class="read-progress" id="read-progress" aria-hidden="true"></div>
+  <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+
+  <div class="book-shell">
+    <aside class="sidebar" aria-label="Table of contents">
+      <div class="sidebar-brand">
+        <a class="brand-link" href="index.html">
+          <span class="brand-mark"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v14"/><path d="M12 3c4 4 6 8 6 12H12"/><path d="M4 17h16l-2 4H6l-2-4Z"/></svg></span>
+          <span>The Vela Book</span>
+        </a>
+        <div class="progress-ring-wrap" title="Reading progress">
+          <svg class="progress-ring" viewBox="0 0 24 24" aria-hidden="true">
+            <circle class="progress-ring-track" cx="12" cy="12" r="9"/>
+            <circle class="progress-ring-fill" id="progress-ring-fill" cx="12" cy="12" r="9"/>
+          </svg>
+          <span id="progress-ring-text">0/24</span>
+        </div>
+      </div>
+
+      <div class="sidebar-filter">
+        <input id="sidebar-filter-input" type="search" placeholder="Filter chapters…" aria-label="Filter chapters">
+      </div>
+
+      <nav class="sidebar-nav" id="sidebar-nav"></nav>
+
+      <div class="sidebar-footer">
+        <a href="../vela.html">← All Vela Docs</a>
+        <span class="ver-pill">v0.1.6</span>
+      </div>
+    </aside>
+
+    <div class="main-col">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button type="button" class="icon-btn" id="sidebar-toggle" aria-label="Toggle sidebar" title="Toggle sidebar (S)"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+          <div class="topbar-crumb"><span class="crumb-book">The Vela Book</span><span>›</span><strong>Standard Library Reference Map</strong></div>
+        </div>
+
+        <div class="topbar-right">
+          <button type="button" class="search-trigger" data-open-search aria-label="Search the book">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            <span class="lbl">Search book…</span>
+            <kbd>/</kbd>
+          </button>
+
+          <div class="settings-wrap">
+            <button type="button" class="icon-btn" id="settings-toggle" aria-label="Reading settings" title="Theme & typography (T cycles theme)"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="3.5"/><path d="M12 3v2.5M12 18.5V21M4.2 7.5l2.2 1.3M17.6 15.2l2.2 1.3M4.2 16.5l2.2-1.3M17.6 8.8l2.2-1.3"/></svg></button>
+            <div class="settings-popover" id="settings-popover" role="dialog" aria-label="Reading preferences">
+              <div class="settings-group">
+                <span class="settings-label">Theme</span>
+                <div class="theme-grid">
+                  <button type="button" class="theme-swatch" data-set-theme="dawn"><span class="swatch-dot" style="background:#faf9f6"></span>Dawn</button>
+                  <button type="button" class="theme-swatch" data-set-theme="sail"><span class="swatch-dot" style="background:#0b1220"></span>Sail</button>
+                  <button type="button" class="theme-swatch" data-set-theme="parchment"><span class="swatch-dot" style="background:#f3ecdd"></span>Parchment</button>
+                  <button type="button" class="theme-swatch" data-set-theme="midnight"><span class="swatch-dot" style="background:#101114"></span>Midnight</button>
+                </div>
+              </div>
+              <div class="settings-group">
+                <span class="settings-label">Reading Font</span>
+                <div class="seg-row">
+                  <button type="button" class="seg-btn" data-set-font="sans">Sans</button>
+                  <button type="button" class="seg-btn" data-set-font="serif">Serif</button>
+                </div>
+              </div>
+              <div class="settings-group">
+                <span class="settings-label">Text Size</span>
+                <div class="seg-row tri">
+                  <button type="button" class="seg-btn" id="font-dec">A−</button>
+                  <span class="size-readout" id="size-readout">16.5px</span>
+                  <button type="button" class="seg-btn" id="font-inc">A+</button>
+                </div>
+              </div>
+              <div class="settings-group">
+                <span class="settings-label">Page Width</span>
+                <div class="seg-row">
+                  <button type="button" class="seg-btn" data-set-width="normal">Focused</button>
+                  <button type="button" class="seg-btn" data-set-width="wide">Wide</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <main class="content-grid">
+        <article class="article"><div class="chapter-eyebrow"><span>Appendices</span><span class="chapter-meta" id="reading-time"></span></div><h1>B · Standard Library Reference Map</h1><p class="lead">Every module bundled inside std/ so you know what ships with Vela out of the box.</p>
+<h2 id="all-13-built-in-modules">All 13 Built-In Modules</h2>
+<div class="table-wrap"><table><thead><tr><th>Module</th><th>Key Types &amp; Tasks</th><th>Primary Use</th></tr></thead><tbody><tr><td><code>std/collections</code></td><td><code>map</code>, <code>filter</code>, <code>fold</code>, <code>zip</code>, <code>enumerate</code>, <code>take</code>, <code>skip</code>, <code>find</code>, <code>all</code>, <code>any</code>, <code>sort</code>, <code>sort_by</code>, <code>reverse</code>, <code>binary_search</code>, <code>contains</code>, <code>index_of</code></td><td>Lazy iterators &amp; slice algorithms</td></tr><tr><td><code>std/files</code></td><td><code>File</code>, <code>FileMode</code>, <code>FileState</code>, <code>FileError</code></td><td>Region-scoped disk file I/O</td></tr><tr><td><code>std/gui</code></td><td><code>Window</code>, <code>Canvas</code>, <code>GuiEvent</code>, <code>Point</code>, <code>Size</code>, <code>Rect</code>, <code>Color</code>, <code>Style</code>, <code>Button</code>, <code>Label</code>, <code>TextBox</code>, <code>ListBox</code>, <code>CheckBox</code>, <code>ProgressBar</code>, <code>ImageView</code>, <code>MessageBox</code>, <code>InputBox</code>, <code>VBox</code>, <code>HBox</code>, <code>is_interactive</code></td><td>Software 2D desktop GUIs &amp; headless testing</td></tr><tr><td><code>std/int512</code></td><td><code>Int512</code>, <code>zero512</code>, <code>int512</code>, <code>int512_from_uint64</code>, <code>int512_parse</code></td><td>Exact 512-bit signed integers</td></tr><tr><td><code>std/json</code></td><td><code>Json</code> (incl. <code>BigInt</code>), <code>JsonError</code>, <code>parse</code>, <code>stringify</code>, <code>to_json</code>, <code>json_of</code></td><td>JSON parsing &amp; serialization</td></tr><tr><td><code>std/loops</code></td><td><code>LoopResult&lt;B, M&gt;</code></td><td>Outcomes for value-producing loops</td></tr><tr><td><code>std/math</code></td><td><code>#P</code>, <code>#TAU</code>, <code>#e</code>, <code>sqrt</code>, <code>pow</code>, <code>hypot</code>, <code>sin</code>, <code>cos</code>, <code>tan</code>, <code>exp</code>, <code>log</code>, <code>floor</code>, <code>ceil</code>, <code>round</code>, <code>fabs</code>, <code>abs</code>, <code>sign</code>, <code>min</code>, <code>max</code>, <code>clamp</code>, <code>is_nan</code>, <code>is_inf</code>, <code>is_finite</code></td><td>Math constants &amp; numeric utilities</td></tr><tr><td><code>std/random</code></td><td><code>Rng</code>, <code>random_int</code>, <code>random_float</code>, <code>random_bool</code>, <code>shuffle</code>, <code>choice</code></td><td>Random generation &amp; shuffling</td></tr><tr><td><code>std/sync</code></td><td><code>channel&lt;T&gt;(capacity)</code> (wraps <code>chan_new</code>)</td><td>Channel convenience helper</td></tr><tr><td><code>std/sys</code></td><td><code>args</code>, <code>cwd</code>, <code>flag</code>, <code>env</code>, <code>os_env</code>, <code>env_parsed</code>, <code>envs&lt;T&gt;</code>, <code>os_envs&lt;T&gt;</code>, <code>exit</code>, <code>EnvNameCastModes</code></td><td>CLI flags, env vars &amp; <code>.env</code> loading</td></tr><tr><td><code>std/time</code></td><td><code>Duration</code>, <code>now_ms</code>, <code>now_unix</code>, <code>monotonic_ns</code>, <code>monotonic_ms</code>, <code>sleep</code></td><td>Clocks &amp; sleeping</td></tr><tr><td><code>std/txt</code></td><td><code>starts_with</code>, <code>ends_with</code>, <code>contains</code>, <code>eq_ignore_case</code>, <code>find</code>, <code>rfind</code>, <code>trim</code>, <code>trim_start</code>, <code>trim_end</code>, <code>strip_prefix</code>, <code>strip_suffix</code>, <code>split</code>, <code>lines</code>, <code>replace</code>, <code>join</code>, <code>repeat</code>, <code>to_lower</code>, <code>to_upper</code>, <code>is_digit</code>, <code>is_alpha</code>, <code>is_alnum</code>, <code>is_space</code></td><td>UTF-8 text helpers</td></tr><tr><td><code>std/web</code></td><td><code>Server</code>, <code>Router</code>, <code>Request</code>, <code>Response</code>, <code>Client</code>, <code>fetch</code>, <code>WebSocket</code>, <code>sse</code>, <code>stream</code>, <code>serve</code>, <code>serve_concurrent</code>, <code>serve_files</code>, <code>RpcServer</code>, <code>JsonRpcConn</code>, <code>WebError</code></td><td>HTTP/1.1, WebSockets, SSE, static files, JSON-RPC</td></tr></tbody></table></div>
+
+<aside class="callout callout-note"><div class="callout-title"><span aria-hidden="true">ℹ</span> Explore the full API docs</div><p>For exhaustive method signatures and extra examples for each module, see the <a href="../std.html">Standard Library Reference</a>.</p></aside>
+<div class="chapter-complete-bar"><span>Finished reading this chapter? Track your progress locally.</span><button type="button" id="mark-complete-btn" class="complete-btn">Mark chapter complete</button></div><nav class="chapter-pager" aria-label="Chapter navigation"><a class="pager-card prev" href="appendix-a-keywords-and-operators.html"><span class="pager-dir">← Previous</span><span class="pager-title">A. Keywords, Modifiers &amp; Operators</span></a><a class="pager-card next" href="appendix-c-coming-from-other-languages.html"><span class="pager-dir">Next →</span><span class="pager-title">C. Coming from Rust, Go, Python &amp; C</span></a></nav></article>
+        <aside class="outline" aria-label="On this page"><div class="outline-title">On this page</div><ul id="outline-list"></ul></aside>
+      </main>
+
+      <footer class="book-footer">
+        The Vela Programming Language · v0.1.6 ·
+        <a href="../vela.html">Language Reference</a> ·
+        <a href="../std.html">Stdlib Docs</a> ·
+        <a href="../ide.html">Vela Studio</a> ·
+        <a href="index.html">Book Cover</a>
+        <div style="margin-top:0.25rem;font-size:0.74rem;opacity:0.8">Shortcuts: <kbd>/</kbd> search · <kbd>←</kbd>/<kbd>→</kbd> prev/next · <kbd>T</kbd> theme · <kbd>S</kbd> sidebar</div>
+      </footer>
+    </div>
+  </div>
+
+  <div class="search-modal" id="search-modal" role="dialog" aria-modal="true" aria-label="Search the Vela Book">
+    <div class="search-dialog">
+      <div class="search-input-row">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input id="search-input" type="search" placeholder="Search chapters, syntax, regions, channels, web, gui…" autocomplete="off">
+        <button type="button" class="icon-btn" onclick="document.getElementById('search-modal').classList.remove('open')" aria-label="Close search">Esc</button>
+      </div>
+      <div class="search-results" id="search-results"></div>
+      <div class="search-foot">
+        <span><kbd>↑</kbd><kbd>↓</kbd> navigate · <kbd>Enter</kbd> open</span>
+        <span>Offline instant search</span>
+      </div>
+    </div>
+  </div>
+
+  <button type="button" class="back-to-top" id="back-to-top" aria-label="Back to top" title="Back to top">↑</button>
+
+  <script src="assets/toc.js"></script>
+  <script src="assets/search-index.js"></script>
+  <script src="assets/book.js"></script>
+</body>
+</html>
