@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dawn" data-font="sans" data-width="normal">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Channels, Ownership &amp; Select — The Vela Book</title>
+  <meta name="description" content="Chan[T], Chan[own T], dispatch/-&gt;&gt;, wait_and_receive/&lt;&lt;-, receive, close, and multi-channel select.">
+  <link rel="stylesheet" href="assets/book.css">
+  <script>
+    try {
+      var t = localStorage.getItem("vela-book-theme");
+      if (t) document.documentElement.dataset.theme = t;
+      var f = localStorage.getItem("vela-book-font");
+      if (f) document.documentElement.dataset.font = f;
+      var w = localStorage.getItem("vela-book-width");
+      if (w) document.documentElement.dataset.width = w;
+    } catch (e) {}
+  </script>
+</head>
+<body data-page="ch11-channels-and-ownership.html">
+  <div class="read-progress" id="read-progress" aria-hidden="true"></div>
+  <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+
+  <div class="book-shell">
+    <aside class="sidebar" aria-label="Table of contents">
+      <div class="sidebar-brand">
+        <a class="brand-link" href="index.html">
+          <span class="brand-mark"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v14"/><path d="M12 3c4 4 6 8 6 12H12"/><path d="M4 17h16l-2 4H6l-2-4Z"/></svg></span>
+          <span>The Vela Book</span>
+        </a>
+        <div class="progress-ring-wrap" title="Reading progress">
+          <svg class="progress-ring" viewBox="0 0 24 24" aria-hidden="true">
+            <circle class="progress-ring-track" cx="12" cy="12" r="9"/>
+            <circle class="progress-ring-fill" id="progress-ring-fill" cx="12" cy="12" r="9"/>
+          </svg>
+          <span id="progress-ring-text">0/23</span>
+        </div>
+      </div>
+
+      <div class="sidebar-filter">
+        <input id="sidebar-filter-input" type="search" placeholder="Filter chapters…" aria-label="Filter chapters">
+      </div>
+
+      <nav class="sidebar-nav" id="sidebar-nav"></nav>
+
+      <div class="sidebar-footer">
+        <a href="../vela.html">← All Vela Docs</a>
+        <span class="ver-pill">v0.1.6</span>
+      </div>
+    </aside>
+
+    <div class="main-col">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button type="button" class="icon-btn" id="sidebar-toggle" aria-label="Toggle sidebar" title="Toggle sidebar (S)"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+          <div class="topbar-crumb"><span class="crumb-book">The Vela Book</span><span>›</span><strong>Channels, Ownership &amp; Select</strong></div>
+        </div>
+
+        <div class="topbar-right">
+          <button type="button" class="search-trigger" data-open-search aria-label="Search the book">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            <span class="lbl">Search book…</span>
+            <kbd>/</kbd>
+          </button>
+
+          <div class="settings-wrap">
+            <button type="button" class="icon-btn" id="settings-toggle" aria-label="Reading settings" title="Theme & typography (T cycles theme)"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="3.5"/><path d="M12 3v2.5M12 18.5V21M4.2 7.5l2.2 1.3M17.6 15.2l2.2 1.3M4.2 16.5l2.2-1.3M17.6 8.8l2.2-1.3"/></svg></button>
+            <div class="settings-popover" id="settings-popover" role="dialog" aria-label="Reading preferences">
+              <div class="settings-group">
+                <span class="settings-label">Theme</span>
+                <div class="theme-grid">
+                  <button type="button" class="theme-swatch" data-set-theme="dawn"><span class="swatch-dot" style="background:#faf9f6"></span>Dawn</button>
+                  <button type="button" class="theme-swatch" data-set-theme="sail"><span class="swatch-dot" style="background:#0b1220"></span>Sail</button>
+                  <button type="button" class="theme-swatch" data-set-theme="parchment"><span class="swatch-dot" style="background:#f3ecdd"></span>Parchment</button>
+                  <button type="button" class="theme-swatch" data-set-theme="midnight"><span class="swatch-dot" style="background:#101114"></span>Midnight</button>
+                </div>
+              </div>
+              <div class="settings-group">
+                <span class="settings-label">Reading Font</span>
+                <div class="seg-row">
+                  <button type="button" class="seg-btn" data-set-font="sans">Sans</button>
+                  <button type="button" class="seg-btn" data-set-font="serif">Serif</button>
+                </div>
+              </div>
+              <div class="settings-group">
+                <span class="settings-label">Text Size</span>
+                <div class="seg-row tri">
+                  <button type="button" class="seg-btn" id="font-dec">A−</button>
+                  <span class="size-readout" id="size-readout">16.5px</span>
+                  <button type="button" class="seg-btn" id="font-inc">A+</button>
+                </div>
+              </div>
+              <div class="settings-group">
+                <span class="settings-label">Page Width</span>
+                <div class="seg-row">
+                  <button type="button" class="seg-btn" data-set-width="normal">Focused</button>
+                  <button type="button" class="seg-btn" data-set-width="wide">Wide</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <main class="content-grid">
+        <article class="article"><div class="chapter-eyebrow"><span>Part IV · Concurrency &amp; Reactivity</span><span class="chapter-meta" id="reading-time"></span></div><h1>11 · Channels, Ownership &amp; Select</h1><p class="lead">Pass messages safely between concurrent tasks with bounded channels, linear own moves, and Go-inspired select multiplexing.</p>
+<h2 id="vela-s-concurrency-toolkit">Vela's Concurrency Toolkit</h2>
+<p>Vela gives you <strong>four clean, composable primitives</strong> — pick the one that fits your problem:</p>
+
+<div class="card-grid"><div class="info-card"><div class="info-card-tag">Channels</div><h4>Message queues</h4><p>Bounded FIFO pipes (<code>Chan[T]</code>) with optional linear ownership transfer (<code>own</code>) and <code>select</code>.</p></div><div class="info-card"><div class="info-card-tag">Commitments</div><h4>Structured async</h4><p>Launch concurrent work with <code>rush</code> and await results with <code>&lt;&lt;-</code> — zero function coloring!</p></div><div class="info-card"><div class="info-card-tag">Actors</div><h4>Isolated state</h4><p>Encapsulate mutable state behind a typed FIFO mailbox scheduled on an M:N worker pool.</p></div><div class="info-card"><div class="info-card-tag">SafeBlocks</div><h4>Shared memory</h4><p>Opt-in <code>safe</code> state with deadlock-free automatic locking and sharded read/write stripes.</p></div></div>
+
+<h2 id="bounded-channels-ownership-transfer">Bounded Channels &amp; Ownership Transfer</h2>
+<p>
+  Create a bounded channel with <code>chan_new&lt;T&gt;(capacity)</code> (or <code>std/sync</code>'s
+  <code>channel&lt;T&gt;(capacity)</code>). When you want single-owner transfer so neither side can race
+  on the same struct, use <code>Chan[own T]</code> and send with <code>own value</code>:
+</p>
+
+<figure class="diagram-card"><svg viewBox="0 0 680 148" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Ownership transfer across a bounded channel">
+  <rect x="20" y="34" width="150" height="80" rx="10" fill="var(--accent-soft)" stroke="var(--accent)" stroke-width="1.8"/>
+  <text x="95" y="64" font-size="13" font-weight="700" fill="var(--fg)" text-anchor="middle">Producer</text>
+  <text x="95" y="84" font-size="11" fill="var(--fg-soft)" text-anchor="middle">own j1 -&gt;&gt; jobs</text>
+  <text x="95" y="100" font-size="10" fill="var(--danger)" text-anchor="middle">j1 moved (unusable here)</text>
+
+  <path d="M174 74 L226 74" stroke="var(--accent)" stroke-width="2.4" marker-end="url(#c-arr)"/>
+
+  <rect x="234" y="42" width="212" height="64" rx="10" fill="var(--bg-subtle)" stroke="var(--border-strong)" stroke-width="2"/>
+  <text x="340" y="32" font-size="11" font-weight="700" fill="var(--fg-muted)" text-anchor="middle">Chan[own Job]  (bounded FIFO)</text>
+  <rect x="250" y="56" width="52" height="36" rx="5" fill="var(--accent-2-soft)" stroke="var(--accent-2)"/>
+  <text x="276" y="79" font-size="11" font-weight="700" fill="var(--accent-2)" text-anchor="middle">j1</text>
+  <rect x="314" y="56" width="52" height="36" rx="5" fill="var(--accent-2-soft)" stroke="var(--accent-2)"/>
+  <text x="340" y="79" font-size="11" font-weight="700" fill="var(--accent-2)" text-anchor="middle">j2</text>
+  <rect x="378" y="56" width="52" height="36" rx="5" fill="none" stroke="var(--border-strong)" stroke-dasharray="4 3"/>
+  <text x="404" y="79" font-size="10" fill="var(--fg-muted)" text-anchor="middle">free</text>
+
+  <path d="M450 74 L502 74" stroke="var(--ok)" stroke-width="2.4" marker-end="url(#c-ok)"/>
+
+  <rect x="510" y="34" width="150" height="80" rx="10" fill="var(--ok-soft)" stroke="var(--ok)" stroke-width="1.8"/>
+  <text x="585" y="64" font-size="13" font-weight="700" fill="var(--fg)" text-anchor="middle">Consumer</text>
+  <text x="585" y="84" font-size="11" fill="var(--fg-soft)" text-anchor="middle">job &lt;&lt;- jobs</text>
+  <text x="585" y="100" font-size="10" fill="var(--ok)" text-anchor="middle">sole owner of job</text>
+
+  <defs>
+    <marker id="c-arr" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto"><path d="M0,1 L7,4 L0,7 Z" fill="var(--accent)"/></marker>
+    <marker id="c-ok" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto"><path d="M0,1 L7,4 L0,7 Z" fill="var(--ok)"/></marker>
+  </defs>
+</svg><figcaption class="diagram-caption">Sending with <code>own</code> moves the value through the channel; the compiler forbids touching the original variable afterward.</figcaption></figure>
+
+<div class="code-card" data-verify="run" data-file="channels_demo.vela" data-expected="queued: 2/3
+first=#1 encode
+second=#2 upload"><div class="code-header"><span class="code-title"><span class="code-dot" aria-hidden="true"></span>channels_demo.vela</span><div class="code-actions"><span class="code-badge-verified" title="Compiled and tested with vela 0.1.6">✓ Verified</span><span class="code-lang">vela</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div></div><pre><code data-lang="vela">shape Job
+    id: int
+    label: text
+fi
+
+task main()
+    fixed jobs = chan_new&lt;own Job&gt;(3)
+
+    flex j1 = Job { id: 1, label: "encode" }
+    dispatch(jobs, own j1)
+    ; Reading j1 here is a compile error — ownership has moved!
+
+    flex j2 = Job { id: 2, label: "upload" }
+    jobs.dispatch(own j2)
+    show("queued: ", jobs.len, "/", jobs.cap)
+
+    fixed first = jobs.wait_and_receive()
+    fixed second = jobs.receive() { Job { id: 0, label: "empty" } }
+    show("first=#", first.id, " ", first.label)
+    show("second=#", second.id, " ", second.label)
+
+    jobs.close()
+fi</code></pre><details class="code-output"><summary>Expected output</summary><pre><code>queued: 2/3
+first=#1 encode
+second=#2 upload</code></pre></details></div>
+
+<p>You can also use the crisp arrow shortcuts everywhere:</p>
+<ul>
+  <li><code>val -&gt;&gt; ch</code> sends <code>val</code> into <code>ch</code> (equivalent to <code>dispatch</code>).</li>
+  <li><code>fixed v = &lt;&lt;- ch</code> receives from <code>ch</code>, waiting until an item arrives (equivalent to <code>wait_and_receive</code>).</li>
+  <li><code>ch.receive()</code> is non-blocking and returns <code>maybe T</code>.</li>
+  <li><code>ch.close()</code> closes the channel cleanly so receivers know no more items are coming.</li>
+</ul>
+
+<h2 id="multiplexing-with-select">Multiplexing With select</h2>
+<p>
+  <code>select</code> lets you wait across multiple channel receives, bounded sends, channel closes
+  (<code>case none &lt;&lt;- ch</code>), timeouts (<code>case after ms</code>), and non-blocking
+  <code>otherwise</code> branches — and it can even return a value directly!
+</p>
+
+<div class="code-card" data-verify="run" data-file="select_demo.vela" data-expected="send status: sent
+got: num=42
+alerts channel closed"><div class="code-header"><span class="code-title"><span class="code-dot" aria-hidden="true"></span>select_demo.vela</span><div class="code-actions"><span class="code-badge-verified" title="Compiled and tested with vela 0.1.6">✓ Verified</span><span class="code-lang">vela</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div></div><pre><code data-lang="vela">task main()
+    region r default
+    fixed inbox = chan_new&lt;int&gt;(1)
+    fixed alerts = chan_new&lt;text&gt;(1)
+
+    ; Non-blocking send with select
+    fixed status = select
+        case 42 -&gt;&gt; inbox = "sent"
+        otherwise = "full"
+    fi
+    show("send status: ", status)
+
+    ; Receive from whichever channel is ready
+    fixed got = select
+        case n &lt;&lt;- inbox = "num={n}" at r
+        case msg &lt;&lt;- alerts = "alert:" + msg at r
+        case after 50 = "timeout"
+    fi
+    show("got: ", got)
+
+    ; Detect closed channel cleanly
+    alerts.close()
+    select
+        case n &lt;&lt;- inbox
+            show("unexpected: ", n)
+        case none &lt;&lt;- alerts
+            show("alerts channel closed")
+    fi
+
+    inbox.close()
+fi</code></pre><details class="code-output"><summary>Expected output</summary><pre><code>send status: sent
+got: num=42
+alerts channel closed</code></pre></details></div>
+
+<aside class="callout callout-warn"><div class="callout-title"><span aria-hidden="true">▲</span> Always close channels you create</div><p>Vela does not silently close channels when a region ends, because another task may still be holding the handle. Call <code>ch.close()</code> once no more messages will be sent so receivers and actors shut down cleanly.</p></aside>
+
+<div class="checkpoint"><div class="checkpoint-head">Checkpoint</div><p>What happens in <code>select</code> if you write a send arm like <code>case own item -&gt;&gt; ch</code> and the channel is full so <code>otherwise</code> runs?</p><details><summary>Reveal answer</summary><div class="checkpoint-answer">Ownership of <code>item</code> is <strong>not</strong> moved when that arm doesn't fire — you can keep using <code>item</code> safely afterwards.</div></details></div>
+<div class="chapter-complete-bar"><span>Finished reading this chapter? Track your progress locally.</span><button type="button" id="mark-complete-btn" class="complete-btn">Mark chapter complete</button></div><nav class="chapter-pager" aria-label="Chapter navigation"><a class="pager-card prev" href="ch10-modules-and-testing.html"><span class="pager-dir">← Previous</span><span class="pager-title">10. Modules, Organization &amp; Testing</span></a><a class="pager-card next" href="ch12-commitments.html"><span class="pager-dir">Next →</span><span class="pager-title">12. Structured Concurrency with Commitments</span></a></nav></article>
+        <aside class="outline" aria-label="On this page"><div class="outline-title">On this page</div><ul id="outline-list"></ul></aside>
+      </main>
+
+      <footer class="book-footer">
+        The Vela Programming Language · v0.1.6 ·
+        <a href="../vela.html">Language Reference</a> ·
+        <a href="../std.html">Stdlib Docs</a> ·
+        <a href="../ide.html">Vela Studio</a> ·
+        <a href="index.html">Book Cover</a>
+        <div style="margin-top:0.25rem;font-size:0.74rem;opacity:0.8">Shortcuts: <kbd>/</kbd> search · <kbd>←</kbd>/<kbd>→</kbd> prev/next · <kbd>T</kbd> theme · <kbd>S</kbd> sidebar</div>
+      </footer>
+    </div>
+  </div>
+
+  <div class="search-modal" id="search-modal" role="dialog" aria-modal="true" aria-label="Search the Vela Book">
+    <div class="search-dialog">
+      <div class="search-input-row">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input id="search-input" type="search" placeholder="Search chapters, syntax, regions, channels, web, gui…" autocomplete="off">
+        <button type="button" class="icon-btn" onclick="document.getElementById('search-modal').classList.remove('open')" aria-label="Close search">Esc</button>
+      </div>
+      <div class="search-results" id="search-results"></div>
+      <div class="search-foot">
+        <span><kbd>↑</kbd><kbd>↓</kbd> navigate · <kbd>Enter</kbd> open</span>
+        <span>Offline instant search</span>
+      </div>
+    </div>
+  </div>
+
+  <script src="assets/toc.js"></script>
+  <script src="assets/search-index.js"></script>
+  <script src="assets/book.js"></script>
+</body>
+</html>

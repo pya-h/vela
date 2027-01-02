@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dawn" data-font="sans" data-width="normal">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Actors &amp; Isolated State — The Vela Book</title>
+  <meta name="description" content="Declaring actors, on Msg handlers, spawn, request-reply channels, actor pipelines, and graceful .close().">
+  <link rel="stylesheet" href="assets/book.css">
+  <script>
+    try {
+      var t = localStorage.getItem("vela-book-theme");
+      if (t) document.documentElement.dataset.theme = t;
+      var f = localStorage.getItem("vela-book-font");
+      if (f) document.documentElement.dataset.font = f;
+      var w = localStorage.getItem("vela-book-width");
+      if (w) document.documentElement.dataset.width = w;
+    } catch (e) {}
+  </script>
+</head>
+<body data-page="ch13-actors.html">
+  <div class="read-progress" id="read-progress" aria-hidden="true"></div>
+  <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+
+  <div class="book-shell">
+    <aside class="sidebar" aria-label="Table of contents">
+      <div class="sidebar-brand">
+        <a class="brand-link" href="index.html">
+          <span class="brand-mark"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v14"/><path d="M12 3c4 4 6 8 6 12H12"/><path d="M4 17h16l-2 4H6l-2-4Z"/></svg></span>
+          <span>The Vela Book</span>
+        </a>
+        <div class="progress-ring-wrap" title="Reading progress">
+          <svg class="progress-ring" viewBox="0 0 24 24" aria-hidden="true">
+            <circle class="progress-ring-track" cx="12" cy="12" r="9"/>
+            <circle class="progress-ring-fill" id="progress-ring-fill" cx="12" cy="12" r="9"/>
+          </svg>
+          <span id="progress-ring-text">0/23</span>
+        </div>
+      </div>
+
+      <div class="sidebar-filter">
+        <input id="sidebar-filter-input" type="search" placeholder="Filter chapters…" aria-label="Filter chapters">
+      </div>
+
+      <nav class="sidebar-nav" id="sidebar-nav"></nav>
+
+      <div class="sidebar-footer">
+        <a href="../vela.html">← All Vela Docs</a>
+        <span class="ver-pill">v0.1.6</span>
+      </div>
+    </aside>
+
+    <div class="main-col">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button type="button" class="icon-btn" id="sidebar-toggle" aria-label="Toggle sidebar" title="Toggle sidebar (S)"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+          <div class="topbar-crumb"><span class="crumb-book">The Vela Book</span><span>›</span><strong>Actors &amp; Isolated State</strong></div>
+        </div>
+
+        <div class="topbar-right">
+          <button type="button" class="search-trigger" data-open-search aria-label="Search the book">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            <span class="lbl">Search book…</span>
+            <kbd>/</kbd>
+          </button>
+
+          <div class="settings-wrap">
+            <button type="button" class="icon-btn" id="settings-toggle" aria-label="Reading settings" title="Theme & typography (T cycles theme)"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="3.5"/><path d="M12 3v2.5M12 18.5V21M4.2 7.5l2.2 1.3M17.6 15.2l2.2 1.3M4.2 16.5l2.2-1.3M17.6 8.8l2.2-1.3"/></svg></button>
+            <div class="settings-popover" id="settings-popover" role="dialog" aria-label="Reading preferences">
+              <div class="settings-group">
+                <span class="settings-label">Theme</span>
+                <div class="theme-grid">
+                  <button type="button" class="theme-swatch" data-set-theme="dawn"><span class="swatch-dot" style="background:#faf9f6"></span>Dawn</button>
+                  <button type="button" class="theme-swatch" data-set-theme="sail"><span class="swatch-dot" style="background:#0b1220"></span>Sail</button>
+                  <button type="button" class="theme-swatch" data-set-theme="parchment"><span class="swatch-dot" style="background:#f3ecdd"></span>Parchment</button>
+                  <button type="button" class="theme-swatch" data-set-theme="midnight"><span class="swatch-dot" style="background:#101114"></span>Midnight</button>
+                </div>
+              </div>
+              <div class="settings-group">
+                <span class="settings-label">Reading Font</span>
+                <div class="seg-row">
+                  <button type="button" class="seg-btn" data-set-font="sans">Sans</button>
+                  <button type="button" class="seg-btn" data-set-font="serif">Serif</button>
+                </div>
+              </div>
+              <div class="settings-group">
+                <span class="settings-label">Text Size</span>
+                <div class="seg-row tri">
+                  <button type="button" class="seg-btn" id="font-dec">A−</button>
+                  <span class="size-readout" id="size-readout">16.5px</span>
+                  <button type="button" class="seg-btn" id="font-inc">A+</button>
+                </div>
+              </div>
+              <div class="settings-group">
+                <span class="settings-label">Page Width</span>
+                <div class="seg-row">
+                  <button type="button" class="seg-btn" data-set-width="normal">Focused</button>
+                  <button type="button" class="seg-btn" data-set-width="wide">Wide</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <main class="content-grid">
+        <article class="article"><div class="chapter-eyebrow"><span>Part IV · Concurrency &amp; Reactivity</span><span class="chapter-meta" id="reading-time"></span></div><h1>13 · Actors &amp; Isolated State</h1><p class="lead">Encapsulate private mutable state inside typed actors that process one message at a time on Vela's M:N worker pool.</p>
+<h2 id="what-is-an-actor">What Is an Actor?</h2>
+<p>
+  An <strong>actor</strong> owns private mutable state that no other task can touch directly.
+  Instead, callers send typed messages into the actor's FIFO mailbox using <code>.dispatch(...)</code>.
+  The actor processes one message at a time on Vela's shared M:N worker pool — so you get zero lock
+  contention and zero data races by construction.
+</p>
+
+<figure class="diagram-card"><svg viewBox="0 0 680 156" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Actor mailbox and isolated state">
+  <rect x="20" y="28" width="128" height="36" rx="8" fill="var(--accent-soft)" stroke="var(--accent)"/>
+  <text x="84" y="51" font-size="11.5" font-weight="600" fill="var(--fg)" text-anchor="middle">Caller A</text>
+  <rect x="20" y="88" width="128" height="36" rx="8" fill="var(--accent-soft)" stroke="var(--accent)"/>
+  <text x="84" y="111" font-size="11.5" font-weight="600" fill="var(--fg)" text-anchor="middle">Caller B</text>
+
+  <path d="M148 46 L216 70" stroke="var(--accent)" stroke-width="2" marker-end="url(#a-arr)"/>
+  <path d="M148 106 L216 84" stroke="var(--accent)" stroke-width="2" marker-end="url(#a-arr)"/>
+
+  <rect x="224" y="48" width="166" height="58" rx="10" fill="var(--bg-subtle)" stroke="var(--border-strong)" stroke-width="1.8"/>
+  <text x="307" y="38" font-size="11" font-weight="700" fill="var(--fg-muted)" text-anchor="middle">FIFO Mailbox</text>
+  <text x="307" y="74" font-size="11" font-weight="600" fill="var(--accent-2)" text-anchor="middle">Increment(5) · Get(ch)</text>
+  <text x="307" y="92" font-size="10" fill="var(--fg-muted)" text-anchor="middle">serialized messages</text>
+
+  <path d="M390 77 L446 77" stroke="var(--ok)" stroke-width="2.2" marker-end="url(#a-ok)"/>
+
+  <rect x="454" y="24" width="206" height="106" rx="12" fill="var(--ok-soft)" stroke="var(--ok)" stroke-width="2"/>
+  <text x="557" y="50" font-size="13" font-weight="700" fill="var(--ok)" text-anchor="middle">actor Counter</text>
+  <text x="557" y="74" font-size="11.5" fill="var(--fg)" text-anchor="middle">private state: count</text>
+  <text x="557" y="94" font-size="10.5" fill="var(--fg-soft)" text-anchor="middle">runs one handler at a time</text>
+  <text x="557" y="112" font-size="10.5" fill="var(--fg-soft)" text-anchor="middle">on M:N worker pool</text>
+
+  <defs>
+    <marker id="a-arr" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto"><path d="M0,1 L7,4 L0,7 Z" fill="var(--accent)"/></marker>
+    <marker id="a-ok" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto"><path d="M0,1 L7,4 L0,7 Z" fill="var(--ok)"/></marker>
+  </defs>
+</svg><figcaption class="diagram-caption">Multiple callers send messages concurrently; the actor processes them strictly in order with exclusive access to its state.</figcaption></figure>
+
+<h2 id="defining-spawning-an-actor">Defining &amp; Spawning an Actor</h2>
+<p>
+  List the actor's state fields in its header, then declare one <code>on Message(...)</code> handler
+  per message. To ask an actor for a value back, include a reply channel <code>reply: Chan[T]</code>
+  in the message — the classic request–reply pattern:
+</p>
+
+<div class="code-card" data-verify="run" data-file="actor_counter.vela" data-expected="after increments: 30
+after reset: 0"><div class="code-header"><span class="code-title"><span class="code-dot" aria-hidden="true"></span>actor_counter.vela</span><div class="code-actions"><span class="code-badge-verified" title="Compiled and tested with vela 0.1.6">✓ Verified</span><span class="code-lang">vela</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div></div><pre><code data-lang="vela">actor Counter(count: int)
+    on Increment(step: int)
+        count += step
+    fi
+
+    on Reset()
+        count = 0
+    fi
+
+    on Get(reply: Chan[int])
+        reply.dispatch(count)
+    fi
+fi
+
+task main()
+    fixed counter = spawn Counter(10)
+    counter.dispatch(Counter.Increment(5))
+    counter.dispatch(Counter.Increment(15))
+
+    fixed reply = chan_new&lt;int&gt;(1)
+    counter.dispatch(Counter.Get(reply))
+    show("after increments: ", &lt;&lt;- reply)
+
+    counter.dispatch(Counter.Reset())
+    counter.dispatch(Counter.Get(reply))
+    show("after reset: ", &lt;&lt;- reply)
+
+    reply.close()
+    counter.close()
+fi</code></pre><details class="code-output"><summary>Expected output</summary><pre><code>after increments: 30
+after reset: 0</code></pre></details></div>
+
+<h2 id="composing-actor-pipelines">Composing Actor Pipelines</h2>
+<p>
+  An actor can hold handles to other actors using the type <code>Actor[Other]</code>! That makes
+  fan-in/fan-out pipelines remarkably clean:
+</p>
+
+<div class="code-card" data-verify="run" data-file="actor_pipeline.vela" data-expected="pipeline total = 82"><div class="code-header"><span class="code-title"><span class="code-dot" aria-hidden="true"></span>actor_pipeline.vela</span><div class="code-actions"><span class="code-badge-verified" title="Compiled and tested with vela 0.1.6">✓ Verified</span><span class="code-lang">vela</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div></div><pre><code data-lang="vela">actor Aggregator(total: int)
+    on Add(n: int)
+        total += n
+    fi
+
+    on Summary(reply: Chan[int])
+        reply.dispatch(total)
+    fi
+fi
+
+actor Worker(id: int, agg: Actor[Aggregator])
+    on Run(a: int, b: int, done: Chan[int])
+        fixed out = a * b
+        agg.dispatch(Aggregator.Add(out))
+        done.dispatch(out)
+    fi
+fi
+
+task main()
+    fixed agg = spawn Aggregator(0)
+    fixed w1 = spawn Worker(1, agg)
+    fixed w2 = spawn Worker(2, agg)
+
+    fixed d1 = chan_new&lt;int&gt;(1)
+    fixed d2 = chan_new&lt;int&gt;(1)
+    w1.dispatch(Worker.Run(6, 7, d1))
+    w2.dispatch(Worker.Run(5, 8, d2))
+    &lt;&lt;- d1
+    &lt;&lt;- d2
+
+    fixed summary = chan_new&lt;int&gt;(1)
+    agg.dispatch(Aggregator.Summary(summary))
+    show("pipeline total = ", &lt;&lt;- summary)
+
+    d1.close()
+    d2.close()
+    summary.close()
+    w1.close()
+    w2.close()
+    agg.close()
+fi</code></pre><details class="code-output"><summary>Expected output</summary><pre><code>pipeline total = 82</code></pre></details></div>
+
+<aside class="callout callout-note"><div class="callout-title"><span aria-hidden="true">ℹ</span> Actors vs. Events</div><p><strong>Actors</strong> run asynchronously on background worker threads with queued mailboxes — ideal for concurrent services, counters, loggers, and pipelines. <strong>Events</strong> (Chapter 15) run synchronously when a field changes or a method is called — ideal for validation, auditing, and reactive hooks.</p></aside>
+
+<div class="checkpoint"><div class="checkpoint-head">Checkpoint</div><p>Why is calling <code>actor.close()</code> important at the end of an actor's life?</p><details><summary>Reveal answer</summary><div class="checkpoint-answer">It closes the actor's mailbox so its worker finishes queued messages and exits cleanly instead of sitting alive waiting for messages that will never arrive.</div></details></div>
+<div class="chapter-complete-bar"><span>Finished reading this chapter? Track your progress locally.</span><button type="button" id="mark-complete-btn" class="complete-btn">Mark chapter complete</button></div><nav class="chapter-pager" aria-label="Chapter navigation"><a class="pager-card prev" href="ch12-commitments.html"><span class="pager-dir">← Previous</span><span class="pager-title">12. Structured Concurrency with Commitments</span></a><a class="pager-card next" href="ch14-safeblocks.html"><span class="pager-dir">Next →</span><span class="pager-title">14. SafeBlocks &amp; Shared State</span></a></nav></article>
+        <aside class="outline" aria-label="On this page"><div class="outline-title">On this page</div><ul id="outline-list"></ul></aside>
+      </main>
+
+      <footer class="book-footer">
+        The Vela Programming Language · v0.1.6 ·
+        <a href="../vela.html">Language Reference</a> ·
+        <a href="../std.html">Stdlib Docs</a> ·
+        <a href="../ide.html">Vela Studio</a> ·
+        <a href="index.html">Book Cover</a>
+        <div style="margin-top:0.25rem;font-size:0.74rem;opacity:0.8">Shortcuts: <kbd>/</kbd> search · <kbd>←</kbd>/<kbd>→</kbd> prev/next · <kbd>T</kbd> theme · <kbd>S</kbd> sidebar</div>
+      </footer>
+    </div>
+  </div>
+
+  <div class="search-modal" id="search-modal" role="dialog" aria-modal="true" aria-label="Search the Vela Book">
+    <div class="search-dialog">
+      <div class="search-input-row">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input id="search-input" type="search" placeholder="Search chapters, syntax, regions, channels, web, gui…" autocomplete="off">
+        <button type="button" class="icon-btn" onclick="document.getElementById('search-modal').classList.remove('open')" aria-label="Close search">Esc</button>
+      </div>
+      <div class="search-results" id="search-results"></div>
+      <div class="search-foot">
+        <span><kbd>↑</kbd><kbd>↓</kbd> navigate · <kbd>Enter</kbd> open</span>
+        <span>Offline instant search</span>
+      </div>
+    </div>
+  </div>
+
+  <script src="assets/toc.js"></script>
+  <script src="assets/search-index.js"></script>
+  <script src="assets/book.js"></script>
+</body>
+</html>

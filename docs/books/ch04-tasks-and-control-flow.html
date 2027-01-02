@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dawn" data-font="sans" data-width="normal">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Tasks &amp; Control Flow — The Vela Book</title>
+  <meta name="description" content="Task declarations, parameters, multiple returns, when, loop, each, break = val, finally, and assert.">
+  <link rel="stylesheet" href="assets/book.css">
+  <script>
+    try {
+      var t = localStorage.getItem("vela-book-theme");
+      if (t) document.documentElement.dataset.theme = t;
+      var f = localStorage.getItem("vela-book-font");
+      if (f) document.documentElement.dataset.font = f;
+      var w = localStorage.getItem("vela-book-width");
+      if (w) document.documentElement.dataset.width = w;
+    } catch (e) {}
+  </script>
+</head>
+<body data-page="ch04-tasks-and-control-flow.html">
+  <div class="read-progress" id="read-progress" aria-hidden="true"></div>
+  <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+
+  <div class="book-shell">
+    <aside class="sidebar" aria-label="Table of contents">
+      <div class="sidebar-brand">
+        <a class="brand-link" href="index.html">
+          <span class="brand-mark"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v14"/><path d="M12 3c4 4 6 8 6 12H12"/><path d="M4 17h16l-2 4H6l-2-4Z"/></svg></span>
+          <span>The Vela Book</span>
+        </a>
+        <div class="progress-ring-wrap" title="Reading progress">
+          <svg class="progress-ring" viewBox="0 0 24 24" aria-hidden="true">
+            <circle class="progress-ring-track" cx="12" cy="12" r="9"/>
+            <circle class="progress-ring-fill" id="progress-ring-fill" cx="12" cy="12" r="9"/>
+          </svg>
+          <span id="progress-ring-text">0/23</span>
+        </div>
+      </div>
+
+      <div class="sidebar-filter">
+        <input id="sidebar-filter-input" type="search" placeholder="Filter chapters…" aria-label="Filter chapters">
+      </div>
+
+      <nav class="sidebar-nav" id="sidebar-nav"></nav>
+
+      <div class="sidebar-footer">
+        <a href="../vela.html">← All Vela Docs</a>
+        <span class="ver-pill">v0.1.6</span>
+      </div>
+    </aside>
+
+    <div class="main-col">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button type="button" class="icon-btn" id="sidebar-toggle" aria-label="Toggle sidebar" title="Toggle sidebar (S)"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+          <div class="topbar-crumb"><span class="crumb-book">The Vela Book</span><span>›</span><strong>Tasks &amp; Control Flow</strong></div>
+        </div>
+
+        <div class="topbar-right">
+          <button type="button" class="search-trigger" data-open-search aria-label="Search the book">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            <span class="lbl">Search book…</span>
+            <kbd>/</kbd>
+          </button>
+
+          <div class="settings-wrap">
+            <button type="button" class="icon-btn" id="settings-toggle" aria-label="Reading settings" title="Theme & typography (T cycles theme)"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="3.5"/><path d="M12 3v2.5M12 18.5V21M4.2 7.5l2.2 1.3M17.6 15.2l2.2 1.3M4.2 16.5l2.2-1.3M17.6 8.8l2.2-1.3"/></svg></button>
+            <div class="settings-popover" id="settings-popover" role="dialog" aria-label="Reading preferences">
+              <div class="settings-group">
+                <span class="settings-label">Theme</span>
+                <div class="theme-grid">
+                  <button type="button" class="theme-swatch" data-set-theme="dawn"><span class="swatch-dot" style="background:#faf9f6"></span>Dawn</button>
+                  <button type="button" class="theme-swatch" data-set-theme="sail"><span class="swatch-dot" style="background:#0b1220"></span>Sail</button>
+                  <button type="button" class="theme-swatch" data-set-theme="parchment"><span class="swatch-dot" style="background:#f3ecdd"></span>Parchment</button>
+                  <button type="button" class="theme-swatch" data-set-theme="midnight"><span class="swatch-dot" style="background:#101114"></span>Midnight</button>
+                </div>
+              </div>
+              <div class="settings-group">
+                <span class="settings-label">Reading Font</span>
+                <div class="seg-row">
+                  <button type="button" class="seg-btn" data-set-font="sans">Sans</button>
+                  <button type="button" class="seg-btn" data-set-font="serif">Serif</button>
+                </div>
+              </div>
+              <div class="settings-group">
+                <span class="settings-label">Text Size</span>
+                <div class="seg-row tri">
+                  <button type="button" class="seg-btn" id="font-dec">A−</button>
+                  <span class="size-readout" id="size-readout">16.5px</span>
+                  <button type="button" class="seg-btn" id="font-inc">A+</button>
+                </div>
+              </div>
+              <div class="settings-group">
+                <span class="settings-label">Page Width</span>
+                <div class="seg-row">
+                  <button type="button" class="seg-btn" data-set-width="normal">Focused</button>
+                  <button type="button" class="seg-btn" data-set-width="wide">Wide</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <main class="content-grid">
+        <article class="article"><div class="chapter-eyebrow"><span>Part II · Language Foundations</span><span class="chapter-meta" id="reading-time"></span></div><h1>4 · Tasks &amp; Control Flow</h1><p class="lead">Functions in Vela are called tasks. Combine them with clean word-based control flow, powerful loops, and assertions.</p>
+<h2 id="declaring-tasks">Declaring Tasks</h2>
+<p>
+  Every function is declared with <code>task</code>. Use <code>-&gt;</code> to state the return type
+  (omit it when the task returns <code>nothing</code>), and use <code>&lt;-</code> to return a value.
+  Parameters are immutable (<code>fixed</code>) unless you mark them otherwise.
+</p>
+
+<div class="code-card" data-verify="run" data-file="tasks.vela" data-expected="Hello, Ada!
+Hello, Grace!!
+square(7) = 49
+lo=17 hi=42"><div class="code-header"><span class="code-title"><span class="code-dot" aria-hidden="true"></span>tasks.vela</span><div class="code-actions"><span class="code-badge-verified" title="Compiled and tested with vela 0.1.6">✓ Verified</span><span class="code-lang">vela</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div></div><pre><code data-lang="vela">task greet(name: text, punctuation: text = "!")
+    show("Hello, ", name, punctuation)
+fi
+
+task square(n: int) -&gt; int
+    &lt;- n * n
+fi
+
+task min_max(a: int, b: int) -&gt; (int, int)
+    when a &lt;= b
+        &lt;- (a, b)
+    fi
+    &lt;- (b, a)
+fi
+
+task main()
+    greet("Ada")
+    greet("Grace", "!!")
+    show("square(7) = ", square(7))
+    fixed lo, hi = min_max(42, 17)
+    show("lo=", lo, " hi=", hi)
+fi</code></pre><details class="code-output"><summary>Expected output</summary><pre><code>Hello, Ada!
+Hello, Grace!!
+square(7) = 49
+lo=17 hi=42</code></pre></details></div>
+
+<h2 id="how-parameters-pass-change">How Parameters Pass &amp; Change</h2>
+<p>
+  Vela lets a task signature declare its exact mutation contract on every parameter — no guessing whether a
+  call might modify your variable!
+</p>
+
+<div class="table-wrap"><table><thead><tr><th>Parameter Form</th><th>Caller Writes</th><th>Meaning</th></tr></thead><tbody><tr><td><code>x: T</code></td><td><code>f(v)</code></td><td>Read-only copy or view (default, immutable).</td></tr><tr><td><code>flex x: T</code></td><td><code>f(v)</code></td><td>Task's own mutable local copy; caller's variable is untouched.</td></tr><tr><td><code>flex&amp; x: T</code></td><td><code>f(&amp;v)</code></td><td>Mutable reference to caller's variable — changes reflect outside.</td></tr><tr><td><code>fixed&amp; x: T</code></td><td><code>f(&amp;v)</code></td><td>Read-only reference (avoids copying large structs).</td></tr><tr><td><code>bind x: T</code></td><td><code>f(v)</code></td><td>Cannot rebind, may mutate contents (e.g. slices, maps, shapes).</td></tr></tbody></table></div>
+
+<div class="code-card" data-verify="run" data-file="params.vela" data-expected="hits = 16"><div class="code-header"><span class="code-title"><span class="code-dot" aria-hidden="true"></span>params.vela</span><div class="code-actions"><span class="code-badge-verified" title="Compiled and tested with vela 0.1.6">✓ Verified</span><span class="code-lang">vela</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div></div><pre><code data-lang="vela">task bump(flex&amp; counter: int, by: int = 1)
+    counter += by
+fi
+
+task main()
+    flex hits = 10
+    bump(&amp;hits)
+    bump(&amp;hits, 5)
+    show("hits = ", hits)
+fi</code></pre><details class="code-output"><summary>Expected output</summary><pre><code>hits = 16</code></pre></details></div>
+
+<p>Notice the explicit <code>&amp;</code> at the call site: you can always see at a glance which calls can mutate your local variables.</p>
+
+<h2 id="named-results">Named Results</h2>
+<p>Tasks can also name their return variable with <code>-&gt; name: T</code>. Assign to it using <code>name &lt;- val</code> (it keeps going until the end of the task or an early <code>&lt;-</code>):</p>
+
+<div class="code-card" data-verify="run" data-file="named_result.vela" data-expected="sum 1..=10 = 55"><div class="code-header"><span class="code-title"><span class="code-dot" aria-hidden="true"></span>named_result.vela</span><div class="code-actions"><span class="code-badge-verified" title="Compiled and tested with vela 0.1.6">✓ Verified</span><span class="code-lang">vela</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div></div><pre><code data-lang="vela">task sum_up_to(n: int) -&gt; total: int
+    total &lt;- 0
+    each i in 1..=n
+        total &lt;- total + i
+    fi
+fi
+
+task main()
+    show("sum 1..=10 = ", sum_up_to(10))
+fi</code></pre><details class="code-output"><summary>Expected output</summary><pre><code>sum 1..=10 = 55</code></pre></details></div>
+
+<h2 id="branching-with-when">Branching With when</h2>
+<p>
+  <code>when</code> replaces <code>if</code>. It can be used both as a statement and as a value-producing expression
+  (with <code>else</code>):
+</p>
+
+<div class="code-card" data-verify="run" data-file="when_expr.vela" data-expected="freezing warm hot
+7 is odd"><div class="code-header"><span class="code-title"><span class="code-dot" aria-hidden="true"></span>when_expr.vela</span><div class="code-actions"><span class="code-badge-verified" title="Compiled and tested with vela 0.1.6">✓ Verified</span><span class="code-lang">vela</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div></div><pre><code data-lang="vela">task classify(temp: int) -&gt; text
+    when temp &lt; 0
+        &lt;- "freezing"
+    else when temp &lt; 20
+        &lt;- "cool"
+    else when temp &lt; 30
+        &lt;- "warm"
+    else
+        &lt;- "hot"
+    fi
+fi
+
+task main()
+    show(classify(-4), " ", classify(24), " ", classify(35))
+    fixed label = when 7 % 2 == 0
+        "even"
+    else
+        "odd"
+    fi
+    show("7 is ", label)
+fi</code></pre><details class="code-output"><summary>Expected output</summary><pre><code>freezing warm hot
+7 is odd</code></pre></details></div>
+
+<h2 id="loops-loop-endless-and-each">Loops: loop, endless, and each</h2>
+<p>Vela gives you four crisp loop shapes with zero boilerplate:</p>
+
+<div class="code-card" data-verify="run" data-file="loops.vela" data-expected="countdown: 3
+countdown: 2
+countdown: 1
+three-part sum: 10
+ticks: 3
+evens 0..=10: 30"><div class="code-header"><span class="code-title"><span class="code-dot" aria-hidden="true"></span>loops.vela</span><div class="code-actions"><span class="code-badge-verified" title="Compiled and tested with vela 0.1.6">✓ Verified</span><span class="code-lang">vela</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div></div><pre><code data-lang="vela">task main()
+    ; 1. While-style loop
+    flex n = 3
+    loop n &gt; 0
+        show("countdown: ", n)
+        n--
+    fi
+
+    ; 2. Three-part loop with || separators
+    flex sum = 0
+    loop flex i = 0 || i &lt; 5 || i++
+        sum += i
+    fi
+    show("three-part sum: ", sum)
+
+    ; 3. Endless loop stopped with break
+    flex ticks = 0
+    endless
+        ticks++
+        when ticks == 3
+            break
+        fi
+    fi
+    show("ticks: ", ticks)
+
+    ; 4. Stepped inclusive range: start..step..=end
+    flex evens = 0
+    each v in 0..2..=10
+        evens += v
+    fi
+    show("evens 0..=10: ", evens)
+fi</code></pre><details class="code-output"><summary>Expected output</summary><pre><code>countdown: 3
+countdown: 2
+countdown: 1
+three-part sum: 10
+ticks: 3
+evens 0..=10: 30</code></pre></details></div>
+
+<h2 id="loops-that-produce-values">Loops That Produce Values</h2>
+<p>
+  Just like Rust lets <code>loop</code> yield values, Vela lets <code>each</code> and <code>loop</code>
+  produce either a <strong>mapped collection</strong> or a <strong>single summary value</strong> via
+  <code>finally</code> (using <code>std/loops</code>'s <code>LoopResult</code> when a loop can skip or break early):
+</p>
+
+<div class="code-card" data-verify="run" data-file="loop_values.vela" data-expected="doubled: [20, 40, 60]
+first &gt; 10: 15"><div class="code-header"><span class="code-title"><span class="code-dot" aria-hidden="true"></span>loop_values.vela</span><div class="code-actions"><span class="code-badge-verified" title="Compiled and tested with vela 0.1.6">✓ Verified</span><span class="code-lang">vela</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div></div><pre><code data-lang="vela">include std/loops { LoopResult }
+
+task first_over(nums: [int]@r, limit: int) -&gt; int
+    fixed res = each x in nums
+        when x &gt; limit
+            break = x
+        fi
+    finally
+        -1
+    fi
+    match res
+    case {val}
+        &lt;- val
+    case failure e
+        match e
+        case Broke v
+            &lt;- v { -1 }
+        case _
+            &lt;- -1
+        fi
+    fi
+fi
+
+task main()
+    region r default
+    fixed raw = [10, 20, 30]
+    fixed doubled = each x in raw
+        x * 2
+    fi { [0, 0, 0] }
+    show("doubled: ", doubled)
+
+    fixed list = [3, 8, 15, 22, ...] at r
+    show("first &gt; 10: ", first_over(list, 10))
+fi</code></pre><details class="code-output"><summary>Expected output</summary><pre><code>doubled: [20, 40, 60]
+first &gt; 10: 15</code></pre></details></div>
+
+<h2 id="assertions-assert-and-assert">Assertions: assert and !assert</h2>
+<p>
+  <code>assert cond, "message"</code> traps if <code>cond</code> is false. Its twin
+  <code>!assert cond, "message"</code> asserts the opposite — that <code>cond</code> is <strong>false</strong> —
+  which reads naturally when refuting invariants or writing tests:
+</p>
+
+<div class="code-card" data-verify="run" data-file="assertions.vela" data-expected="assertions passed!"><div class="code-header"><span class="code-title"><span class="code-dot" aria-hidden="true"></span>assertions.vela</span><div class="code-actions"><span class="code-badge-verified" title="Compiled and tested with vela 0.1.6">✓ Verified</span><span class="code-lang">vela</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div></div><pre><code data-lang="vela">task main()
+    assert 2 + 2 == 4, "math works"
+    !assert 2 + 2 == 5, "should never be 5"
+    show("assertions passed!")
+fi</code></pre><details class="code-output"><summary>Expected output</summary><pre><code>assertions passed!</code></pre></details></div>
+
+<div class="checkpoint"><div class="checkpoint-head">Checkpoint</div><p>What does <code>flex&amp;</code> in a task parameter mean, and what must the caller write?</p><details><summary>Reveal answer</summary><div class="checkpoint-answer">It means the task receives a mutable reference to the caller's actual variable. The caller must write <code>&amp;variable</code> explicitly at the call site.</div></details></div>
+<div class="chapter-complete-bar"><span>Finished reading this chapter? Track your progress locally.</span><button type="button" id="mark-complete-btn" class="complete-btn">Mark chapter complete</button></div><nav class="chapter-pager" aria-label="Chapter navigation"><a class="pager-card prev" href="ch03-variables-and-types.html"><span class="pager-dir">← Previous</span><span class="pager-title">3. Variables, Mutability &amp; Types</span></a><a class="pager-card next" href="ch05-shapes-kinds-and-patterns.html"><span class="pager-dir">Next →</span><span class="pager-title">5. Shapes, Kinds, Methods &amp; Matching</span></a></nav></article>
+        <aside class="outline" aria-label="On this page"><div class="outline-title">On this page</div><ul id="outline-list"></ul></aside>
+      </main>
+
+      <footer class="book-footer">
+        The Vela Programming Language · v0.1.6 ·
+        <a href="../vela.html">Language Reference</a> ·
+        <a href="../std.html">Stdlib Docs</a> ·
+        <a href="../ide.html">Vela Studio</a> ·
+        <a href="index.html">Book Cover</a>
+        <div style="margin-top:0.25rem;font-size:0.74rem;opacity:0.8">Shortcuts: <kbd>/</kbd> search · <kbd>←</kbd>/<kbd>→</kbd> prev/next · <kbd>T</kbd> theme · <kbd>S</kbd> sidebar</div>
+      </footer>
+    </div>
+  </div>
+
+  <div class="search-modal" id="search-modal" role="dialog" aria-modal="true" aria-label="Search the Vela Book">
+    <div class="search-dialog">
+      <div class="search-input-row">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input id="search-input" type="search" placeholder="Search chapters, syntax, regions, channels, web, gui…" autocomplete="off">
+        <button type="button" class="icon-btn" onclick="document.getElementById('search-modal').classList.remove('open')" aria-label="Close search">Esc</button>
+      </div>
+      <div class="search-results" id="search-results"></div>
+      <div class="search-foot">
+        <span><kbd>↑</kbd><kbd>↓</kbd> navigate · <kbd>Enter</kbd> open</span>
+        <span>Offline instant search</span>
+      </div>
+    </div>
+  </div>
+
+  <script src="assets/toc.js"></script>
+  <script src="assets/search-index.js"></script>
+  <script src="assets/book.js"></script>
+</body>
+</html>

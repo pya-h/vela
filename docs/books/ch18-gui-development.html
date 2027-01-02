@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dawn" data-font="sans" data-width="normal">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>GUI Development with std/gui — The Vela Book</title>
+  <meta name="description" content="std/gui architecture, Point/Rect/Color, Canvas, widgets, event loop, non-blocking rush jobs, and headless testing.">
+  <link rel="stylesheet" href="assets/book.css">
+  <script>
+    try {
+      var t = localStorage.getItem("vela-book-theme");
+      if (t) document.documentElement.dataset.theme = t;
+      var f = localStorage.getItem("vela-book-font");
+      if (f) document.documentElement.dataset.font = f;
+      var w = localStorage.getItem("vela-book-width");
+      if (w) document.documentElement.dataset.width = w;
+    } catch (e) {}
+  </script>
+</head>
+<body data-page="ch18-gui-development.html">
+  <div class="read-progress" id="read-progress" aria-hidden="true"></div>
+  <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+
+  <div class="book-shell">
+    <aside class="sidebar" aria-label="Table of contents">
+      <div class="sidebar-brand">
+        <a class="brand-link" href="index.html">
+          <span class="brand-mark"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v14"/><path d="M12 3c4 4 6 8 6 12H12"/><path d="M4 17h16l-2 4H6l-2-4Z"/></svg></span>
+          <span>The Vela Book</span>
+        </a>
+        <div class="progress-ring-wrap" title="Reading progress">
+          <svg class="progress-ring" viewBox="0 0 24 24" aria-hidden="true">
+            <circle class="progress-ring-track" cx="12" cy="12" r="9"/>
+            <circle class="progress-ring-fill" id="progress-ring-fill" cx="12" cy="12" r="9"/>
+          </svg>
+          <span id="progress-ring-text">0/23</span>
+        </div>
+      </div>
+
+      <div class="sidebar-filter">
+        <input id="sidebar-filter-input" type="search" placeholder="Filter chapters…" aria-label="Filter chapters">
+      </div>
+
+      <nav class="sidebar-nav" id="sidebar-nav"></nav>
+
+      <div class="sidebar-footer">
+        <a href="../vela.html">← All Vela Docs</a>
+        <span class="ver-pill">v0.1.6</span>
+      </div>
+    </aside>
+
+    <div class="main-col">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button type="button" class="icon-btn" id="sidebar-toggle" aria-label="Toggle sidebar" title="Toggle sidebar (S)"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+          <div class="topbar-crumb"><span class="crumb-book">The Vela Book</span><span>›</span><strong>GUI Development with std/gui</strong></div>
+        </div>
+
+        <div class="topbar-right">
+          <button type="button" class="search-trigger" data-open-search aria-label="Search the book">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            <span class="lbl">Search book…</span>
+            <kbd>/</kbd>
+          </button>
+
+          <div class="settings-wrap">
+            <button type="button" class="icon-btn" id="settings-toggle" aria-label="Reading settings" title="Theme & typography (T cycles theme)"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="3.5"/><path d="M12 3v2.5M12 18.5V21M4.2 7.5l2.2 1.3M17.6 15.2l2.2 1.3M4.2 16.5l2.2-1.3M17.6 8.8l2.2-1.3"/></svg></button>
+            <div class="settings-popover" id="settings-popover" role="dialog" aria-label="Reading preferences">
+              <div class="settings-group">
+                <span class="settings-label">Theme</span>
+                <div class="theme-grid">
+                  <button type="button" class="theme-swatch" data-set-theme="dawn"><span class="swatch-dot" style="background:#faf9f6"></span>Dawn</button>
+                  <button type="button" class="theme-swatch" data-set-theme="sail"><span class="swatch-dot" style="background:#0b1220"></span>Sail</button>
+                  <button type="button" class="theme-swatch" data-set-theme="parchment"><span class="swatch-dot" style="background:#f3ecdd"></span>Parchment</button>
+                  <button type="button" class="theme-swatch" data-set-theme="midnight"><span class="swatch-dot" style="background:#101114"></span>Midnight</button>
+                </div>
+              </div>
+              <div class="settings-group">
+                <span class="settings-label">Reading Font</span>
+                <div class="seg-row">
+                  <button type="button" class="seg-btn" data-set-font="sans">Sans</button>
+                  <button type="button" class="seg-btn" data-set-font="serif">Serif</button>
+                </div>
+              </div>
+              <div class="settings-group">
+                <span class="settings-label">Text Size</span>
+                <div class="seg-row tri">
+                  <button type="button" class="seg-btn" id="font-dec">A−</button>
+                  <span class="size-readout" id="size-readout">16.5px</span>
+                  <button type="button" class="seg-btn" id="font-inc">A+</button>
+                </div>
+              </div>
+              <div class="settings-group">
+                <span class="settings-label">Page Width</span>
+                <div class="seg-row">
+                  <button type="button" class="seg-btn" data-set-width="normal">Focused</button>
+                  <button type="button" class="seg-btn" data-set-width="wide">Wide</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <main class="content-grid">
+        <article class="article"><div class="chapter-eyebrow"><span>Part V · Real Applications</span><span class="chapter-meta" id="reading-time"></span></div><h1>18 · GUI Development with std/gui</h1><p class="lead">Build snappy 2D desktop apps with built-in widgets, a software RGBA rasterizer, per-frame region cleanup, and automated headless tests.</p>
+<h2 id="how-std-gui-works">How std/gui Works</h2>
+<p>
+  <code>std/gui</code> takes a refreshingly minimal approach to desktop interfaces:
+</p>
+<div class="card-grid"><div class="info-card"><div class="info-card-tag">Software 2D</div><h4>No heavy GPU stack</h4><p>Draws straight into a crisp 32-bit RGBA framebuffer on the CPU — tiny binaries, zero giant dependencies.</p></div><div class="info-card"><div class="info-card-tag">Native + Headless</div><h4>Works in CI too</h4><p>Presents natively (X11 on Linux) when a display server is available, and falls back gracefully to headless mode for tests.</p></div><div class="info-card"><div class="info-card-tag">Frame Regions</div><h4>Zero frame leaks</h4><p>Open <code>region frame default</code> inside the event loop so transient labels and layout strings vanish every frame.</p></div></div>
+
+<h2 id="geometry-colors-widgets">Geometry, Colors &amp; Widgets</h2>
+<p>
+  <code>std/gui</code> includes geometry primitives (<code>Point</code>, <code>Size</code>, <code>Rect</code>),
+  <code>Color.hex(...)</code> / presets, a <code>Style</code> theming system (<code>Style.primary()</code>,
+  <code>Style.success()</code>, <code>Style.danger()</code>), layout containers (<code>VBox</code>, <code>HBox</code>),
+  and ready-made widgets: <code>Label</code>, <code>Button</code>, <code>TextBox</code>, <code>ListBox</code>,
+  <code>CheckBox</code>, <code>ProgressBar</code>, <code>ImageView</code>, <code>MessageBox</code>, and <code>InputBox</code>.
+</p>
+
+<h2 id="a-complete-interactive-counter-with-headless-test">A Complete Interactive Counter (With Headless Test!)</h2>
+<p>
+  Notice how <code>when not is_interactive()</code> feeds simulated click events via
+  <code>win.push_event(...)</code> — letting you test real GUI logic automatically without a screen:
+</p>
+
+<div class="code-card" data-verify="check" data-file="gui_counter.vela"><div class="code-header"><span class="code-title"><span class="code-dot" aria-hidden="true"></span>gui_counter.vela</span><div class="code-actions"><span class="code-badge-verified" title="Compiled and tested with vela 0.1.6">✓ Verified</span><span class="code-lang">vela</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div></div><pre><code data-lang="vela">include std/gui { Window, Canvas, GuiEvent, Point, Rect, Color, Style, Button, Label, ProgressBar, is_interactive }
+
+task draw_scene(canvas: Canvas, flex&amp; win: Window, count: int, btn_inc: Button, btn_rst: Button, bar: ProgressBar, title: Label, r: region default)
+    canvas.clear(Color.hex(0x0F172A))
+    title.draw(canvas)
+    canvas.draw_text("Count: {count}" at r, Point { x: 24, y: 52 }, Color.hex(0x38BDF8))
+    bar.draw(canvas)
+    btn_inc.draw(canvas, Point { x: 0, y: 0 }, false)
+    btn_rst.draw(canvas, Point { x: 0, y: 0 }, false)
+    win.present()
+fi
+
+task main()
+    flex win = Window.open("Vela Counter", 320, 190) { failure _
+        &lt;-
+    }
+    fixed title = Label { pos: Point { x: 24, y: 22 }, text: "Vela Counter", color: Color.white() }
+    fixed btn_inc = Button { rect: Rect { x: 24, y: 120, width: 110, height: 36 }, label: "+ Add", style: Style.success() }
+    fixed btn_rst = Button { rect: Rect { x: 150, y: 120, width: 110, height: 36 }, label: "Reset", style: Style.danger() }
+    flex bar = ProgressBar { rect: Rect { x: 24, y: 80, width: 236, height: 18 }, fill_color: Color.hex(0x10B981) }
+
+    flex count = 0
+    fixed canvas = win.canvas()
+
+    when not is_interactive()
+        win.push_event(1, 50, 135, 1)   ; click "+ Add"
+        win.push_event(1, 50, 135, 1)   ; click "+ Add"
+        win.push_event(1, 175, 135, 1)  ; click "Reset"
+        win.push_event(7)               ; CloseRequested
+    fi
+
+    loop win.is_open
+        region frame default
+        match win.poll_event()
+        case GuiEvent.Redraw
+            draw_scene(canvas, &amp;win, count, btn_inc, btn_rst, bar, title, frame)
+        case GuiEvent.MouseDown x y _
+            fixed pt = Point { x: x, y: y }
+            when btn_inc.rect.contains(pt)
+                count++
+                bar.set_value(count * 25)
+                show("count=", count)
+            else when btn_rst.rect.contains(pt)
+                count = 0
+                bar.set_value(0)
+                show("reset=", count)
+            fi
+        case GuiEvent.CloseRequested
+            win.close()
+            break
+        case _
+        fi
+    fi
+fi</code></pre></div>
+
+<h2 id="keeping-guis-responsive-with-rush-poll">Keeping GUIs Responsive With rush &amp; .poll()</h2>
+<p>
+  Never block the UI loop on slow network calls or heavy computation. Instead, keep a
+  <code>flex job: maybe Commitment[int] = none</code>, start it on button click with <code>rush</code>,
+  draw a spinner with <code>canvas.draw_spinner(...)</code>, check <code>job.poll()</code> once per
+  frame, and pace frames with <code>win.frame_delay(ms)</code>. If the user closes the window early,
+  Vela automatically requests cancellation on the still-running commitment!
+</p>
+
+<div class="checkpoint"><div class="checkpoint-head">Checkpoint</div><p>Why does the GUI event loop declare <code>region frame default</code> inside <code>loop win.is_open</code>?</p><details><summary>Reveal answer</summary><div class="checkpoint-answer">So every temporary string and layout allocation made while rendering one frame is reclaimed immediately before the next frame begins.</div></details></div>
+<div class="chapter-complete-bar"><span>Finished reading this chapter? Track your progress locally.</span><button type="button" id="mark-complete-btn" class="complete-btn">Mark chapter complete</button></div><nav class="chapter-pager" aria-label="Chapter navigation"><a class="pager-card prev" href="ch17-web-development.html"><span class="pager-dir">← Previous</span><span class="pager-title">17. Web Development with std/web</span></a><a class="pager-card next" href="ch19-writing-idiomatic-vela.html"><span class="pager-dir">Next →</span><span class="pager-title">19. Writing Idiomatic, Fast Vela</span></a></nav></article>
+        <aside class="outline" aria-label="On this page"><div class="outline-title">On this page</div><ul id="outline-list"></ul></aside>
+      </main>
+
+      <footer class="book-footer">
+        The Vela Programming Language · v0.1.6 ·
+        <a href="../vela.html">Language Reference</a> ·
+        <a href="../std.html">Stdlib Docs</a> ·
+        <a href="../ide.html">Vela Studio</a> ·
+        <a href="index.html">Book Cover</a>
+        <div style="margin-top:0.25rem;font-size:0.74rem;opacity:0.8">Shortcuts: <kbd>/</kbd> search · <kbd>←</kbd>/<kbd>→</kbd> prev/next · <kbd>T</kbd> theme · <kbd>S</kbd> sidebar</div>
+      </footer>
+    </div>
+  </div>
+
+  <div class="search-modal" id="search-modal" role="dialog" aria-modal="true" aria-label="Search the Vela Book">
+    <div class="search-dialog">
+      <div class="search-input-row">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input id="search-input" type="search" placeholder="Search chapters, syntax, regions, channels, web, gui…" autocomplete="off">
+        <button type="button" class="icon-btn" onclick="document.getElementById('search-modal').classList.remove('open')" aria-label="Close search">Esc</button>
+      </div>
+      <div class="search-results" id="search-results"></div>
+      <div class="search-foot">
+        <span><kbd>↑</kbd><kbd>↓</kbd> navigate · <kbd>Enter</kbd> open</span>
+        <span>Offline instant search</span>
+      </div>
+    </div>
+  </div>
+
+  <script src="assets/toc.js"></script>
+  <script src="assets/search-index.js"></script>
+  <script src="assets/book.js"></script>
+</body>
+</html>

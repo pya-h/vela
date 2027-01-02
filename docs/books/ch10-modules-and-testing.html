@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dawn" data-font="sans" data-width="normal">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Modules, Organization &amp; Testing — The Vela Book</title>
+  <meta name="description" content="Multi-file modules, selective imports, aliasing, priv visibility, writing #test suites, and reading diagnostics.">
+  <link rel="stylesheet" href="assets/book.css">
+  <script>
+    try {
+      var t = localStorage.getItem("vela-book-theme");
+      if (t) document.documentElement.dataset.theme = t;
+      var f = localStorage.getItem("vela-book-font");
+      if (f) document.documentElement.dataset.font = f;
+      var w = localStorage.getItem("vela-book-width");
+      if (w) document.documentElement.dataset.width = w;
+    } catch (e) {}
+  </script>
+</head>
+<body data-page="ch10-modules-and-testing.html">
+  <div class="read-progress" id="read-progress" aria-hidden="true"></div>
+  <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+
+  <div class="book-shell">
+    <aside class="sidebar" aria-label="Table of contents">
+      <div class="sidebar-brand">
+        <a class="brand-link" href="index.html">
+          <span class="brand-mark"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v14"/><path d="M12 3c4 4 6 8 6 12H12"/><path d="M4 17h16l-2 4H6l-2-4Z"/></svg></span>
+          <span>The Vela Book</span>
+        </a>
+        <div class="progress-ring-wrap" title="Reading progress">
+          <svg class="progress-ring" viewBox="0 0 24 24" aria-hidden="true">
+            <circle class="progress-ring-track" cx="12" cy="12" r="9"/>
+            <circle class="progress-ring-fill" id="progress-ring-fill" cx="12" cy="12" r="9"/>
+          </svg>
+          <span id="progress-ring-text">0/23</span>
+        </div>
+      </div>
+
+      <div class="sidebar-filter">
+        <input id="sidebar-filter-input" type="search" placeholder="Filter chapters…" aria-label="Filter chapters">
+      </div>
+
+      <nav class="sidebar-nav" id="sidebar-nav"></nav>
+
+      <div class="sidebar-footer">
+        <a href="../vela.html">← All Vela Docs</a>
+        <span class="ver-pill">v0.1.6</span>
+      </div>
+    </aside>
+
+    <div class="main-col">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button type="button" class="icon-btn" id="sidebar-toggle" aria-label="Toggle sidebar" title="Toggle sidebar (S)"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+          <div class="topbar-crumb"><span class="crumb-book">The Vela Book</span><span>›</span><strong>Modules, Organization &amp; Testing</strong></div>
+        </div>
+
+        <div class="topbar-right">
+          <button type="button" class="search-trigger" data-open-search aria-label="Search the book">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            <span class="lbl">Search book…</span>
+            <kbd>/</kbd>
+          </button>
+
+          <div class="settings-wrap">
+            <button type="button" class="icon-btn" id="settings-toggle" aria-label="Reading settings" title="Theme & typography (T cycles theme)"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="3.5"/><path d="M12 3v2.5M12 18.5V21M4.2 7.5l2.2 1.3M17.6 15.2l2.2 1.3M4.2 16.5l2.2-1.3M17.6 8.8l2.2-1.3"/></svg></button>
+            <div class="settings-popover" id="settings-popover" role="dialog" aria-label="Reading preferences">
+              <div class="settings-group">
+                <span class="settings-label">Theme</span>
+                <div class="theme-grid">
+                  <button type="button" class="theme-swatch" data-set-theme="dawn"><span class="swatch-dot" style="background:#faf9f6"></span>Dawn</button>
+                  <button type="button" class="theme-swatch" data-set-theme="sail"><span class="swatch-dot" style="background:#0b1220"></span>Sail</button>
+                  <button type="button" class="theme-swatch" data-set-theme="parchment"><span class="swatch-dot" style="background:#f3ecdd"></span>Parchment</button>
+                  <button type="button" class="theme-swatch" data-set-theme="midnight"><span class="swatch-dot" style="background:#101114"></span>Midnight</button>
+                </div>
+              </div>
+              <div class="settings-group">
+                <span class="settings-label">Reading Font</span>
+                <div class="seg-row">
+                  <button type="button" class="seg-btn" data-set-font="sans">Sans</button>
+                  <button type="button" class="seg-btn" data-set-font="serif">Serif</button>
+                </div>
+              </div>
+              <div class="settings-group">
+                <span class="settings-label">Text Size</span>
+                <div class="seg-row tri">
+                  <button type="button" class="seg-btn" id="font-dec">A−</button>
+                  <span class="size-readout" id="size-readout">16.5px</span>
+                  <button type="button" class="seg-btn" id="font-inc">A+</button>
+                </div>
+              </div>
+              <div class="settings-group">
+                <span class="settings-label">Page Width</span>
+                <div class="seg-row">
+                  <button type="button" class="seg-btn" data-set-width="normal">Focused</button>
+                  <button type="button" class="seg-btn" data-set-width="wide">Wide</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <main class="content-grid">
+        <article class="article"><div class="chapter-eyebrow"><span>Part III · Memory &amp; Abstraction</span><span class="chapter-meta" id="reading-time"></span></div><h1>10 · Modules, Organization &amp; Testing</h1><p class="lead">Keep larger programs crisp by splitting files with include and priv, and verify behavior automatically with #test and vela test.</p>
+<h2 id="splitting-code-into-modules">Splitting Code Into Modules</h2>
+<p>
+  Any <code>.vela</code> file can pull in another file relative to its folder using <code>include</code>.
+  You can import either the whole module namespace or selected symbols (even renaming them with <code>=&gt;</code>):
+</p>
+
+<div class="code-card"><div class="code-header"><span class="code-title"><span class="code-dot" aria-hidden="true"></span>shop.vela (multi-file example)</span><div class="code-actions"><span class="code-lang">vela</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div></div><pre><code data-lang="vela">include shop/cart                         ; use as cart.empty(), cart.add(...)
+include shop/prices { Item =&gt; Product, price_of }  ; selective import + alias
+
+task main()
+    flex basket = cart.empty()
+    basket = cart.add(basket, Product.Apple, 6)
+    show("items: ", basket.items, " total: ", cart.total(basket))
+fi</code></pre></div>
+
+<p>To import from the standard library, simply prefix with <code>std/</code>: <code>include std/json { parse, stringify }</code> or <code>include std/sys</code>.</p>
+
+<h2 id="encapsulation-with-priv">Encapsulation With priv</h2>
+<p>
+  Mark any task, shape, kind, field, method, or macro with <code>priv</code> to keep it visible only
+  inside the file that declares it. That lets modules protect invariants cleanly — for example,
+  keeping a shopping cart's cached <code>priv total</code> field writable only by <code>cart.add()</code>.
+</p>
+
+<div class="code-card"><div class="code-header"><span class="code-title"><span class="code-dot" aria-hidden="true"></span>cart.vela — encapsulation</span><div class="code-actions"><span class="code-lang">vela</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div></div><pre><code data-lang="vela">shape Cart
+    items: int
+    priv cents: int
+
+    total() -&gt; int
+        &lt;- .cents
+    fi
+fi
+
+priv task helper() -&gt; int
+    &lt;- 42
+fi</code></pre></div>
+
+<h2 id="suggested-project-layout">Suggested Project Layout</h2>
+<p>Vela doesn't force a rigid folder tree, so small programs can be a single file while larger apps stay easy to navigate:</p>
+
+<div class="code-card"><div class="code-header"><span class="code-title"><span class="code-dot" aria-hidden="true"></span>directory layout</span><div class="code-actions"><span class="code-lang">text</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div></div><pre><code data-lang="text">my_app/
+├── main.vela          ; entry point
+├── config.vela        ; app config &amp; env parsing
+├── core/
+│   ├── model.vela     ; shapes &amp; kinds
+│   └── rules.vela     ; domain logic
+└── tests/
+    └── rules_test.vela ; #test suite</code></pre></div>
+
+<h2 id="writing-tests-with-test">Writing Tests With #test</h2>
+<p>
+  Attach <code>#test</code> directly above any zero-argument task. Inside, use <code>assert</code>
+  and <code>!assert</code> to verify behavior. Run your suite anytime with <code>vela test</code>:
+</p>
+
+<div class="code-card" data-verify="run" data-file="score_test.vela" data-expected="score = 100"><div class="code-header"><span class="code-title"><span class="code-dot" aria-hidden="true"></span>score_test.vela</span><div class="code-actions"><span class="code-badge-verified" title="Compiled and tested with vela 0.1.6">✓ Verified</span><span class="code-lang">vela</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div></div><pre><code data-lang="vela">task clamp_score(s: int) -&gt; int
+    when s &lt; 0
+        &lt;- 0
+    else when s &gt; 100
+        &lt;- 100
+    fi
+    &lt;- s
+fi
+
+#test
+task clamp_keeps_in_range()
+    assert clamp_score(75) == 75
+    assert clamp_score(-10) == 0
+    assert clamp_score(150) == 100
+    !assert clamp_score(50) == 0
+fi
+
+task main()
+    show("score = ", clamp_score(120))
+fi</code></pre><details class="code-output"><summary>Expected output</summary><pre><code>score = 100</code></pre></details></div>
+
+<p>Useful <code>vela test</code> flags:</p>
+
+<div class="code-card"><div class="code-header"><span class="code-title"><span class="code-dot" aria-hidden="true"></span>terminal</span><div class="code-actions"><span class="code-lang">bash</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div></div><pre><code data-lang="bash"># Run all tests under the current folder
+vela test
+
+# Filter by test name or file path
+vela test --filter clamp
+
+# Run with -O3 optimizations or fast --quick compiles
+vela test --release
+vela test --quick</code></pre></div>
+
+<h2 id="reading-compiler-diagnostics">Reading Compiler Diagnostics</h2>
+<p>
+  Vela reports up to 20 clear errors per check pass, showing the exact line, caret span, and reason.
+  If you want quieter output while iterating on style warnings, pass <code>--no-notices</code>;
+  for checking without running C codegen, use <code>vela file.vela --check</code>.
+</p>
+
+<div class="checkpoint"><div class="checkpoint-head">Checkpoint</div><p>You import <code>shop/prices</code> with <code>include shop/prices { Item =&gt; Product }</code>. How do you construct its <code>Apple</code> variant?</p><details><summary>Reveal answer</summary><div class="checkpoint-answer">Write <code>Product.Apple</code> — the variant is reached through the alias <code>Product</code>.</div></details></div>
+<div class="chapter-complete-bar"><span>Finished reading this chapter? Track your progress locally.</span><button type="button" id="mark-complete-btn" class="complete-btn">Mark chapter complete</button></div><nav class="chapter-pager" aria-label="Chapter navigation"><a class="pager-card prev" href="ch09-generics-and-patterns.html"><span class="pager-dir">← Previous</span><span class="pager-title">9. Generics, Patterns, Lambdas &amp; Decorators</span></a><a class="pager-card next" href="ch11-channels-and-ownership.html"><span class="pager-dir">Next →</span><span class="pager-title">11. Channels, Ownership &amp; Select</span></a></nav></article>
+        <aside class="outline" aria-label="On this page"><div class="outline-title">On this page</div><ul id="outline-list"></ul></aside>
+      </main>
+
+      <footer class="book-footer">
+        The Vela Programming Language · v0.1.6 ·
+        <a href="../vela.html">Language Reference</a> ·
+        <a href="../std.html">Stdlib Docs</a> ·
+        <a href="../ide.html">Vela Studio</a> ·
+        <a href="index.html">Book Cover</a>
+        <div style="margin-top:0.25rem;font-size:0.74rem;opacity:0.8">Shortcuts: <kbd>/</kbd> search · <kbd>←</kbd>/<kbd>→</kbd> prev/next · <kbd>T</kbd> theme · <kbd>S</kbd> sidebar</div>
+      </footer>
+    </div>
+  </div>
+
+  <div class="search-modal" id="search-modal" role="dialog" aria-modal="true" aria-label="Search the Vela Book">
+    <div class="search-dialog">
+      <div class="search-input-row">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input id="search-input" type="search" placeholder="Search chapters, syntax, regions, channels, web, gui…" autocomplete="off">
+        <button type="button" class="icon-btn" onclick="document.getElementById('search-modal').classList.remove('open')" aria-label="Close search">Esc</button>
+      </div>
+      <div class="search-results" id="search-results"></div>
+      <div class="search-foot">
+        <span><kbd>↑</kbd><kbd>↓</kbd> navigate · <kbd>Enter</kbd> open</span>
+        <span>Offline instant search</span>
+      </div>
+    </div>
+  </div>
+
+  <script src="assets/toc.js"></script>
+  <script src="assets/search-index.js"></script>
+  <script src="assets/book.js"></script>
+</body>
+</html>

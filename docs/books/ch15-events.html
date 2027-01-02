@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dawn" data-font="sans" data-width="normal">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Reactive Events — The Vela Book</title>
+  <meta name="description" content="Reactive event syntax: on field, on read, before/after methods, on init/drop, auto vs listen, alters contracts, and actor bridging.">
+  <link rel="stylesheet" href="assets/book.css">
+  <script>
+    try {
+      var t = localStorage.getItem("vela-book-theme");
+      if (t) document.documentElement.dataset.theme = t;
+      var f = localStorage.getItem("vela-book-font");
+      if (f) document.documentElement.dataset.font = f;
+      var w = localStorage.getItem("vela-book-width");
+      if (w) document.documentElement.dataset.width = w;
+    } catch (e) {}
+  </script>
+</head>
+<body data-page="ch15-events.html">
+  <div class="read-progress" id="read-progress" aria-hidden="true"></div>
+  <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+
+  <div class="book-shell">
+    <aside class="sidebar" aria-label="Table of contents">
+      <div class="sidebar-brand">
+        <a class="brand-link" href="index.html">
+          <span class="brand-mark"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v14"/><path d="M12 3c4 4 6 8 6 12H12"/><path d="M4 17h16l-2 4H6l-2-4Z"/></svg></span>
+          <span>The Vela Book</span>
+        </a>
+        <div class="progress-ring-wrap" title="Reading progress">
+          <svg class="progress-ring" viewBox="0 0 24 24" aria-hidden="true">
+            <circle class="progress-ring-track" cx="12" cy="12" r="9"/>
+            <circle class="progress-ring-fill" id="progress-ring-fill" cx="12" cy="12" r="9"/>
+          </svg>
+          <span id="progress-ring-text">0/23</span>
+        </div>
+      </div>
+
+      <div class="sidebar-filter">
+        <input id="sidebar-filter-input" type="search" placeholder="Filter chapters…" aria-label="Filter chapters">
+      </div>
+
+      <nav class="sidebar-nav" id="sidebar-nav"></nav>
+
+      <div class="sidebar-footer">
+        <a href="../vela.html">← All Vela Docs</a>
+        <span class="ver-pill">v0.1.6</span>
+      </div>
+    </aside>
+
+    <div class="main-col">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button type="button" class="icon-btn" id="sidebar-toggle" aria-label="Toggle sidebar" title="Toggle sidebar (S)"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+          <div class="topbar-crumb"><span class="crumb-book">The Vela Book</span><span>›</span><strong>Reactive Events</strong></div>
+        </div>
+
+        <div class="topbar-right">
+          <button type="button" class="search-trigger" data-open-search aria-label="Search the book">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            <span class="lbl">Search book…</span>
+            <kbd>/</kbd>
+          </button>
+
+          <div class="settings-wrap">
+            <button type="button" class="icon-btn" id="settings-toggle" aria-label="Reading settings" title="Theme & typography (T cycles theme)"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="3.5"/><path d="M12 3v2.5M12 18.5V21M4.2 7.5l2.2 1.3M17.6 15.2l2.2 1.3M4.2 16.5l2.2-1.3M17.6 8.8l2.2-1.3"/></svg></button>
+            <div class="settings-popover" id="settings-popover" role="dialog" aria-label="Reading preferences">
+              <div class="settings-group">
+                <span class="settings-label">Theme</span>
+                <div class="theme-grid">
+                  <button type="button" class="theme-swatch" data-set-theme="dawn"><span class="swatch-dot" style="background:#faf9f6"></span>Dawn</button>
+                  <button type="button" class="theme-swatch" data-set-theme="sail"><span class="swatch-dot" style="background:#0b1220"></span>Sail</button>
+                  <button type="button" class="theme-swatch" data-set-theme="parchment"><span class="swatch-dot" style="background:#f3ecdd"></span>Parchment</button>
+                  <button type="button" class="theme-swatch" data-set-theme="midnight"><span class="swatch-dot" style="background:#101114"></span>Midnight</button>
+                </div>
+              </div>
+              <div class="settings-group">
+                <span class="settings-label">Reading Font</span>
+                <div class="seg-row">
+                  <button type="button" class="seg-btn" data-set-font="sans">Sans</button>
+                  <button type="button" class="seg-btn" data-set-font="serif">Serif</button>
+                </div>
+              </div>
+              <div class="settings-group">
+                <span class="settings-label">Text Size</span>
+                <div class="seg-row tri">
+                  <button type="button" class="seg-btn" id="font-dec">A−</button>
+                  <span class="size-readout" id="size-readout">16.5px</span>
+                  <button type="button" class="seg-btn" id="font-inc">A+</button>
+                </div>
+              </div>
+              <div class="settings-group">
+                <span class="settings-label">Page Width</span>
+                <div class="seg-row">
+                  <button type="button" class="seg-btn" data-set-width="normal">Focused</button>
+                  <button type="button" class="seg-btn" data-set-width="wide">Wide</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <main class="content-grid">
+        <article class="article"><div class="chapter-eyebrow"><span>Part IV · Concurrency &amp; Reactivity</span><span class="chapter-meta" id="reading-time"></span></div><h1>15 · Reactive Events</h1><p class="lead">Attach compile-time-verified hooks to field writes, reads, method calls, and object lifecycles — and bridge them straight to actors.</p>
+<h2 id="what-events-can-watch">What Events Can Watch</h2>
+<p>
+  Events let you express invariants, auditing, and reactive triggers right next to the data they
+  protect. They can live inside a <code>shape</code>, at the top level of a file, or inside a single
+  <code>task</code>:
+</p>
+
+<div class="table-wrap"><table><thead><tr><th>Trigger</th><th>When it fires</th></tr></thead><tbody><tr><td><code>on .field</code> / <code>on name</code></td><td>Whenever the watched field or variable changes.</td></tr><tr><td><code>on .field when cond</code></td><td>Only when the value changes <em>and</em> <code>cond</code> holds.</td></tr><tr><td><code>on read .field</code></td><td>Whenever the field is read (great for auditing!).</td></tr><tr><td><code>before .method</code> / <code>after .method</code></td><td>Right before or after a method runs.</td></tr><tr><td><code>on init</code> / <code>on drop</code></td><td>When a shape instance is constructed or leaves scope.</td></tr></tbody></table></div>
+
+<p>
+  Add <code>auto</code> to activate an event automatically; without <code>auto</code>, enable it on
+  demand using <code>obj.listen("event_name")</code>. If an event modifies fields, declare it with
+  <code>alters(.field)</code> so the compiler verifies side effects and prevents infinite cycles!
+</p>
+
+<div class="code-card" data-verify="run" data-file="events_demo.vela" data-expected="active inside = 1
+[audit] read token for alpha (#1)
+[trace] start alpha
+result = 42
+active after = 0"><div class="code-header"><span class="code-title"><span class="code-dot" aria-hidden="true"></span>events_demo.vela</span><div class="code-actions"><span class="code-badge-verified" title="Compiled and tested with vela 0.1.6">✓ Verified</span><span class="code-lang">vela</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div></div><pre><code data-lang="vela">shape Session
+    id: text
+    token: text
+    reads: int = 0
+
+    shared flex active: int = 0
+
+    shared event opened on init
+        Session.active++
+    fi
+
+    shared event closed on drop
+        Session.active--
+    fi
+
+    alters(.reads) event audit_token on read .token auto
+        .reads++
+        show("[audit] read token for ", .id, " (#", .reads, ")")
+    fi
+
+    event trace_run before .process
+        show("[trace] start ", .id)
+    fi
+
+    process(load: int) -&gt; int
+        &lt;- load * 2
+    fi
+fi
+
+task main()
+    when true
+        flex s = Session { id: "alpha", token: "tok-1" }
+        show("active inside = ", Session.active)
+        fixed _ = s.token
+        s.listen("trace_run")
+        fixed res = s.process(21)
+        show("result = ", res)
+    fi
+    show("active after = ", Session.active)
+fi</code></pre><details class="code-output"><summary>Expected output</summary><pre><code>active inside = 1
+[audit] read token for alpha (#1)
+[trace] start alpha
+result = 42
+active after = 0</code></pre></details></div>
+
+<h2 id="bridging-events-with-actors">Bridging Events With Actors</h2>
+<p>
+  Events shine when paired with actors: a reactive <code>on .temperature</code> hook stays tiny and
+  fast by immediately dispatching an alert message into a background <code>Actor[Monitor]</code>:
+</p>
+
+<div class="code-card" data-verify="run" data-file="reactive_sensor.vela" data-expected="[alert #1] Rack A: 88C
+[alert #2] Rack A: 94C
+incidents = 2"><div class="code-header"><span class="code-title"><span class="code-dot" aria-hidden="true"></span>reactive_sensor.vela</span><div class="code-actions"><span class="code-badge-verified" title="Compiled and tested with vela 0.1.6">✓ Verified</span><span class="code-lang">vela</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div></div><pre><code data-lang="vela">actor Monitor(incidents: int)
+    on Alert(temp: int, loc: text)
+        incidents++
+        show("[alert #", incidents, "] ", loc, ": ", temp, "C")
+    fi
+
+    on Count(reply: Chan[int])
+        reply.dispatch(incidents)
+    fi
+fi
+
+shape Sensor
+    location: text
+    temperature: int
+    monitor: Actor[Monitor]
+
+    event check_heat on .temperature auto
+        when .temperature &gt; 75
+            .monitor.dispatch(Monitor.Alert(.temperature, .location))
+        fi
+    fi
+fi
+
+task main()
+    fixed mon = spawn Monitor(0)
+    flex s = Sensor { location: "Rack A", temperature: 22, monitor: mon }
+    s.temperature = 45   ; normal — no alert
+    s.temperature = 88   ; triggers Alert!
+    s.temperature = 94   ; triggers Alert!
+
+    fixed reply = chan_new&lt;int&gt;(1)
+    mon.dispatch(Monitor.Count(reply))
+    fixed total = &lt;&lt;- reply
+    show("incidents = ", total)
+
+    reply.close()
+    mon.close()
+fi</code></pre><details class="code-output"><summary>Expected output</summary><pre><code>[alert #1] Rack A: 88C
+[alert #2] Rack A: 94C
+incidents = 2</code></pre></details></div>
+
+<aside class="callout callout-why"><div class="callout-title"><span aria-hidden="true">◆</span> Zero cost when unused</div><p>Programs that don't declare events pay <strong>zero</strong> runtime overhead. Events are compiled directly to targeted checks only on the exact fields and methods you hook.</p></aside>
+
+<div class="checkpoint"><div class="checkpoint-head">Checkpoint</div><p>What is the difference between an event declared with <code>auto</code> and one without <code>auto</code>?</p><details><summary>Reveal answer</summary><div class="checkpoint-answer">An <code>auto</code> event starts active immediately. Without <code>auto</code>, you opt an instance in explicitly by calling <code>instance.listen("event_name")</code>.</div></details></div>
+<div class="chapter-complete-bar"><span>Finished reading this chapter? Track your progress locally.</span><button type="button" id="mark-complete-btn" class="complete-btn">Mark chapter complete</button></div><nav class="chapter-pager" aria-label="Chapter navigation"><a class="pager-card prev" href="ch14-safeblocks.html"><span class="pager-dir">← Previous</span><span class="pager-title">14. SafeBlocks &amp; Shared State</span></a><a class="pager-card next" href="ch16-cli-files-json.html"><span class="pager-dir">Next →</span><span class="pager-title">16. CLI Tools, Files, Time &amp; JSON</span></a></nav></article>
+        <aside class="outline" aria-label="On this page"><div class="outline-title">On this page</div><ul id="outline-list"></ul></aside>
+      </main>
+
+      <footer class="book-footer">
+        The Vela Programming Language · v0.1.6 ·
+        <a href="../vela.html">Language Reference</a> ·
+        <a href="../std.html">Stdlib Docs</a> ·
+        <a href="../ide.html">Vela Studio</a> ·
+        <a href="index.html">Book Cover</a>
+        <div style="margin-top:0.25rem;font-size:0.74rem;opacity:0.8">Shortcuts: <kbd>/</kbd> search · <kbd>←</kbd>/<kbd>→</kbd> prev/next · <kbd>T</kbd> theme · <kbd>S</kbd> sidebar</div>
+      </footer>
+    </div>
+  </div>
+
+  <div class="search-modal" id="search-modal" role="dialog" aria-modal="true" aria-label="Search the Vela Book">
+    <div class="search-dialog">
+      <div class="search-input-row">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input id="search-input" type="search" placeholder="Search chapters, syntax, regions, channels, web, gui…" autocomplete="off">
+        <button type="button" class="icon-btn" onclick="document.getElementById('search-modal').classList.remove('open')" aria-label="Close search">Esc</button>
+      </div>
+      <div class="search-results" id="search-results"></div>
+      <div class="search-foot">
+        <span><kbd>↑</kbd><kbd>↓</kbd> navigate · <kbd>Enter</kbd> open</span>
+        <span>Offline instant search</span>
+      </div>
+    </div>
+  </div>
+
+  <script src="assets/toc.js"></script>
+  <script src="assets/search-index.js"></script>
+  <script src="assets/book.js"></script>
+</body>
+</html>

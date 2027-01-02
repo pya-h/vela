@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dawn" data-font="sans" data-width="normal">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Maybe &amp; Error Handling — The Vela Book</title>
+  <meta name="description" content="Master maybe, none, T ~ E error channels, fail, Plan B blocks, ! and !&gt; propagation, and call pipes.">
+  <link rel="stylesheet" href="assets/book.css">
+  <script>
+    try {
+      var t = localStorage.getItem("vela-book-theme");
+      if (t) document.documentElement.dataset.theme = t;
+      var f = localStorage.getItem("vela-book-font");
+      if (f) document.documentElement.dataset.font = f;
+      var w = localStorage.getItem("vela-book-width");
+      if (w) document.documentElement.dataset.width = w;
+    } catch (e) {}
+  </script>
+</head>
+<body data-page="ch06-errors-and-maybe.html">
+  <div class="read-progress" id="read-progress" aria-hidden="true"></div>
+  <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+
+  <div class="book-shell">
+    <aside class="sidebar" aria-label="Table of contents">
+      <div class="sidebar-brand">
+        <a class="brand-link" href="index.html">
+          <span class="brand-mark"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v14"/><path d="M12 3c4 4 6 8 6 12H12"/><path d="M4 17h16l-2 4H6l-2-4Z"/></svg></span>
+          <span>The Vela Book</span>
+        </a>
+        <div class="progress-ring-wrap" title="Reading progress">
+          <svg class="progress-ring" viewBox="0 0 24 24" aria-hidden="true">
+            <circle class="progress-ring-track" cx="12" cy="12" r="9"/>
+            <circle class="progress-ring-fill" id="progress-ring-fill" cx="12" cy="12" r="9"/>
+          </svg>
+          <span id="progress-ring-text">0/23</span>
+        </div>
+      </div>
+
+      <div class="sidebar-filter">
+        <input id="sidebar-filter-input" type="search" placeholder="Filter chapters…" aria-label="Filter chapters">
+      </div>
+
+      <nav class="sidebar-nav" id="sidebar-nav"></nav>
+
+      <div class="sidebar-footer">
+        <a href="../vela.html">← All Vela Docs</a>
+        <span class="ver-pill">v0.1.6</span>
+      </div>
+    </aside>
+
+    <div class="main-col">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button type="button" class="icon-btn" id="sidebar-toggle" aria-label="Toggle sidebar" title="Toggle sidebar (S)"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+          <div class="topbar-crumb"><span class="crumb-book">The Vela Book</span><span>›</span><strong>Maybe &amp; Error Handling</strong></div>
+        </div>
+
+        <div class="topbar-right">
+          <button type="button" class="search-trigger" data-open-search aria-label="Search the book">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            <span class="lbl">Search book…</span>
+            <kbd>/</kbd>
+          </button>
+
+          <div class="settings-wrap">
+            <button type="button" class="icon-btn" id="settings-toggle" aria-label="Reading settings" title="Theme & typography (T cycles theme)"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="3.5"/><path d="M12 3v2.5M12 18.5V21M4.2 7.5l2.2 1.3M17.6 15.2l2.2 1.3M4.2 16.5l2.2-1.3M17.6 8.8l2.2-1.3"/></svg></button>
+            <div class="settings-popover" id="settings-popover" role="dialog" aria-label="Reading preferences">
+              <div class="settings-group">
+                <span class="settings-label">Theme</span>
+                <div class="theme-grid">
+                  <button type="button" class="theme-swatch" data-set-theme="dawn"><span class="swatch-dot" style="background:#faf9f6"></span>Dawn</button>
+                  <button type="button" class="theme-swatch" data-set-theme="sail"><span class="swatch-dot" style="background:#0b1220"></span>Sail</button>
+                  <button type="button" class="theme-swatch" data-set-theme="parchment"><span class="swatch-dot" style="background:#f3ecdd"></span>Parchment</button>
+                  <button type="button" class="theme-swatch" data-set-theme="midnight"><span class="swatch-dot" style="background:#101114"></span>Midnight</button>
+                </div>
+              </div>
+              <div class="settings-group">
+                <span class="settings-label">Reading Font</span>
+                <div class="seg-row">
+                  <button type="button" class="seg-btn" data-set-font="sans">Sans</button>
+                  <button type="button" class="seg-btn" data-set-font="serif">Serif</button>
+                </div>
+              </div>
+              <div class="settings-group">
+                <span class="settings-label">Text Size</span>
+                <div class="seg-row tri">
+                  <button type="button" class="seg-btn" id="font-dec">A−</button>
+                  <span class="size-readout" id="size-readout">16.5px</span>
+                  <button type="button" class="seg-btn" id="font-inc">A+</button>
+                </div>
+              </div>
+              <div class="settings-group">
+                <span class="settings-label">Page Width</span>
+                <div class="seg-row">
+                  <button type="button" class="seg-btn" data-set-width="normal">Focused</button>
+                  <button type="button" class="seg-btn" data-set-width="wide">Wide</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <main class="content-grid">
+        <article class="article"><div class="chapter-eyebrow"><span>Part II · Language Foundations</span><span class="chapter-meta" id="reading-time"></span></div><h1>6 · Maybe &amp; Error Handling</h1><p class="lead">Vela has no null pointers and no hidden exceptions. Absence is modeled with maybe, and failures travel explicitly through T ~ E.</p>
+<h2 id="optional-values-with-maybe">Optional Values With maybe</h2>
+<p>
+  Every normal value in Vela always exists — a <code>text</code> is never null, a pointer <code>^T@r</code>
+  always points to a real <code>T</code>. When a value genuinely might be missing, use <code>maybe T</code>,
+  whose value is either a <code>T</code> or <code>none</code>.
+</p>
+
+<div class="code-card" data-verify="run" data-file="maybe_demo.vela" data-expected="hit=8 miss=-1
+is 8? true | miss is 8? false
+found even: 8"><div class="code-header"><span class="code-title"><span class="code-dot" aria-hidden="true"></span>maybe_demo.vela</span><div class="code-actions"><span class="code-badge-verified" title="Compiled and tested with vela 0.1.6">✓ Verified</span><span class="code-lang">vela</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div></div><pre><code data-lang="vela">task find_even(nums: [int#4]) -&gt; maybe int
+    each n in nums
+        when n % 2 == 0
+            &lt;- n
+        fi
+    fi
+    &lt;- none
+fi
+
+task main()
+    fixed hit = find_even([1, 3, 8, 5])
+    fixed miss = find_even([1, 3, 5, 7])
+
+    ; Extract with a Plan B default
+    show("hit=", hit { -1 }, " miss=", miss { -1 })
+
+    ; Compare safely with ~= (false when none)
+    show("is 8? ", hit ~= 8, " | miss is 8? ", miss ~= 8)
+
+    ; Match when you want to branch
+    when hit is {v}
+        show("found even: ", v)
+    fi
+fi</code></pre><details class="code-output"><summary>Expected output</summary><pre><code>hit=8 miss=-1
+is 8? true | miss is 8? false
+found even: 8</code></pre></details></div>
+
+<p>Notice the subtle difference between <code>==</code> and <code>~=</code>: <code>~=</code> ("similar") lets you check whether a <code>maybe T</code> holds a specific plain <code>T</code> value cleanly.</p>
+
+<h2 id="errors-as-values-t-e">Errors as Values: T ~ E</h2>
+<p>
+  A task that can fail writes <code>~ ErrorType</code> after its return type:
+  <code>task parse_port(s: text) -&gt; int ~ PortError</code>. Inside, return an error with
+  <code>&lt;- fail Variant</code>. If a task only performs an action and returns nothing on success,
+  write <code>-&gt; nothing ~ ErrorType</code>.
+</p>
+
+<div class="code-card" data-verify="run" data-file="errors_demo.vela" data-expected="10 / 2 = 5
+fallback = 0
+caught: DivideByZero
+handled = -1"><div class="code-header"><span class="code-title"><span class="code-dot" aria-hidden="true"></span>errors_demo.vela</span><div class="code-actions"><span class="code-badge-verified" title="Compiled and tested with vela 0.1.6">✓ Verified</span><span class="code-lang">vela</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div></div><pre><code data-lang="vela">kind MathErr
+    DivideByZero
+    Negative(value: int)
+fi
+
+task safe_div(a: int, b: int) -&gt; int ~ MathErr
+    when b == 0
+        &lt;- fail DivideByZero
+    fi
+    &lt;- a / b
+fi
+
+task main()
+    ; 1. Full match
+    match safe_div(10, 2)
+    case {q}
+        show("10 / 2 = ", q)
+    case failure err
+        show("error: ", err)
+    fi
+
+    ; 2. Plan B fallback value
+    fixed fallback = safe_div(10, 0) { 0 }
+    show("fallback = ", fallback)
+
+    ; 3. Plan B inspecting the failure
+    fixed handled = safe_div(10, 0) { failure e
+        show("caught: ", e)
+        -1
+    }
+    show("handled = ", handled)
+fi</code></pre><details class="code-output"><summary>Expected output</summary><pre><code>10 / 2 = 5
+fallback = 0
+caught: DivideByZero
+handled = -1</code></pre></details></div>
+
+<aside class="callout callout-note"><div class="callout-title"><span aria-hidden="true">ℹ</span> Errors cannot be ignored by accident</div><p>If you call a failable task without handling it via <code>match</code>, <code>is</code>, <code>!</code>, or a Plan B block <code>{ ... }</code>, the compiler stops you. To ignore a failure deliberately, write an explicit empty Plan B: <code>risky() { }</code>.</p></aside>
+
+<h2 id="propagating-mapping-errors-and">Propagating &amp; Mapping Errors: !, !&gt;, and !&gt;&gt;</h2>
+<p>
+  Inside a task that also returns <code>~ E</code>, postfix <code>!</code> unwraps a success value or
+  returns the error immediately — just like Rust's <code>?</code>. And when you need to convert one error
+  type into another, use <code>!&gt;</code> (first-argument mapping) or <code>!&gt;&gt;</code> (last-argument / arrow mapping):
+</p>
+
+<div class="code-card" data-verify="run" data-file="propagate.vela" data-expected="ok: 42
+high err: Context(&quot;step failed&quot;)"><div class="code-header"><span class="code-title"><span class="code-dot" aria-hidden="true"></span>propagate.vela</span><div class="code-actions"><span class="code-badge-verified" title="Compiled and tested with vela 0.1.6">✓ Verified</span><span class="code-lang">vela</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div></div><pre><code data-lang="vela">kind LowErr
+    BadInput
+fi
+
+kind HighErr::LowErr
+    Context(msg: text)
+fi
+
+task read_step(ok: bool) -&gt; int ~ LowErr
+    when !ok
+        &lt;- fail BadInput
+    fi
+    &lt;- 21
+fi
+
+; Widening happens automatically because HighErr imitates LowErr
+task double_step(ok: bool) -&gt; int ~ HighErr
+    fixed v = read_step(ok)!
+    &lt;- v * 2
+fi
+
+; Or transform an error inline with !&gt;
+task with_context(ok: bool) -&gt; int ~ HighErr
+    fixed v = read_step(ok) !&gt; HighErr.Context("step failed")
+    &lt;- v * 2
+fi
+
+task main()
+    show("ok: ", double_step(true) { 0 })
+    match with_context(false)
+    case {v}
+        show("val: ", v)
+    case failure e
+        show("high err: ", e)
+    fi
+fi</code></pre><details class="code-output"><summary>Expected output</summary><pre><code>ok: 42
+high err: Context("step failed")</code></pre></details></div>
+
+<h2 id="call-pipes-and">Call Pipes: |&gt; and |&gt;&gt;</h2>
+<p>
+  Data pipelines read top-to-bottom with <code>|&gt;</code> (passes value as the <strong>first</strong> argument)
+  and <code>|&gt;&gt;</code> (passes value as the <strong>last</strong> argument). Even better: if any step
+  fails, the pipe short-circuits immediately and hands the error to one Plan B at the end!
+</p>
+
+<div class="code-card" data-verify="run" data-file="pipe_demo.vela" data-expected="total cents = 1000"><div class="code-header"><span class="code-title"><span class="code-dot" aria-hidden="true"></span>pipe_demo.vela</span><div class="code-actions"><span class="code-badge-verified" title="Compiled and tested with vela 0.1.6">✓ Verified</span><span class="code-lang">vela</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div></div><pre><code data-lang="vela">kind OrderErr
+    Empty
+    TooBig
+fi
+
+task parse_qty(raw: text) -&gt; int ~ OrderErr
+    when raw.len == 0
+        &lt;- fail Empty
+    fi
+    &lt;- int(raw) { &lt;- fail Empty }
+fi
+
+task check_limit(q: int, max_q: int) -&gt; int ~ OrderErr
+    when q &gt; max_q
+        &lt;- fail TooBig
+    fi
+    &lt;- q
+fi
+
+task multiply(price: int, qty: int) -&gt; int
+    &lt;- price * qty
+fi
+
+task main()
+    fixed total = "4"
+        |&gt; parse_qty()
+        |&gt; check_limit(10)
+        |&gt;&gt; multiply(250) { failure e
+            show("order failed: ", e)
+            0
+        }
+    show("total cents = ", total)
+fi</code></pre><details class="code-output"><summary>Expected output</summary><pre><code>total cents = 1000</code></pre></details></div>
+
+<div class="checkpoint"><div class="checkpoint-head">Checkpoint</div><p>What is the difference between <code>|&gt;</code> and <code>|&gt;&gt;</code> in a pipeline?</p><details><summary>Reveal answer</summary><div class="checkpoint-answer"><code>x |&gt; f(b)</code> passes <code>x</code> as the <strong>first</strong> argument (<code>f(x, b)</code>). <code>x |&gt;&gt; f(a)</code> passes <code>x</code> as the <strong>last</strong> argument (<code>f(a, x)</code>).</div></details></div>
+<div class="chapter-complete-bar"><span>Finished reading this chapter? Track your progress locally.</span><button type="button" id="mark-complete-btn" class="complete-btn">Mark chapter complete</button></div><nav class="chapter-pager" aria-label="Chapter navigation"><a class="pager-card prev" href="ch05-shapes-kinds-and-patterns.html"><span class="pager-dir">← Previous</span><span class="pager-title">5. Shapes, Kinds, Methods &amp; Matching</span></a><a class="pager-card next" href="ch07-regions-and-memory.html"><span class="pager-dir">Next →</span><span class="pager-title">7. Understanding Regions &amp; Memory Safety</span></a></nav></article>
+        <aside class="outline" aria-label="On this page"><div class="outline-title">On this page</div><ul id="outline-list"></ul></aside>
+      </main>
+
+      <footer class="book-footer">
+        The Vela Programming Language · v0.1.6 ·
+        <a href="../vela.html">Language Reference</a> ·
+        <a href="../std.html">Stdlib Docs</a> ·
+        <a href="../ide.html">Vela Studio</a> ·
+        <a href="index.html">Book Cover</a>
+        <div style="margin-top:0.25rem;font-size:0.74rem;opacity:0.8">Shortcuts: <kbd>/</kbd> search · <kbd>←</kbd>/<kbd>→</kbd> prev/next · <kbd>T</kbd> theme · <kbd>S</kbd> sidebar</div>
+      </footer>
+    </div>
+  </div>
+
+  <div class="search-modal" id="search-modal" role="dialog" aria-modal="true" aria-label="Search the Vela Book">
+    <div class="search-dialog">
+      <div class="search-input-row">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input id="search-input" type="search" placeholder="Search chapters, syntax, regions, channels, web, gui…" autocomplete="off">
+        <button type="button" class="icon-btn" onclick="document.getElementById('search-modal').classList.remove('open')" aria-label="Close search">Esc</button>
+      </div>
+      <div class="search-results" id="search-results"></div>
+      <div class="search-foot">
+        <span><kbd>↑</kbd><kbd>↓</kbd> navigate · <kbd>Enter</kbd> open</span>
+        <span>Offline instant search</span>
+      </div>
+    </div>
+  </div>
+
+  <script src="assets/toc.js"></script>
+  <script src="assets/search-index.js"></script>
+  <script src="assets/book.js"></script>
+</body>
+</html>

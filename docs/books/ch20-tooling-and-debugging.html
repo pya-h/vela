@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dawn" data-font="sans" data-width="normal">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Tooling, Vela Studio &amp; Debugging — The Vela Book</title>
+  <meta name="description" content="Compiler flags, vela lsp, VS Code setup, Vela Studio IDE, and troubleshooting common mistakes.">
+  <link rel="stylesheet" href="assets/book.css">
+  <script>
+    try {
+      var t = localStorage.getItem("vela-book-theme");
+      if (t) document.documentElement.dataset.theme = t;
+      var f = localStorage.getItem("vela-book-font");
+      if (f) document.documentElement.dataset.font = f;
+      var w = localStorage.getItem("vela-book-width");
+      if (w) document.documentElement.dataset.width = w;
+    } catch (e) {}
+  </script>
+</head>
+<body data-page="ch20-tooling-and-debugging.html">
+  <div class="read-progress" id="read-progress" aria-hidden="true"></div>
+  <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+
+  <div class="book-shell">
+    <aside class="sidebar" aria-label="Table of contents">
+      <div class="sidebar-brand">
+        <a class="brand-link" href="index.html">
+          <span class="brand-mark"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v14"/><path d="M12 3c4 4 6 8 6 12H12"/><path d="M4 17h16l-2 4H6l-2-4Z"/></svg></span>
+          <span>The Vela Book</span>
+        </a>
+        <div class="progress-ring-wrap" title="Reading progress">
+          <svg class="progress-ring" viewBox="0 0 24 24" aria-hidden="true">
+            <circle class="progress-ring-track" cx="12" cy="12" r="9"/>
+            <circle class="progress-ring-fill" id="progress-ring-fill" cx="12" cy="12" r="9"/>
+          </svg>
+          <span id="progress-ring-text">0/23</span>
+        </div>
+      </div>
+
+      <div class="sidebar-filter">
+        <input id="sidebar-filter-input" type="search" placeholder="Filter chapters…" aria-label="Filter chapters">
+      </div>
+
+      <nav class="sidebar-nav" id="sidebar-nav"></nav>
+
+      <div class="sidebar-footer">
+        <a href="../vela.html">← All Vela Docs</a>
+        <span class="ver-pill">v0.1.6</span>
+      </div>
+    </aside>
+
+    <div class="main-col">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button type="button" class="icon-btn" id="sidebar-toggle" aria-label="Toggle sidebar" title="Toggle sidebar (S)"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+          <div class="topbar-crumb"><span class="crumb-book">The Vela Book</span><span>›</span><strong>Tooling, Vela Studio &amp; Debugging</strong></div>
+        </div>
+
+        <div class="topbar-right">
+          <button type="button" class="search-trigger" data-open-search aria-label="Search the book">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            <span class="lbl">Search book…</span>
+            <kbd>/</kbd>
+          </button>
+
+          <div class="settings-wrap">
+            <button type="button" class="icon-btn" id="settings-toggle" aria-label="Reading settings" title="Theme & typography (T cycles theme)"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="3.5"/><path d="M12 3v2.5M12 18.5V21M4.2 7.5l2.2 1.3M17.6 15.2l2.2 1.3M4.2 16.5l2.2-1.3M17.6 8.8l2.2-1.3"/></svg></button>
+            <div class="settings-popover" id="settings-popover" role="dialog" aria-label="Reading preferences">
+              <div class="settings-group">
+                <span class="settings-label">Theme</span>
+                <div class="theme-grid">
+                  <button type="button" class="theme-swatch" data-set-theme="dawn"><span class="swatch-dot" style="background:#faf9f6"></span>Dawn</button>
+                  <button type="button" class="theme-swatch" data-set-theme="sail"><span class="swatch-dot" style="background:#0b1220"></span>Sail</button>
+                  <button type="button" class="theme-swatch" data-set-theme="parchment"><span class="swatch-dot" style="background:#f3ecdd"></span>Parchment</button>
+                  <button type="button" class="theme-swatch" data-set-theme="midnight"><span class="swatch-dot" style="background:#101114"></span>Midnight</button>
+                </div>
+              </div>
+              <div class="settings-group">
+                <span class="settings-label">Reading Font</span>
+                <div class="seg-row">
+                  <button type="button" class="seg-btn" data-set-font="sans">Sans</button>
+                  <button type="button" class="seg-btn" data-set-font="serif">Serif</button>
+                </div>
+              </div>
+              <div class="settings-group">
+                <span class="settings-label">Text Size</span>
+                <div class="seg-row tri">
+                  <button type="button" class="seg-btn" id="font-dec">A−</button>
+                  <span class="size-readout" id="size-readout">16.5px</span>
+                  <button type="button" class="seg-btn" id="font-inc">A+</button>
+                </div>
+              </div>
+              <div class="settings-group">
+                <span class="settings-label">Page Width</span>
+                <div class="seg-row">
+                  <button type="button" class="seg-btn" data-set-width="normal">Focused</button>
+                  <button type="button" class="seg-btn" data-set-width="wide">Wide</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <main class="content-grid">
+        <article class="article"><div class="chapter-eyebrow"><span>Part VI · Mastery &amp; Tooling</span><span class="chapter-meta" id="reading-time"></span></div><h1>20 · Tooling, Vela Studio &amp; Debugging</h1><p class="lead">Work faster with Vela's built-in diagnostics, Language Server, VS Code extension, and the Vela Studio browser IDE.</p>
+<h2 id="essential-compiler-flags">Essential Compiler Flags</h2>
+<div class="table-wrap"><table><thead><tr><th>Flag</th><th>Purpose</th></tr></thead><tbody><tr><td><code>--check</code></td><td>Run lexer, parser, type checker, and safety analysis without invoking a C compiler.</td></tr><tr><td><code>--quick</code></td><td>Fastest compile time during development and learning.</td></tr><tr><td><code>--release</code></td><td>Compile with <code>-O3</code> optimizations for production or benchmarking.</td></tr><tr><td><code>-o &lt;path&gt;</code></td><td>Choose the output binary name.</td></tr><tr><td><code>--emit-c</code></td><td>Inspect the generated ISO C11 code directly.</td></tr><tr><td><code>--cc &lt;cmd&gt;</code></td><td>Use a specific C compiler (e.g. <code>clang</code> or <code>"zig cc"</code>).</td></tr><tr><td><code>--no-notices</code></td><td>Hide style notices while focusing on errors.</td></tr><tr><td><code>--repeat-warnings</code></td><td>Show repeated warning instances instead of deduplicating.</td></tr></tbody></table></div>
+
+<h2 id="vela-studio-browser-ide">Vela Studio (Browser IDE)</h2>
+<p>
+  <strong>Vela Studio</strong> is Vela's dedicated editor: open it on any project folder and get a
+  file tree, editor, Problems panel, Output console, and integrated terminal right in your browser.
+  Because the compiler's own frontend runs as WebAssembly inside the page, syntax highlighting, errors,
+  hover types, go-to-definition, and completions <em>never</em> disagree with the CLI compiler.
+  Press <code>F5</code> to save, compile, and run immediately!
+</p>
+
+<h2 id="vs-code-language-server-vela-lsp">VS Code &amp; Language Server (vela lsp)</h2>
+<p>
+  Any editor supporting the Language Server Protocol (LSP) can talk to <code>vela lsp</code> for live
+  diagnostics, semantic highlighting, hover documentation, go-to-definition, and autocompletion.
+  On VS Code, install the Vela extension from the repository's <code>editors/vscode</code> folder and
+  make sure <code>vela</code> is on your <code>PATH</code>.
+</p>
+
+<h2 id="common-beginner-errors-quick-fixes">Common Beginner Errors &amp; Quick Fixes</h2>
+<div class="table-wrap"><table><thead><tr><th>Message / Symptom</th><th>Quick Fix</th></tr></thead><tbody><tr><td>Cannot mutate through a <code>fixed</code> name</td><td>Change the binding (or parameter) to <code>bind</code> (contents only), <code>hold</code> (replace whole), or <code>flex</code> (both).</td></tr><tr><td>Unexpected interpolation in string literal</td><td>Escape literal braces as <code>\{</code> and <code>\}</code> (common in JSON strings and web route patterns).</td></tr><tr><td>Pointer/slice cannot outlive its region</td><td>Allocate it in the caller's region (pass <code>r: region</code> last) or return a deep copy using <code>copy() at target</code>.</td></tr><tr><td>Failable call result is unhandled</td><td>Add a Plan B block <code>{ default }</code>, inspect with <code>{ failure e ... }</code>, propagate with <code>!</code>, or handle with <code>match</code>.</td></tr><tr><td><code>safe</code> value accessed outside SafeBlock</td><td>Wrap the read/write in Tier 1 <code>&amp;{ ... }</code> or Tier 2 <code>&amp;[flex&amp; x = &amp;val] { ... }</code>.</td></tr><tr><td><code>own</code> value used after moving into channel</td><td>Once sent via <code>own val</code>, the sender no longer owns it — stop reading it after the send.</td></tr></tbody></table></div>
+
+<aside class="callout callout-tip"><div class="callout-title"><span aria-hidden="true">✦</span> See what Vela generated</div><p>Curious about how a feature works under the hood? Run <code>vela hello.vela --emit-c</code> — Vela's generated C11 is deliberately readable and clean.</p></aside>
+<div class="chapter-complete-bar"><span>Finished reading this chapter? Track your progress locally.</span><button type="button" id="mark-complete-btn" class="complete-btn">Mark chapter complete</button></div><nav class="chapter-pager" aria-label="Chapter navigation"><a class="pager-card prev" href="ch19-writing-idiomatic-vela.html"><span class="pager-dir">← Previous</span><span class="pager-title">19. Writing Idiomatic, Fast Vela</span></a><a class="pager-card next" href="appendix-a-keywords-and-operators.html"><span class="pager-dir">Next →</span><span class="pager-title">A. Keywords, Modifiers &amp; Operators</span></a></nav></article>
+        <aside class="outline" aria-label="On this page"><div class="outline-title">On this page</div><ul id="outline-list"></ul></aside>
+      </main>
+
+      <footer class="book-footer">
+        The Vela Programming Language · v0.1.6 ·
+        <a href="../vela.html">Language Reference</a> ·
+        <a href="../std.html">Stdlib Docs</a> ·
+        <a href="../ide.html">Vela Studio</a> ·
+        <a href="index.html">Book Cover</a>
+        <div style="margin-top:0.25rem;font-size:0.74rem;opacity:0.8">Shortcuts: <kbd>/</kbd> search · <kbd>←</kbd>/<kbd>→</kbd> prev/next · <kbd>T</kbd> theme · <kbd>S</kbd> sidebar</div>
+      </footer>
+    </div>
+  </div>
+
+  <div class="search-modal" id="search-modal" role="dialog" aria-modal="true" aria-label="Search the Vela Book">
+    <div class="search-dialog">
+      <div class="search-input-row">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input id="search-input" type="search" placeholder="Search chapters, syntax, regions, channels, web, gui…" autocomplete="off">
+        <button type="button" class="icon-btn" onclick="document.getElementById('search-modal').classList.remove('open')" aria-label="Close search">Esc</button>
+      </div>
+      <div class="search-results" id="search-results"></div>
+      <div class="search-foot">
+        <span><kbd>↑</kbd><kbd>↓</kbd> navigate · <kbd>Enter</kbd> open</span>
+        <span>Offline instant search</span>
+      </div>
+    </div>
+  </div>
+
+  <script src="assets/toc.js"></script>
+  <script src="assets/search-index.js"></script>
+  <script src="assets/book.js"></script>
+</body>
+</html>
