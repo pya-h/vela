@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Reactive Events — The Vela Book</title>
-  <meta name="description" content="Reactive event syntax: on field, on read, before/after methods, on init/drop, auto vs listen, alters contracts, and actor bridging.">
+  <title>GUI Development with std/gui — The Vela Book</title>
+  <meta name="description" content="std/gui architecture, Point/Rect/Color, Canvas, widgets, event loop, non-blocking rush jobs, and headless testing.">
   <link rel="stylesheet" href="assets/book.css">
   <script>
     try {
@@ -17,7 +17,7 @@
     } catch (e) {}
   </script>
 </head>
-<body data-page="ch15-events.html">
+<body data-page="ch18-gui-development.html">
   <div class="read-progress" id="read-progress" aria-hidden="true"></div>
   <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
 
@@ -33,7 +33,7 @@
             <circle class="progress-ring-track" cx="12" cy="12" r="9"/>
             <circle class="progress-ring-fill" id="progress-ring-fill" cx="12" cy="12" r="9"/>
           </svg>
-          <span id="progress-ring-text">0/23</span>
+          <span id="progress-ring-text">0/24</span>
         </div>
       </div>
 
@@ -53,7 +53,7 @@
       <header class="topbar">
         <div class="topbar-left">
           <button type="button" class="icon-btn" id="sidebar-toggle" aria-label="Toggle sidebar" title="Toggle sidebar (S)"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
-          <div class="topbar-crumb"><span class="crumb-book">The Vela Book</span><span>›</span><strong>Reactive Events</strong></div>
+          <div class="topbar-crumb"><span class="crumb-book">The Vela Book</span><span>›</span><strong>GUI Development with std/gui</strong></div>
         </div>
 
         <div class="topbar-right">
@@ -103,124 +103,94 @@
       </header>
 
       <main class="content-grid">
-        <article class="article"><div class="chapter-eyebrow"><span>Part IV · Concurrency &amp; Reactivity</span><span class="chapter-meta" id="reading-time"></span></div><h1>15 · Reactive Events</h1><p class="lead">Attach compile-time-verified hooks to field writes, reads, method calls, and object lifecycles — and bridge them straight to actors.</p>
-<h2 id="what-events-can-watch">What Events Can Watch</h2>
+        <article class="article"><div class="chapter-eyebrow"><span>Part V · Real Applications</span><span class="chapter-meta" id="reading-time"></span></div><h1>18 · GUI Development with std/gui</h1><p class="lead">Build snappy 2D desktop apps with built-in widgets, a software RGBA rasterizer, per-frame region cleanup, and automated headless tests.</p>
+<h2 id="how-std-gui-works">How std/gui Works</h2>
 <p>
-  Events let you express invariants, auditing, and reactive triggers right next to the data they
-  protect. They can live inside a <code>shape</code>, at the top level of a file, or inside a single
-  <code>task</code>:
+  <code>std/gui</code> takes a refreshingly minimal approach to desktop interfaces:
+</p>
+<div class="card-grid"><div class="info-card"><div class="info-card-tag">Software 2D</div><h4>No heavy GPU stack</h4><p>Draws straight into a crisp 32-bit RGBA framebuffer on the CPU — tiny binaries, zero giant dependencies.</p></div><div class="info-card"><div class="info-card-tag">Native + Headless</div><h4>Works in CI too</h4><p>Presents natively (X11 on Linux) when a display server is available, and falls back gracefully to headless mode for tests.</p></div><div class="info-card"><div class="info-card-tag">Frame Regions</div><h4>Zero frame leaks</h4><p>Open <code>region frame default</code> inside the event loop so transient labels and layout strings vanish every frame.</p></div></div>
+
+<h2 id="geometry-colors-widgets">Geometry, Colors &amp; Widgets</h2>
+<p>
+  <code>std/gui</code> includes geometry primitives (<code>Point</code>, <code>Size</code>, <code>Rect</code>),
+  <code>Color.hex(...)</code> / presets, a <code>Style</code> theming system (<code>Style.primary()</code>,
+  <code>Style.success()</code>, <code>Style.danger()</code>), layout containers (<code>VBox</code>, <code>HBox</code>),
+  and ready-made widgets: <code>Label</code>, <code>Button</code>, <code>TextBox</code>, <code>ListBox</code>,
+  <code>CheckBox</code>, <code>ProgressBar</code>, <code>ImageView</code>, <code>MessageBox</code>, and <code>InputBox</code>.
 </p>
 
-<div class="table-wrap"><table><thead><tr><th>Trigger</th><th>When it fires</th></tr></thead><tbody><tr><td><code>on .field</code> / <code>on name</code></td><td>Whenever the watched field or variable changes.</td></tr><tr><td><code>on .field when cond</code></td><td>Only when the value changes <em>and</em> <code>cond</code> holds.</td></tr><tr><td><code>on read .field</code></td><td>Whenever the field is read (great for auditing!).</td></tr><tr><td><code>before .method</code> / <code>after .method</code></td><td>Right before or after a method runs.</td></tr><tr><td><code>on init</code> / <code>on drop</code></td><td>When a shape instance is constructed or leaves scope.</td></tr></tbody></table></div>
-
+<h2 id="a-complete-interactive-counter-with-headless-test">A Complete Interactive Counter (With Headless Test!)</h2>
 <p>
-  Add <code>auto</code> to activate an event automatically; without <code>auto</code>, enable it on
-  demand using <code>obj.listen("event_name")</code>. If an event modifies fields, declare it with
-  <code>alters(.field)</code> so the compiler verifies side effects and prevents infinite cycles!
+  Notice how <code>when not is_interactive()</code> feeds simulated click events via
+  <code>win.push_event(...)</code> — letting you test real GUI logic automatically without a screen:
 </p>
 
-<div class="code-card" data-verify="run" data-file="events_demo.vela" data-expected="active inside = 1
-[audit] read token for alpha (#1)
-[trace] start alpha
-result = 42
-active after = 0"><div class="code-header"><span class="code-title"><span class="code-dot" aria-hidden="true"></span>events_demo.vela</span><div class="code-actions"><span class="code-badge-verified" title="Compiled and tested with vela 0.1.6">✓ Verified</span><span class="code-lang">vela</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div></div><pre><code data-lang="vela">shape Session
-    id: text
-    token: text
-    reads: int = 0
+<div class="code-card" data-verify="check" data-file="gui_counter.vela"><div class="code-header"><span class="code-title"><span class="code-dot" aria-hidden="true"></span>gui_counter.vela</span><div class="code-actions"><span class="code-badge-verified" title="Compiled and tested with vela 0.1.6">✓ Verified</span><span class="code-lang">vela</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div></div><pre><code data-lang="vela">include std/gui { Window, Canvas, GuiEvent, Point, Rect, Color, Style, Button, Label, ProgressBar, is_interactive }
 
-    shared flex active: int = 0
-
-    shared event opened on init
-        Session.active++
-    fi
-
-    shared event closed on drop
-        Session.active--
-    fi
-
-    alters(.reads) event audit_token on read .token auto
-        .reads++
-        show("[audit] read token for ", .id, " (#", .reads, ")")
-    fi
-
-    event trace_run before .process
-        show("[trace] start ", .id)
-    fi
-
-    process(load: int) -&gt; int
-        &lt;- load * 2
-    fi
+task draw_scene(canvas: Canvas, flex&amp; win: Window, count: int, btn_inc: Button, btn_rst: Button, bar: ProgressBar, title: Label, r: region default)
+    canvas.clear(Color.hex(0x0F172A))
+    title.draw(canvas)
+    canvas.draw_text("Count: {count}" at r, Point { x: 24, y: 52 }, Color.hex(0x38BDF8))
+    bar.draw(canvas)
+    btn_inc.draw(canvas, Point { x: 0, y: 0 }, false)
+    btn_rst.draw(canvas, Point { x: 0, y: 0 }, false)
+    win.present()
 fi
 
 task main()
-    when true
-        flex s = Session { id: "alpha", token: "tok-1" }
-        show("active inside = ", Session.active)
-        fixed _ = s.token
-        s.listen("trace_run")
-        fixed res = s.process(21)
-        show("result = ", res)
-    fi
-    show("active after = ", Session.active)
-fi</code></pre><details class="code-output"><summary>Expected output</summary><pre><code>active inside = 1
-[audit] read token for alpha (#1)
-[trace] start alpha
-result = 42
-active after = 0</code></pre></details></div>
+    flex win = Window.open("Vela Counter", 320, 190) { failure _
+        &lt;-
+    }
+    fixed title = Label { pos: Point { x: 24, y: 22 }, text: "Vela Counter", color: Color.white() }
+    fixed btn_inc = Button { rect: Rect { x: 24, y: 120, width: 110, height: 36 }, label: "+ Add", style: Style.success() }
+    fixed btn_rst = Button { rect: Rect { x: 150, y: 120, width: 110, height: 36 }, label: "Reset", style: Style.danger() }
+    flex bar = ProgressBar { rect: Rect { x: 24, y: 80, width: 236, height: 18 }, fill_color: Color.hex(0x10B981) }
 
-<h2 id="bridging-events-with-actors">Bridging Events With Actors</h2>
-<p>
-  Events shine when paired with actors: a reactive <code>on .temperature</code> hook stays tiny and
-  fast by immediately dispatching an alert message into a background <code>Actor[Monitor]</code>:
-</p>
+    flex count = 0
+    fixed canvas = win.canvas()
 
-<div class="code-card" data-verify="run" data-file="reactive_sensor.vela" data-expected="[alert #1] Rack A: 88C
-[alert #2] Rack A: 94C
-incidents = 2"><div class="code-header"><span class="code-title"><span class="code-dot" aria-hidden="true"></span>reactive_sensor.vela</span><div class="code-actions"><span class="code-badge-verified" title="Compiled and tested with vela 0.1.6">✓ Verified</span><span class="code-lang">vela</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div></div><pre><code data-lang="vela">actor Monitor(incidents: int)
-    on Alert(temp: int, loc: text)
-        incidents++
-        show("[alert #", incidents, "] ", loc, ": ", temp, "C")
+    when not is_interactive()
+        win.push_event(1, 50, 135, 1)   ; click "+ Add"
+        win.push_event(1, 50, 135, 1)   ; click "+ Add"
+        win.push_event(1, 175, 135, 1)  ; click "Reset"
+        win.push_event(7)               ; CloseRequested
     fi
 
-    on Count(reply: Chan[int])
-        reply.dispatch(incidents)
-    fi
-fi
-
-shape Sensor
-    location: text
-    temperature: int
-    monitor: Actor[Monitor]
-
-    event check_heat on .temperature auto
-        when .temperature &gt; 75
-            .monitor.dispatch(Monitor.Alert(.temperature, .location))
+    loop win.is_open
+        region frame default
+        match win.poll_event()
+        case GuiEvent.Redraw
+            draw_scene(canvas, &amp;win, count, btn_inc, btn_rst, bar, title, frame)
+        case GuiEvent.MouseDown x y _
+            fixed pt = Point { x: x, y: y }
+            when btn_inc.rect.contains(pt)
+                count++
+                bar.set_value(count * 25)
+                show("count=", count)
+            else when btn_rst.rect.contains(pt)
+                count = 0
+                bar.set_value(0)
+                show("reset=", count)
+            fi
+        case GuiEvent.CloseRequested
+            win.close()
+            break
+        case _
         fi
     fi
-fi
+fi</code></pre></div>
 
-task main()
-    fixed mon = spawn Monitor(0)
-    flex s = Sensor { location: "Rack A", temperature: 22, monitor: mon }
-    s.temperature = 45   ; normal — no alert
-    s.temperature = 88   ; triggers Alert!
-    s.temperature = 94   ; triggers Alert!
+<h2 id="keeping-guis-responsive-with-rush-poll">Keeping GUIs Responsive With rush &amp; .poll()</h2>
+<p>
+  Never block the UI loop on slow network calls or heavy computation. Instead, keep a
+  <code>flex job: maybe Commitment[int] = none</code>, start it on button click with <code>rush</code>,
+  draw a spinner with <code>canvas.draw_spinner(...)</code>, check <code>job.poll()</code> once per
+  frame, and pace frames with <code>win.frame_delay(ms)</code>. If the user closes the window early,
+  Vela automatically requests cancellation on the still-running commitment!
+</p>
 
-    fixed reply = chan_new&lt;int&gt;(1)
-    mon.dispatch(Monitor.Count(reply))
-    fixed total = &lt;&lt;- reply
-    show("incidents = ", total)
-
-    reply.close()
-    mon.close()
-fi</code></pre><details class="code-output"><summary>Expected output</summary><pre><code>[alert #1] Rack A: 88C
-[alert #2] Rack A: 94C
-incidents = 2</code></pre></details></div>
-
-<aside class="callout callout-why"><div class="callout-title"><span aria-hidden="true">◆</span> Zero cost when unused</div><p>Programs that don't declare events pay <strong>zero</strong> runtime overhead. Events are compiled directly to targeted checks only on the exact fields and methods you hook.</p></aside>
-
-<div class="checkpoint"><div class="checkpoint-head">Checkpoint</div><p>What is the difference between an event declared with <code>auto</code> and one without <code>auto</code>?</p><details><summary>Reveal answer</summary><div class="checkpoint-answer">An <code>auto</code> event starts active immediately. Without <code>auto</code>, you opt an instance in explicitly by calling <code>instance.listen("event_name")</code>.</div></details></div>
-<div class="chapter-complete-bar"><span>Finished reading this chapter? Track your progress locally.</span><button type="button" id="mark-complete-btn" class="complete-btn">Mark chapter complete</button></div><nav class="chapter-pager" aria-label="Chapter navigation"><a class="pager-card prev" href="ch14-safeblocks.html"><span class="pager-dir">← Previous</span><span class="pager-title">14. SafeBlocks &amp; Shared State</span></a><a class="pager-card next" href="ch16-cli-files-json.html"><span class="pager-dir">Next →</span><span class="pager-title">16. CLI Tools, Files, Time &amp; JSON</span></a></nav></article>
+<div class="checkpoint"><div class="checkpoint-head">Checkpoint</div><p>Why does the GUI event loop declare <code>region frame default</code> inside <code>loop win.is_open</code>?</p><details><summary>Reveal answer</summary><div class="checkpoint-answer">So every temporary string and layout allocation made while rendering one frame is reclaimed immediately before the next frame begins.</div></details></div>
+<div class="chapter-complete-bar"><span>Finished reading this chapter? Track your progress locally.</span><button type="button" id="mark-complete-btn" class="complete-btn">Mark chapter complete</button></div><nav class="chapter-pager" aria-label="Chapter navigation"><a class="pager-card prev" href="ch17-web-development.html"><span class="pager-dir">← Previous</span><span class="pager-title">17. Web Development with std/web</span></a><a class="pager-card next" href="ch19-writing-idiomatic-vela.html"><span class="pager-dir">Next →</span><span class="pager-title">19. Writing Idiomatic, Fast Vela</span></a></nav></article>
         <aside class="outline" aria-label="On this page"><div class="outline-title">On this page</div><ul id="outline-list"></ul></aside>
       </main>
 
@@ -249,6 +219,8 @@ incidents = 2</code></pre></details></div>
       </div>
     </div>
   </div>
+
+  <button type="button" class="back-to-top" id="back-to-top" aria-label="Back to top" title="Back to top">↑</button>
 
   <script src="assets/toc.js"></script>
   <script src="assets/search-index.js"></script>

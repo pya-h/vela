@@ -33,7 +33,7 @@
             <circle class="progress-ring-track" cx="12" cy="12" r="9"/>
             <circle class="progress-ring-fill" id="progress-ring-fill" cx="12" cy="12" r="9"/>
           </svg>
-          <span id="progress-ring-text">0/23</span>
+          <span id="progress-ring-text">0/24</span>
         </div>
       </div>
 
@@ -182,21 +182,22 @@ fi</code></pre><details class="code-output"><summary>Expected output</summary><p
 
 <p>Useful <code>vela test</code> flags:</p>
 
-<div class="code-card"><div class="code-header"><span class="code-title"><span class="code-dot" aria-hidden="true"></span>terminal</span><div class="code-actions"><span class="code-lang">bash</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div></div><pre><code data-lang="bash"># Run all tests under the current folder
+<div class="code-card code-card-terminal"><div class="code-header"><span class="code-title"><span class="code-term-glyph" aria-hidden="true">&gt;_</span>terminal</span><div class="code-actions"><span class="code-lang">bash</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div></div><pre><code data-lang="bash"># Run all tests under the current folder
 vela test
 
 # Filter by test name or file path
 vela test --filter clamp
 
-# Run with -O3 optimizations or fast --quick compiles
+# Run with standard -O2 optimizations or fast --quick (-O0) compiles
 vela test --release
 vela test --quick</code></pre></div>
 
 <h2 id="reading-compiler-diagnostics">Reading Compiler Diagnostics</h2>
 <p>
   Vela reports up to 20 clear errors per check pass, showing the exact line, caret span, and reason.
-  If you want quieter output while iterating on style warnings, pass <code>--no-notices</code>;
-  for checking without running C codegen, use <code>vela file.vela --check</code>.
+  Pass <code>--repeat-warnings</code> if you want every repeated warning site printed instead of deduplicated,
+  or use <code>--no-notices</code> on build/run/test commands to silence runtime notices from failing
+  non-critical startup decorators (it cannot be combined with <code>--check</code>).
 </p>
 
 <div class="checkpoint"><div class="checkpoint-head">Checkpoint</div><p>You import <code>shop/prices</code> with <code>include shop/prices { Item =&gt; Product }</code>. How do you construct its <code>Apple</code> variant?</p><details><summary>Reveal answer</summary><div class="checkpoint-answer">Write <code>Product.Apple</code> — the variant is reached through the alias <code>Product</code>.</div></details></div>
@@ -229,6 +230,8 @@ vela test --quick</code></pre></div>
       </div>
     </div>
   </div>
+
+  <button type="button" class="back-to-top" id="back-to-top" aria-label="Back to top" title="Back to top">↑</button>
 
   <script src="assets/toc.js"></script>
   <script src="assets/search-index.js"></script>

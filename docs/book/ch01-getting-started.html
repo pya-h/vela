@@ -33,7 +33,7 @@
             <circle class="progress-ring-track" cx="12" cy="12" r="9"/>
             <circle class="progress-ring-fill" id="progress-ring-fill" cx="12" cy="12" r="9"/>
           </svg>
-          <span id="progress-ring-text">0/23</span>
+          <span id="progress-ring-text">0/24</span>
         </div>
       </div>
 
@@ -135,7 +135,7 @@
   CLI either from a release binary or by building from source with Rust (1.88+):
 </p>
 
-<div class="code-card"><div class="code-header"><span class="code-title"><span class="code-dot" aria-hidden="true"></span>terminal</span><div class="code-actions"><span class="code-lang">bash</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div></div><pre><code data-lang="bash"># Check that you have a C compiler
+<div class="code-card code-card-terminal"><div class="code-header"><span class="code-title"><span class="code-term-glyph" aria-hidden="true">&gt;_</span>terminal</span><div class="code-actions"><span class="code-lang">bash</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div></div><pre><code data-lang="bash"># Check that you have a C compiler
 cc --version
 
 # Build and install Vela from the repository root
@@ -146,7 +146,7 @@ vela --version</code></pre></div>
 
 <p>Here are the everyday commands you will use throughout this book:</p>
 
-<div class="table-wrap"><table><thead><tr><th>Command</th><th>What it does</th></tr></thead><tbody><tr><td><code>vela run app.vela</code></td><td>Compiles and runs <code>app.vela</code> immediately. Pass program args after <code>--</code>.</td></tr><tr><td><code>vela run --release app.vela</code></td><td>Runs with C optimizer level <code>-O3</code> for maximum speed.</td></tr><tr><td><code>vela run --quick app.vela</code></td><td>Fastest compile turnaround during learning and development.</td></tr><tr><td><code>vela app.vela -o app</code></td><td>Compiles a standalone native binary named <code>app</code>.</td></tr><tr><td><code>vela app.vela --check</code></td><td>Type-checks and verifies safety without running a C compiler.</td></tr><tr><td><code>vela app.vela --emit-c</code></td><td>Prints the generated ISO C11 source (great when curious!).</td></tr><tr><td><code>vela test</code></td><td>Discovers and runs all <code>#test</code> tasks in your project.</td></tr><tr><td><code>vela lsp</code></td><td>Starts the built-in Language Server for VS Code and other editors.</td></tr></tbody></table></div>
+<div class="table-wrap"><table><thead><tr><th>Command</th><th>What it does</th></tr></thead><tbody><tr><td><code>vela run app.vela</code></td><td>Compiles quickly (<code>-O0</code> by default) and runs <code>app.vela</code> immediately. Pass program args after <code>--</code>.</td></tr><tr><td><code>vela run --release app.vela</code></td><td>Compiles and runs with Vela's standard <code>-O2</code> optimization level (or pass <code>--cc "gcc -O3"</code> for <code>-O3</code>).</td></tr><tr><td><code>vela run --quick app.vela</code></td><td>Explicitly selects fast <code>-O0</code> turnaround during learning and development.</td></tr><tr><td><code>vela app.vela -o app</code></td><td>Compiles an optimized (<code>-O2</code>, dead-code-stripped) standalone native binary named <code>app</code>.</td></tr><tr><td><code>vela app.vela --check</code></td><td>Type-checks and verifies safety without running a C compiler.</td></tr><tr><td><code>vela app.vela --emit-c</code></td><td>Prints the generated ISO C11 source (great when curious!).</td></tr><tr><td><code>vela test</code></td><td>Discovers and runs all <code>#test</code> tasks in your project.</td></tr><tr><td><code>vela lsp</code></td><td>Starts the built-in Language Server for VS Code and other editors.</td></tr></tbody></table></div>
 
 <h2 id="hello-vela">Hello, Vela!</h2>
 <p>
@@ -160,7 +160,7 @@ fi</code></pre><details class="code-output"><summary>Expected output</summary><p
 
 <p>Run it from your terminal:</p>
 
-<div class="code-card"><div class="code-header"><span class="code-title"><span class="code-dot" aria-hidden="true"></span>terminal</span><div class="code-actions"><span class="code-lang">bash</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div></div><pre><code data-lang="bash">vela run hello.vela</code></pre><details class="code-output"><summary>Expected output</summary><pre><code>Hello, Vela!</code></pre></details></div>
+<div class="code-card code-card-terminal"><div class="code-header"><span class="code-title"><span class="code-term-glyph" aria-hidden="true">&gt;_</span>terminal</span><div class="code-actions"><span class="code-lang">bash</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div></div><pre><code data-lang="bash">vela run hello.vela</code></pre><details class="code-output"><summary>Expected output</summary><pre><code>Hello, Vela!</code></pre></details></div>
 
 <p>A few things to notice right away:</p>
 <ul>
@@ -178,7 +178,7 @@ fi</code></pre><details class="code-output"><summary>Expected output</summary><p
   <li><strong>Part III (Chapters 7–10)</strong> introduces regions, collections, UTF-8 text, generics, patterns, lambdas, modules, and testing.</li>
   <li><strong>Part IV (Chapters 11–15)</strong> teaches Vela's signature concurrency and reactivity tools: channels, commitments, actors, SafeBlocks, and events.</li>
   <li><strong>Part V (Chapters 16–18)</strong> walks through real applications: CLI tools, files, JSON, HTTP/WebSocket web servers, and 2D GUIs.</li>
-  <li><strong>Part VI &amp; Appendices</strong> give you idiomatic design habits, debugging tools, and fast lookup tables.</li>
+  <li><strong>Part VI &amp; Appendices (Chapters 19–21)</strong> give you idiomatic design habits, debugging tools, a look at what's coming next in Vela, and fast lookup tables.</li>
 </ul>
 
 <div class="checkpoint"><div class="checkpoint-head">Checkpoint</div><p>Which command lets you verify that your Vela program type-checks cleanly without generating a binary?</p><details><summary>Reveal answer</summary><div class="checkpoint-answer">Run <code>vela app.vela --check</code>. It executes lexing, parsing, type checking, and safety checks without invoking the C compiler.</div></details></div>
@@ -211,6 +211,8 @@ fi</code></pre><details class="code-output"><summary>Expected output</summary><p
       </div>
     </div>
   </div>
+
+  <button type="button" class="back-to-top" id="back-to-top" aria-label="Back to top" title="Back to top">↑</button>
 
   <script src="assets/toc.js"></script>
   <script src="assets/search-index.js"></script>

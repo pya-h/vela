@@ -136,6 +136,11 @@ window.VELA_BOOK_TOC = [
         "href": "ch20-tooling-and-debugging.html",
         "num": "20",
         "title": "Tooling, Vela Studio & Debugging"
+      },
+      {
+        "href": "ch21-whats-coming.html",
+        "num": "21",
+        "title": "What's Coming to Vela"
       }
     ]
   },

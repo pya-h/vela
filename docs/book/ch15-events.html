@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Structured Concurrency with Commitments — The Vela Book</title>
-  <meta name="description" content="Colorless rush and Commitment[T], Plan B recovery, racing in select, .poll(), .cancel(), and cancelled().">
+  <title>Reactive Events — The Vela Book</title>
+  <meta name="description" content="Reactive event syntax: on field, on read, before/after methods, on init/drop, auto vs listen, alters contracts, and actor bridging.">
   <link rel="stylesheet" href="assets/book.css">
   <script>
     try {
@@ -17,7 +17,7 @@
     } catch (e) {}
   </script>
 </head>
-<body data-page="ch12-commitments.html">
+<body data-page="ch15-events.html">
   <div class="read-progress" id="read-progress" aria-hidden="true"></div>
   <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
 
@@ -33,7 +33,7 @@
             <circle class="progress-ring-track" cx="12" cy="12" r="9"/>
             <circle class="progress-ring-fill" id="progress-ring-fill" cx="12" cy="12" r="9"/>
           </svg>
-          <span id="progress-ring-text">0/23</span>
+          <span id="progress-ring-text">0/24</span>
         </div>
       </div>
 
@@ -53,7 +53,7 @@
       <header class="topbar">
         <div class="topbar-left">
           <button type="button" class="icon-btn" id="sidebar-toggle" aria-label="Toggle sidebar" title="Toggle sidebar (S)"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
-          <div class="topbar-crumb"><span class="crumb-book">The Vela Book</span><span>›</span><strong>Structured Concurrency with Commitments</strong></div>
+          <div class="topbar-crumb"><span class="crumb-book">The Vela Book</span><span>›</span><strong>Reactive Events</strong></div>
         </div>
 
         <div class="topbar-right">
@@ -103,117 +103,124 @@
       </header>
 
       <main class="content-grid">
-        <article class="article"><div class="chapter-eyebrow"><span>Part IV · Concurrency &amp; Reactivity</span><span class="chapter-meta" id="reading-time"></span></div><h1>12 · Structured Concurrency with Commitments</h1><p class="lead">Run tasks in parallel without async/await function coloring. Launch with rush, await with <<-, pipe results, and cancel losers automatically.</p>
-<h2 id="no-function-coloring">No Function Coloring!</h2>
+        <article class="article"><div class="chapter-eyebrow"><span>Part IV · Concurrency &amp; Reactivity</span><span class="chapter-meta" id="reading-time"></span></div><h1>15 · Reactive Events</h1><p class="lead">Attach compile-time-verified hooks to field writes, reads, method calls, and object lifecycles — and bridge them straight to actors.</p>
+<h2 id="what-events-can-watch">What Events Can Watch</h2>
 <p>
-  In many languages, adding concurrency splits your entire codebase into <em>sync</em> functions and
-  <em>async</em> functions. Vela skips function coloring completely: <strong>any</strong> normal
-  <code>task</code> can be launched concurrently with <code>rush</code>, returning a
-  <code>Commitment[T]</code> (or <code>Commitment[T ~ E]</code> if the task can fail).
+  Events let you express invariants, auditing, and reactive triggers right next to the data they
+  protect. They can live inside a <code>shape</code>, at the top level of a file, or inside a single
+  <code>task</code>:
 </p>
 
-<div class="code-card" data-verify="run" data-file="commitments_demo.vela" data-expected="b failed: negative bonus
-totals: 100, 1"><div class="code-header"><span class="code-title"><span class="code-dot" aria-hidden="true"></span>commitments_demo.vela</span><div class="code-actions"><span class="code-badge-verified" title="Compiled and tested with vela 0.1.6">✓ Verified</span><span class="code-lang">vela</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div></div><pre><code data-lang="vela">task compute(name: text, bonus: int) -&gt; int ~ text
-    when bonus &lt; 0
-        &lt;- fail "negative bonus"
-    fi
-    &lt;- name.len + bonus
-fi
+<div class="table-wrap"><table><thead><tr><th>Trigger</th><th>When it fires</th></tr></thead><tbody><tr><td><code>on .field</code> / <code>on name</code></td><td>Whenever the watched field or variable changes.</td></tr><tr><td><code>on .field when cond</code></td><td>Only when the value changes <em>and</em> <code>cond</code> holds.</td></tr><tr><td><code>on read .field</code></td><td>Whenever the field is read (great for auditing!).</td></tr><tr><td><code>before .method</code> / <code>after .method</code></td><td>Right before or after a method runs.</td></tr><tr><td><code>on init</code> / <code>on drop</code></td><td>When a shape instance is constructed or leaves scope.</td></tr></tbody></table></div>
 
-task times_ten(x: int) -&gt; int
-    &lt;- x * 10
+<p>
+  Add <code>auto</code> to activate an event automatically; without <code>auto</code>, enable it on
+  demand using <code>obj.listen("event_name")</code>. If an event modifies fields, declare it with
+  <code>alters(.field)</code> so the compiler verifies side effects and prevents infinite cycles!
+</p>
+
+<div class="code-card" data-verify="run" data-file="events_demo.vela" data-expected="active inside = 1
+[audit] read token for alpha (#1)
+[trace] start alpha
+result = 42
+active after = 0"><div class="code-header"><span class="code-title"><span class="code-dot" aria-hidden="true"></span>events_demo.vela</span><div class="code-actions"><span class="code-badge-verified" title="Compiled and tested with vela 0.1.6">✓ Verified</span><span class="code-lang">vela</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div></div><pre><code data-lang="vela">shape Session
+    id: text
+    token: text
+    reads: int = 0
+
+    shared flex active: int = 0
+
+    shared event opened on init
+        Session.active++
+    fi
+
+    shared event closed on drop
+        Session.active--
+    fi
+
+    alters(.reads) event audit_token on read .token auto
+        .reads++
+        show("[audit] read token for ", .id, " (#", .reads, ")")
+    fi
+
+    event trace_run before .process
+        show("[trace] start ", .id)
+    fi
+
+    process(load: int) -&gt; int
+        &lt;- load * 2
+    fi
 fi
 
 task main()
-    ; Run both concurrently!
-    fixed a = rush compute("alpha", 5)
-    fixed b = rush compute("beta", -1)
-
-    ; Await + pipe + Plan B error handling
-    fixed total_a = &lt;&lt;- a |&gt; times_ten() { failure e
-        show("a failed: ", e)
-        0
-    }
-    fixed total_b = &lt;&lt;- b { failure e
-        show("b failed: ", e)
-        1
-    }
-    show("totals: ", total_a, ", ", total_b)
-fi</code></pre><details class="code-output"><summary>Expected output</summary><pre><code>b failed: negative bonus
-totals: 100, 1</code></pre></details></div>
-
-<aside class="callout callout-why"><div class="callout-title"><span aria-hidden="true">◆</span> Structured by default</div><p>A <code>Commitment</code> belongs to the scope where you created it. When a block exits early, still-running commitments don't leak into the background — Vela cancels and joins them cleanly, preventing zombie tasks.</p></aside>
-
-<h2 id="racing-commitments-in-select">Racing Commitments in select</h2>
-<p>
-  You can race commitments right alongside channels inside <code>select</code>. The moment one arm
-  wins, Vela <strong>automatically requests cancellation</strong> on the losing commitment arms:
-</p>
-
-<div class="code-card" data-verify="run" data-file="race_commitments.vela" data-expected="winner: mirror"><div class="code-header"><span class="code-title"><span class="code-dot" aria-hidden="true"></span>race_commitments.vela</span><div class="code-actions"><span class="code-badge-verified" title="Compiled and tested with vela 0.1.6">✓ Verified</span><span class="code-lang">vela</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div></div><pre><code data-lang="vela">task wait_gate(gate: Chan[int], label: text) -&gt; text
-    &lt;&lt;- gate
-    &lt;- label
-fi
-
-task fast(label: text) -&gt; text
-    &lt;- label
-fi
-
-task main()
-    fixed gate = chan_new&lt;int&gt;(1)
-    fixed slow = rush wait_gate(gate, "primary")
-    fixed quick = rush fast("mirror")
-
-    fixed winner = select
-        case res &lt;&lt;- slow = res
-        case res &lt;&lt;- quick = res
+    when true
+        flex s = Session { id: "alpha", token: "tok-1" }
+        show("active inside = ", Session.active)
+        fixed _ = s.token
+        s.listen("trace_run")
+        fixed res = s.process(21)
+        show("result = ", res)
     fi
-    show("winner: ", winner)
-    1 -&gt;&gt; gate
-    gate.close()
-fi</code></pre><details class="code-output"><summary>Expected output</summary><pre><code>winner: mirror</code></pre></details></div>
+    show("active after = ", Session.active)
+fi</code></pre><details class="code-output"><summary>Expected output</summary><pre><code>active inside = 1
+[audit] read token for alpha (#1)
+[trace] start alpha
+result = 42
+active after = 0</code></pre></details></div>
 
-<h2 id="polling-cooperative-cancellation">Polling &amp; Cooperative Cancellation</h2>
+<h2 id="bridging-events-with-actors">Bridging Events With Actors</h2>
 <p>
-  Inside a GUI event loop or long-running worker, you don't want to block waiting for a commitment:
+  Events shine when paired with actors: a reactive <code>on .temperature</code> hook stays tiny and
+  fast by immediately dispatching an alert message into a background <code>Actor[Monitor]</code>:
 </p>
-<ul>
-  <li><code>job.poll()</code> returns <code>maybe T</code> immediately (<code>none</code> while still running).</li>
-  <li><code>job.cancel()</code> asks the background task to stop cooperatively.</li>
-  <li>Inside the worker, call <code>cancelled()</code> periodically to exit early and clean up.</li>
-</ul>
 
-<div class="code-card" data-verify="run" data-file="cancel_demo.vela" data-expected="still running
-stopped cleanly: true"><div class="code-header"><span class="code-title"><span class="code-dot" aria-hidden="true"></span>cancel_demo.vela</span><div class="code-actions"><span class="code-badge-verified" title="Compiled and tested with vela 0.1.6">✓ Verified</span><span class="code-lang">vela</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div></div><pre><code data-lang="vela">task worker(started: Chan[int]) -&gt; int
-    1 -&gt;&gt; started
-    flex steps = 0
-    endless
-        when cancelled()
-            &lt;- steps
+<div class="code-card" data-verify="run" data-file="reactive_sensor.vela" data-expected="[alert #1] Rack A: 88C
+[alert #2] Rack A: 94C
+incidents = 2"><div class="code-header"><span class="code-title"><span class="code-dot" aria-hidden="true"></span>reactive_sensor.vela</span><div class="code-actions"><span class="code-badge-verified" title="Compiled and tested with vela 0.1.6">✓ Verified</span><span class="code-lang">vela</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div></div><pre><code data-lang="vela">actor Monitor(incidents: int)
+    on Alert(temp: int, loc: text)
+        incidents++
+        show("[alert #", incidents, "] ", loc, ": ", temp, "C")
+    fi
+
+    on Count(reply: Chan[int])
+        reply.dispatch(incidents)
+    fi
+fi
+
+shape Sensor
+    location: text
+    temperature: int
+    monitor: Actor[Monitor]
+
+    event check_heat on .temperature auto
+        when .temperature &gt; 75
+            .monitor.dispatch(Monitor.Alert(.temperature, .location))
         fi
-        steps++
     fi
-    &lt;- steps
 fi
 
 task main()
-    fixed started = chan_new&lt;int&gt;(1)
-    fixed job = rush worker(started)
-    &lt;&lt;- started
-    when job.poll() is none
-        show("still running")
-    fi
-    job.cancel()
-    fixed final_steps = &lt;&lt;- job
-    show("stopped cleanly: ", final_steps &gt;= 0)
-    started.close()
-fi</code></pre><details class="code-output"><summary>Expected output</summary><pre><code>still running
-stopped cleanly: true</code></pre></details></div>
+    fixed mon = spawn Monitor(0)
+    flex s = Sensor { location: "Rack A", temperature: 22, monitor: mon }
+    s.temperature = 45   ; normal — no alert
+    s.temperature = 88   ; triggers Alert!
+    s.temperature = 94   ; triggers Alert!
 
-<aside class="callout callout-tip"><div class="callout-title"><span aria-hidden="true">✦</span> Returning allocated data from rush</div><p>When a rushed task takes a region parameter (like <code>rush Client.fetch(url, r1)</code>), Vela splices the worker's newly allocated memory straight into <code>r1</code> in O(1) when you await it — zero deep copying required!</p></aside>
+    fixed reply = chan_new&lt;int&gt;(1)
+    mon.dispatch(Monitor.Count(reply))
+    fixed total = &lt;&lt;- reply
+    show("incidents = ", total)
 
-<div class="checkpoint"><div class="checkpoint-head">Checkpoint</div><p>When should you prefer <code>job.poll()</code> over <code>&lt;&lt;- job</code>?</p><details><summary>Reveal answer</summary><div class="checkpoint-answer">Whenever the caller must stay responsive — like inside a GUI render loop or game tick — so you can keep drawing frames until <code>job.poll()</code> returns a value.</div></details></div>
-<div class="chapter-complete-bar"><span>Finished reading this chapter? Track your progress locally.</span><button type="button" id="mark-complete-btn" class="complete-btn">Mark chapter complete</button></div><nav class="chapter-pager" aria-label="Chapter navigation"><a class="pager-card prev" href="ch11-channels-and-ownership.html"><span class="pager-dir">← Previous</span><span class="pager-title">11. Channels, Ownership &amp; Select</span></a><a class="pager-card next" href="ch13-actors.html"><span class="pager-dir">Next →</span><span class="pager-title">13. Actors &amp; Isolated State</span></a></nav></article>
+    reply.close()
+    mon.close()
+fi</code></pre><details class="code-output"><summary>Expected output</summary><pre><code>[alert #1] Rack A: 88C
+[alert #2] Rack A: 94C
+incidents = 2</code></pre></details></div>
+
+<aside class="callout callout-why"><div class="callout-title"><span aria-hidden="true">◆</span> Zero cost when unused</div><p>Programs that don't declare events pay <strong>zero</strong> runtime overhead. Events are compiled directly to targeted checks only on the exact fields and methods you hook.</p></aside>
+
+<div class="checkpoint"><div class="checkpoint-head">Checkpoint</div><p>What is the difference between an event declared with <code>auto</code> and one without <code>auto</code>?</p><details><summary>Reveal answer</summary><div class="checkpoint-answer">An <code>auto</code> event starts active immediately. Without <code>auto</code>, you opt an instance in explicitly by calling <code>instance.listen("event_name")</code>.</div></details></div>
+<div class="chapter-complete-bar"><span>Finished reading this chapter? Track your progress locally.</span><button type="button" id="mark-complete-btn" class="complete-btn">Mark chapter complete</button></div><nav class="chapter-pager" aria-label="Chapter navigation"><a class="pager-card prev" href="ch14-safeblocks.html"><span class="pager-dir">← Previous</span><span class="pager-title">14. SafeBlocks &amp; Shared State</span></a><a class="pager-card next" href="ch16-cli-files-json.html"><span class="pager-dir">Next →</span><span class="pager-title">16. CLI Tools, Files, Time &amp; JSON</span></a></nav></article>
         <aside class="outline" aria-label="On this page"><div class="outline-title">On this page</div><ul id="outline-list"></ul></aside>
       </main>
 
@@ -242,6 +249,8 @@ stopped cleanly: true</code></pre></details></div>
       </div>
     </div>
   </div>
+
+  <button type="button" class="back-to-top" id="back-to-top" aria-label="Back to top" title="Back to top">↑</button>
 
   <script src="assets/toc.js"></script>
   <script src="assets/search-index.js"></script>

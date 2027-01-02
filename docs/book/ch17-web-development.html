@@ -33,7 +33,7 @@
             <circle class="progress-ring-track" cx="12" cy="12" r="9"/>
             <circle class="progress-ring-fill" id="progress-ring-fill" cx="12" cy="12" r="9"/>
           </svg>
-          <span id="progress-ring-text">0/23</span>
+          <span id="progress-ring-text">0/24</span>
         </div>
       </div>
 
@@ -180,15 +180,15 @@ mime json=application/json; charset=utf-8</code></pre></details></div>
   <code>serve_concurrent(addr, handler, workers)</code>:
 </p>
 
-<div class="code-card"><div class="code-header"><span class="code-title"><span class="code-dot" aria-hidden="true"></span>server.vela (live listener)</span><div class="code-actions"><span class="code-lang">vela</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div></div><pre><code data-lang="vela">include std/web { Request, Response, WebError, json, get, serve_concurrent }
+<div class="code-card" data-verify="check" data-file="server.vela"><div class="code-header"><span class="code-title"><span class="code-dot" aria-hidden="true"></span>server.vela</span><div class="code-actions"><span class="code-badge-verified" title="Compiled and tested with vela 0.1.6">✓ Verified</span><span class="code-lang">vela</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div></div><pre><code data-lang="vela">include std/web { Request, Response, WebError, json, get, default_route, serve_concurrent }
 
 $get("/health")
 task health(req: Request@r, r: region default) -&gt; Response@r ~ WebError@r
-    &lt;- json("\{"status":"ok"\}", r)
+    &lt;- json("\{\"status\":\"ok\"\}", r)
 fi
 
 task main()
-    serve_concurrent("127.0.0.1:8080", workers: 4) { failure err
+    serve_concurrent("127.0.0.1:8080", default_route, 4) { failure err
         show("server stopped: ", err)
     }
 fi</code></pre></div>
@@ -254,6 +254,8 @@ fi</code></pre></div>
       </div>
     </div>
   </div>
+
+  <button type="button" class="back-to-top" id="back-to-top" aria-label="Back to top" title="Back to top">↑</button>
 
   <script src="assets/toc.js"></script>
   <script src="assets/search-index.js"></script>

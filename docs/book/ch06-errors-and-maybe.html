@@ -33,7 +33,7 @@
             <circle class="progress-ring-track" cx="12" cy="12" r="9"/>
             <circle class="progress-ring-fill" id="progress-ring-fill" cx="12" cy="12" r="9"/>
           </svg>
-          <span id="progress-ring-text">0/23</span>
+          <span id="progress-ring-text">0/24</span>
         </div>
       </div>
 
@@ -195,7 +195,8 @@ handled = -1</code></pre></details></div>
 <p>
   Inside a task that also returns <code>~ E</code>, postfix <code>!</code> unwraps a success value or
   returns the error immediately — just like Rust's <code>?</code>. And when you need to convert one error
-  type into another, use <code>!&gt;</code> (first-argument mapping) or <code>!&gt;&gt;</code> (last-argument / arrow mapping):
+  type into another, use <code>!&gt;</code> (inserts the failure as the <strong>1st</strong> argument, or accepts a plain expression / <code>e -&gt; expr</code>),
+  <code>!&gt;&gt;</code> (<strong>2nd</strong> argument), <code>!&gt;&gt;&gt;</code> (<strong>3rd</strong> argument), and so on:
 </p>
 
 <div class="code-card" data-verify="run" data-file="propagate.vela" data-expected="ok: 42
@@ -239,8 +240,9 @@ high err: Context("step failed")</code></pre></details></div>
 
 <h2 id="call-pipes-and">Call Pipes: |&gt; and |&gt;&gt;</h2>
 <p>
-  Data pipelines read top-to-bottom with <code>|&gt;</code> (passes value as the <strong>first</strong> argument)
-  and <code>|&gt;&gt;</code> (passes value as the <strong>last</strong> argument). Even better: if any step
+  Data pipelines read top-to-bottom with <code>|&gt;</code> (inserts the value as the <strong>1st</strong> argument: <code>a |&gt; f(b)</code> → <code>f(a, b)</code>),
+  <code>|&gt;&gt;</code> (<strong>2nd</strong> argument: <code>a |&gt;&gt; f(b, c)</code> → <code>f(b, a, c)</code>),
+  <code>|&gt;&gt;&gt;</code> (<strong>3rd</strong> argument), and so on — each extra <code>&gt;</code> shifts the argument slot by one. Even better: if any step
   fails, the pipe short-circuits immediately and hands the error to one Plan B at the end!
 </p>
 
@@ -278,7 +280,7 @@ task main()
     show("total cents = ", total)
 fi</code></pre><details class="code-output"><summary>Expected output</summary><pre><code>total cents = 1000</code></pre></details></div>
 
-<div class="checkpoint"><div class="checkpoint-head">Checkpoint</div><p>What is the difference between <code>|&gt;</code> and <code>|&gt;&gt;</code> in a pipeline?</p><details><summary>Reveal answer</summary><div class="checkpoint-answer"><code>x |&gt; f(b)</code> passes <code>x</code> as the <strong>first</strong> argument (<code>f(x, b)</code>). <code>x |&gt;&gt; f(a)</code> passes <code>x</code> as the <strong>last</strong> argument (<code>f(a, x)</code>).</div></details></div>
+<div class="checkpoint"><div class="checkpoint-head">Checkpoint</div><p>What is the difference between <code>|&gt;</code> and <code>|&gt;&gt;</code> in a pipeline?</p><details><summary>Reveal answer</summary><div class="checkpoint-answer"><code>x |&gt; f(b)</code> inserts <code>x</code> as the <strong>1st</strong> argument (<code>f(x, b)</code>). <code>x |&gt;&gt; f(a)</code> inserts <code>x</code> as the <strong>2nd</strong> argument (<code>f(a, x)</code>), and each extra <code>&gt;</code> advances the target argument position by one.</div></details></div>
 <div class="chapter-complete-bar"><span>Finished reading this chapter? Track your progress locally.</span><button type="button" id="mark-complete-btn" class="complete-btn">Mark chapter complete</button></div><nav class="chapter-pager" aria-label="Chapter navigation"><a class="pager-card prev" href="ch05-shapes-kinds-and-patterns.html"><span class="pager-dir">← Previous</span><span class="pager-title">5. Shapes, Kinds, Methods &amp; Matching</span></a><a class="pager-card next" href="ch07-regions-and-memory.html"><span class="pager-dir">Next →</span><span class="pager-title">7. Understanding Regions &amp; Memory Safety</span></a></nav></article>
         <aside class="outline" aria-label="On this page"><div class="outline-title">On this page</div><ul id="outline-list"></ul></aside>
       </main>
@@ -308,6 +310,8 @@ fi</code></pre><details class="code-output"><summary>Expected output</summary><p
       </div>
     </div>
   </div>
+
+  <button type="button" class="back-to-top" id="back-to-top" aria-label="Back to top" title="Back to top">↑</button>
 
   <script src="assets/toc.js"></script>
   <script src="assets/search-index.js"></script>

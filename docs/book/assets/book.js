@@ -104,7 +104,7 @@
       const head = document.createElement("button");
       head.type = "button";
       head.className = "toc-part-title";
-      head.innerHTML = `<span>${group.part}</span><span class="chev">▾</span>`;
+      head.innerHTML = `<span class="toc-part-name">${group.part}</span><span class="toc-part-meta"><span class="toc-part-count" data-part-idx="${gIdx}"></span><span class="chev">▾</span></span>`;
       head.addEventListener("click", () => wrap.classList.toggle("collapsed"));
       wrap.appendChild(head);
 
@@ -132,8 +132,14 @@
       });
       wrap.appendChild(ul);
       nav.appendChild(wrap);
-      void gIdx;
     });
+
+    const empty = document.createElement("div");
+    empty.className = "sidebar-empty";
+    empty.id = "sidebar-empty";
+    empty.textContent = "No matching chapters.";
+    empty.hidden = true;
+    nav.appendChild(empty);
 
     const active = nav.querySelector("a.active");
     if (active) active.scrollIntoView({ block: "nearest" });
@@ -158,6 +164,15 @@
     document.querySelectorAll(".toc-item a").forEach((a) => {
       const href = a.getAttribute("href");
       a.classList.toggle("read", readSet.has(href));
+    });
+    document.querySelectorAll(".toc-part-count[data-part-idx]").forEach((el) => {
+      const group = tocData[Number(el.dataset.partIdx)];
+      if (!group) return;
+      const items = group.items.filter((it) => it.href !== "index.html");
+      if (!items.length) { el.textContent = ""; el.classList.remove("done"); return; }
+      const done = items.filter((it) => readSet.has(it.href)).length;
+      el.textContent = done === items.length ? "✓" : `${done}/${items.length}`;
+      el.classList.toggle("done", done === items.length);
     });
     document.querySelectorAll(".chapter-card[data-href]").forEach((card) => {
       card.classList.toggle("read", readSet.has(card.dataset.href));
@@ -189,6 +204,7 @@
   if (filterInput) {
     filterInput.addEventListener("input", () => {
       const q = filterInput.value.trim().toLowerCase();
+      let anyPartVisible = false;
       document.querySelectorAll(".toc-part").forEach((part) => {
         let visible = 0;
         part.querySelectorAll(".toc-item").forEach((li) => {
@@ -197,8 +213,11 @@
           if (match) visible++;
         });
         part.style.display = visible ? "" : "none";
+        if (visible) anyPartVisible = true;
         if (q && visible) part.classList.remove("collapsed");
       });
+      const empty = document.getElementById("sidebar-empty");
+      if (empty) empty.hidden = anyPartVisible;
     });
   }
 
@@ -262,16 +281,26 @@
     if (inc) inc.addEventListener("click", () => applySize(savedSize + 1));
   }
 
-  /* ---------- Reading progress bar ---------- */
+  /* ---------- Reading progress bar & Back-to-top ---------- */
   const progressBar = document.getElementById("read-progress");
+  const backToTop = document.getElementById("back-to-top");
   function onScrollProgress() {
-    if (!progressBar) return;
     const h = document.documentElement.scrollHeight - window.innerHeight;
-    const pct = h > 0 ? Math.max(0, Math.min(1, window.scrollY / h)) : 0;
-    progressBar.style.transform = `scaleX(${pct.toFixed(4)})`;
+    if (progressBar) {
+      const pct = h > 0 ? Math.max(0, Math.min(1, window.scrollY / h)) : 0;
+      progressBar.style.transform = `scaleX(${pct.toFixed(4)})`;
+    }
+    if (backToTop) {
+      backToTop.classList.toggle("visible", window.scrollY > 460);
+    }
   }
   window.addEventListener("scroll", onScrollProgress, { passive: true });
   onScrollProgress();
+  if (backToTop) {
+    backToTop.addEventListener("click", () => {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    });
+  }
 
   /* ---------- Right "On This Page" outline + scroll-spy ---------- */
   const outlineList = document.getElementById("outline-list");
@@ -283,8 +312,22 @@
         const a = document.createElement("a");
         a.className = "heading-anchor";
         a.href = `#${h.id}`;
-        a.setAttribute("aria-label", `Link to ${h.textContent.trim()}`);
+        a.setAttribute("aria-label", `Copy link to ${h.textContent.trim()}`);
+        a.title = "Copy link to section";
         a.textContent = "#";
+        a.addEventListener("click", (e) => {
+          e.preventDefault();
+          const url = new URL(window.location.href);
+          url.hash = h.id;
+          history.replaceState(null, "", url.toString());
+          if (navigator.clipboard) navigator.clipboard.writeText(url.toString()).catch(() => {});
+          a.textContent = "✓";
+          a.classList.add("copied");
+          setTimeout(() => {
+            a.textContent = "#";
+            a.classList.remove("copied");
+          }, 1100);
+        });
         h.prepend(a);
       }
       const li = document.createElement("li");
@@ -325,28 +368,74 @@
     rtEl.textContent = `~${mins} min read`;
   }
 
-  /* ---------- Vela Syntax Highlighter ---------- */
+  /* ---------- Syntax Highlighters (Vela, Bash/Terminal, Tree, Output) ---------- */
   const VELA_KW = new Set([
     "task", "shape", "kind", "when", "else", "loop", "endless", "each", "in",
     "at", "match", "case", "otherwise", "new", "region", "and", "or", "not",
-    "true", "false", "none", "fi", "finally", "maybe", "is", "fail", "failure",
-    "include", "priv", "block", "type", "actor", "spawn", "rush", "event",
-    "assert", "xor", "nand", "nor", "break", "continue",
-    // contextual keywords for readability
+    "fi", "finally", "maybe", "is", "fail", "failure", "include", "block",
+    "type", "actor", "spawn", "rush", "event", "assert", "xor", "nand", "nor",
+    "break", "continue"
+  ]);
+  const VELA_CTX_KW = new Set([
     "alias", "pattern", "select", "after", "on", "before", "auto", "default", "native"
   ]);
+  const VELA_CONST = new Set(["true", "false", "none"]);
   const VELA_MOD = new Set([
-    "fixed", "flex", "bind", "hold", "shared", "safe", "own", "alters", "read"
+    "fixed", "flex", "bind", "hold", "shared", "safe", "own", "alters", "read", "priv"
   ]);
+  const VELA_BUILTIN_FN = new Set(["show", "scan", "chan_new", "cancelled"]);
   const VELA_TYPES = new Set([
     "int", "int8", "int16", "int32", "int64",
-    "uint", "uint8", "uint16", "uint32", "uint64",
-    "float", "float32", "float64", "bool", "unit", "char", "text", "nothing",
-    "region", "Chan", "Actor", "Commitment"
+    "uint", "uint8", "uint16", "uint32", "uint64", "unit",
+    "float", "float32", "float64", "bool", "char", "text", "nothing",
+    "ordered", "same", "similar", "shown", "frozen"
   ]);
+  const VELA_UPPER_TYPES = new Set([
+    "Chan", "Actor", "Commitment", "Poll",
+    "LockError", "TimedOut", "Cancelled", "Poisoned",
+    "ParseError", "InputError", "LoopResult", "Iterator", "Numeric"
+  ]);
+  const VELA_ESCAPES = new Set(["n", "t", "r", "\\", "\"", "'", "0", "{", "}"]);
+  const VELA_TYPE_DECL_KW = new Set(["shape", "kind", "actor", "pattern", "alias"]);
+  const VELA_FN_DECL_KW = new Set(["task", "event"]);
 
   function esc(s) {
     return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  }
+
+  function isLineStart(src, idx) {
+    let k = idx - 1;
+    while (k >= 0 && (src[k] === " " || src[k] === "\t")) k--;
+    return k < 0 || src[k] === "\n";
+  }
+
+  function findInterpEnd(src, openIdx) {
+    let d = 1;
+    let k = openIdx + 1;
+    const n = src.length;
+    while (k < n && d > 0) {
+      const ch = src[k];
+      if (ch === "\"") {
+        k++;
+        while (k < n && src[k] !== "\"") {
+          if (src[k] === "\\" && k + 1 < n) k += 2;
+          else k++;
+        }
+        if (k < n) k++;
+        continue;
+      }
+      if (ch === "'") {
+        k++;
+        if (k < n && src[k] === "\\") k += 2;
+        else k++;
+        if (k < n && src[k] === "'") k++;
+        continue;
+      }
+      if (ch === "{") d++;
+      else if (ch === "}") d--;
+      k++;
+    }
+    return k;
   }
 
   function highlightVela(src) {
@@ -355,9 +444,25 @@
     const n = src.length;
     const isAlpha = (c) => /[A-Za-z_]/.test(c);
     const isAlnum = (c) => /[A-Za-z0-9_]/.test(c);
+    let prevWord = "";
+    let prevSig = "";
 
     while (i < n) {
       const c = src[i];
+
+      if (c === "\n") {
+        out += "\n";
+        prevWord = "";
+        prevSig = "\n";
+        i++;
+        continue;
+      }
+
+      if (c === " " || c === "\t" || c === "\r") {
+        out += c;
+        i++;
+        continue;
+      }
 
       // Comment
       if (c === ";") {
@@ -368,36 +473,42 @@
         continue;
       }
 
-      // String literal with interpolation highlighting
-      if (c === '"') {
+      // String literal with escapes & nested interpolation
+      if (c === "\"") {
         let j = i + 1;
-        let seg = '"';
-        while (j < n && src[j] !== '"') {
+        let seg = "\"";
+        const flush = () => {
+          if (seg) { out += `<span class="tok-str">${esc(seg)}</span>`; seg = ""; }
+        };
+        while (j < n && src[j] !== "\"") {
+          if (src[j] === "\n") break;
           if (src[j] === "\\" && j + 1 < n) {
-            seg += src[j] + src[j + 1];
+            const nxt = src[j + 1];
+            if (VELA_ESCAPES.has(nxt)) {
+              flush();
+              out += `<span class="tok-esc">${esc("\\" + nxt)}</span>`;
+            } else {
+              seg += "\\" + nxt;
+            }
             j += 2;
             continue;
           }
           if (src[j] === "{") {
-            out += `<span class="tok-str">${esc(seg)}</span>`;
-            seg = "";
-            let d = 1;
-            let k = j + 1;
-            while (k < n && d > 0) {
-              if (src[k] === "{") d++;
-              else if (src[k] === "}") d--;
-              k++;
-            }
+            flush();
+            const k = findInterpEnd(src, j);
             const inner = src.slice(j + 1, Math.max(j + 1, k - 1));
-            out += `<span class="tok-interp">{</span>${highlightVela(inner)}<span class="tok-interp">}</span>`;
+            const closed = k > j + 1 && src[k - 1] === "}";
+            out += `<span class="tok-interp">{</span>${highlightVela(inner)}${closed ? `<span class="tok-interp">}</span>` : ""}`;
             j = k;
             continue;
           }
           seg += src[j];
           j++;
         }
-        if (j < n) { seg += '"'; j++; }
-        out += `<span class="tok-str">${esc(seg)}</span>`;
+        if (j < n && src[j] === "\"") { seg += "\""; j++; }
+        flush();
+        prevWord = "";
+        prevSig = "\"";
         i = j;
         continue;
       }
@@ -405,24 +516,51 @@
       // Char literal
       if (c === "'") {
         let j = i + 1;
-        if (j < n && src[j] === "\\") j += 2;
-        else j++;
-        if (j < n && src[j] === "'") j++;
-        out += `<span class="tok-str">${esc(src.slice(i, j))}</span>`;
+        if (j < n && src[j] === "\\" && j + 1 < n) {
+          const escSeq = src.slice(j, j + 2);
+          j += 2;
+          const closed = j < n && src[j] === "'";
+          if (closed) j++;
+          out += `<span class="tok-str">'</span><span class="tok-esc">${esc(escSeq)}</span>${closed ? `<span class="tok-str">'</span>` : ""}`;
+        } else {
+          if (j < n) j++;
+          if (j < n && src[j] === "'") j++;
+          out += `<span class="tok-str">${esc(src.slice(i, j))}</span>`;
+        }
+        prevWord = "";
+        prevSig = "'";
         i = j;
         continue;
       }
 
-      // Directives: #test, #NAME, $get
-      if ((c === "#" || c === "$") && i + 1 < n && isAlpha(src[i + 1])) {
-        const prev = i > 0 ? src[i - 1] : "\n";
-        if (c === "$" || !isAlnum(prev)) {
-          let j = i + 1;
-          while (j < n && isAlnum(src[j])) j++;
-          out += `<span class="tok-dir">${esc(src.slice(i, j))}</span>`;
-          i = j;
-          continue;
-        }
+      // Directives (#test / #MACRO only at line start) & decorators ($name / $(name))
+      if (c === "#" && i + 1 < n && isAlpha(src[i + 1]) && isLineStart(src, i)) {
+        let j = i + 1;
+        while (j < n && isAlnum(src[j])) j++;
+        out += `<span class="tok-dir">${esc(src.slice(i, j))}</span>`;
+        prevWord = "";
+        prevSig = "#";
+        i = j;
+        continue;
+      }
+      if (c === "$" && i + 1 < n && isAlpha(src[i + 1])) {
+        let j = i + 1;
+        while (j < n && isAlnum(src[j])) j++;
+        out += `<span class="tok-dir">${esc(src.slice(i, j))}</span>`;
+        prevWord = "";
+        prevSig = "$";
+        i = j;
+        continue;
+      }
+      if (c === "$" && src[i + 1] === "(") {
+        let j = i + 2;
+        while (j < n && src[j] !== ")" && src[j] !== "\n") j++;
+        if (j < n && src[j] === ")") j++;
+        out += `<span class="tok-dir">${esc(src.slice(i, j))}</span>`;
+        prevWord = "";
+        prevSig = "$";
+        i = j;
+        continue;
       }
 
       // Region annotation @r
@@ -430,6 +568,19 @@
         let j = i + 1;
         while (j < n && isAlnum(src[j])) j++;
         out += `<span class="tok-reg">${esc(src.slice(i, j))}</span>`;
+        prevWord = "";
+        prevSig = "@";
+        i = j;
+        continue;
+      }
+
+      // Module path after `include` (e.g., std/web, shop/cart)
+      if (prevWord === "include" && isAlpha(c)) {
+        let j = i;
+        while (j < n && /[A-Za-z0-9_./-]/.test(src[j])) j++;
+        out += `<span class="tok-mod-path">${esc(src.slice(i, j))}</span>`;
+        prevWord = "";
+        prevSig = "path";
         i = j;
         continue;
       }
@@ -453,63 +604,316 @@
           }
         }
         out += `<span class="tok-num">${esc(src.slice(i, j))}</span>`;
+        prevWord = "";
+        prevSig = "num";
         i = j;
         continue;
       }
 
-      // Identifiers & keywords
+      // Identifiers, keywords, types, members
       if (isAlpha(c)) {
         let j = i;
         while (j < n && isAlnum(src[j])) j++;
         const word = src.slice(i, j);
         let next = j;
-        while (next < n && src[next] === " ") next++;
+        while (next < n && (src[next] === " " || src[next] === "\t")) next++;
         const isCall = src[next] === "(";
+        const afterDot = prevSig === ".";
+        const afterColon = prevSig === ":";
 
-        if (VELA_MOD.has(word)) {
+        if (afterDot) {
+          if (word === "this") {
+            out += `<span class="tok-mod">${esc(word)}</span>`;
+          } else if (isCall) {
+            out += `<span class="tok-fn">${esc(word)}</span>`;
+          } else if (/^[A-Z][A-Za-z0-9_]*$/.test(word)) {
+            out += `<span class="tok-upper">${esc(word)}</span>`;
+          } else {
+            out += `<span class="tok-prop">${esc(word)}</span>`;
+          }
+        } else if (VELA_FN_DECL_KW.has(prevWord) && !VELA_KW.has(word)) {
+          out += `<span class="tok-fn">${esc(word)}</span>`;
+        } else if (VELA_TYPE_DECL_KW.has(prevWord) && !VELA_KW.has(word)) {
+          out += `<span class="tok-upper">${esc(word)}</span>`;
+        } else if (word === "region" && afterColon) {
+          out += `<span class="tok-type">${esc(word)}</span>`;
+        } else if (VELA_CONST.has(word)) {
+          out += `<span class="tok-const">${esc(word)}</span>`;
+        } else if (VELA_MOD.has(word)) {
           out += `<span class="tok-mod">${esc(word)}</span>`;
-        } else if (VELA_KW.has(word)) {
+        } else if (VELA_KW.has(word) || VELA_CTX_KW.has(word)) {
           out += `<span class="tok-kw">${esc(word)}</span>`;
+        } else if (VELA_BUILTIN_FN.has(word)) {
+          out += `<span class="tok-builtin">${esc(word)}</span>`;
         } else if (VELA_TYPES.has(word)) {
           out += `<span class="tok-type">${esc(word)}</span>`;
-        } else if (/^[A-Z][A-Za-z0-9_]*$/.test(word)) {
+        } else if (VELA_UPPER_TYPES.has(word) || /^[A-Z][A-Za-z0-9_]*$/.test(word)) {
           out += `<span class="tok-upper">${esc(word)}</span>`;
         } else if (isCall) {
           out += `<span class="tok-fn">${esc(word)}</span>`;
         } else {
           out += esc(word);
         }
+        prevWord = word;
+        prevSig = word;
+        i = j;
+        continue;
+      }
+
+      // Variable-length pipes |>+, !>+
+      if ((c === "|" || c === "!") && src[i + 1] === ">") {
+        let j = i + 2;
+        while (j < n && src[j] === ">") j++;
+        out += `<span class="tok-op">${esc(src.slice(i, j))}</span>`;
+        prevWord = "";
+        prevSig = "op";
         i = j;
         continue;
       }
 
       // Multi-char operators
       const three = src.slice(i, i + 3);
-      if (["<<-", "->>", "|>>", "!>>", "..=", "...", "**="].includes(three)) {
+      if (["<<-", "->>", "..=", "...", "**="].includes(three)) {
         out += `<span class="tok-op">${esc(three)}</span>`;
+        prevWord = "";
+        prevSig = "op";
         i += 3;
         continue;
       }
       const two = src.slice(i, i + 2);
-      if (["<-", "->", "=>", "|>", "!>", ":=", "::", "~=", "<>", "||", "==", "!=", "<=", ">=", "++", "--", "+=", "-=", "*=", "/=", "%=", "^^", "~^", "~&", "~|", "<<", ">>", ".."].includes(two)) {
+      if (["<-", "->", "=>", ":=", "::", "~=", "<>", "||", "==", "!=", "<=", ">=", "++", "--", "+=", "-=", "*=", "/=", "%=", "**", "^^", "~^", "~&", "~|", "<<", ">>", ".."].includes(two)) {
         out += `<span class="tok-op">${esc(two)}</span>`;
+        prevWord = "";
+        prevSig = two;
         i += 2;
         continue;
       }
-      if ("~^&|!+-*/%<>=".includes(c)) {
+      if ("~^&|!+-*/%<>?=#".includes(c)) {
         out += `<span class="tok-op">${esc(c)}</span>`;
+        prevWord = "";
+        prevSig = c;
         i++;
         continue;
       }
 
       out += esc(c);
+      prevWord = "";
+      prevSig = c;
       i++;
     }
     return out;
   }
 
-  document.querySelectorAll('pre code[data-lang="vela"]').forEach((el) => {
-    el.innerHTML = highlightVela(el.textContent);
+  const BASH_CMDS = new Set([
+    "vela", "cargo", "cc", "gcc", "clang", "zig", "git", "cd", "ls", "mkdir", "rm", "cp", "mv", "cat", "echo", "export", "python3", "node"
+  ]);
+  const BASH_SUBCMDS = new Set([
+    "run", "test", "lsp", "install", "build", "fmt", "doc", "check", "bench", "clone", "status"
+  ]);
+
+  function highlightBash(src) {
+    const lines = src.split("\n");
+    return lines.map((line) => {
+      if (/^\s*#/.test(line)) {
+        return `<span class="tok-cmt">${esc(line)}</span>`;
+      }
+      let out = "";
+      let i = 0;
+      const n = line.length;
+      let isCmdStart = true;
+      let prevCmd = "";
+
+      while (i < n) {
+        const c = line[i];
+
+        if (c === " " || c === "\t") {
+          out += c;
+          i++;
+          continue;
+        }
+        if (c === "#") {
+          out += `<span class="tok-cmt">${esc(line.slice(i))}</span>`;
+          break;
+        }
+        if (c === "\"" || c === "'") {
+          const q = c;
+          let j = i + 1;
+          while (j < n && line[j] !== q) {
+            if (q === "\"" && line[j] === "\\" && j + 1 < n) j += 2;
+            else j++;
+          }
+          if (j < n) j++;
+          out += `<span class="tok-str">${esc(line.slice(i, j))}</span>`;
+          isCmdStart = false;
+          i = j;
+          continue;
+        }
+        const two = line.slice(i, i + 2);
+        if (two === "&&" || two === "||" || two === ">>") {
+          out += `<span class="tok-op">${esc(two)}</span>`;
+          if (two !== ">>") { isCmdStart = true; prevCmd = ""; }
+          i += 2;
+          continue;
+        }
+        if (two === "--" && (i + 2 >= n || line[i + 2] === " ")) {
+          out += `<span class="tok-op">--</span>`;
+          isCmdStart = false;
+          i += 2;
+          continue;
+        }
+        if (c === "|" || c === ">" || c === "<" || c === ";") {
+          out += `<span class="tok-op">${esc(c)}</span>`;
+          if (c === "|" || c === ";") { isCmdStart = true; prevCmd = ""; }
+          i++;
+          continue;
+        }
+        if (c === "$") {
+          let j = i + 1;
+          while (j < n && /[A-Za-z0-9_{}]/.test(line[j])) j++;
+          out += `<span class="tok-reg">${esc(line.slice(i, j))}</span>`;
+          isCmdStart = false;
+          i = j;
+          continue;
+        }
+        if (c === "-" && i + 1 < n && /[A-Za-z-]/.test(line[i + 1])) {
+          let j = i + 1;
+          while (j < n && /[A-Za-z0-9_-]/.test(line[j])) j++;
+          out += `<span class="tok-mod">${esc(line.slice(i, j))}</span>`;
+          isCmdStart = false;
+          i = j;
+          continue;
+        }
+
+        let j = i;
+        while (j < n && !/[\s"'|&<>;]/.test(line[j])) j++;
+        const tok = line.slice(i, j);
+        if (isCmdStart) {
+          out += BASH_CMDS.has(tok)
+            ? `<span class="tok-kw">${esc(tok)}</span>`
+            : `<span class="tok-fn">${esc(tok)}</span>`;
+          prevCmd = tok;
+          isCmdStart = false;
+        } else if (BASH_SUBCMDS.has(tok) && (prevCmd === "vela" || prevCmd === "cargo" || prevCmd === "git")) {
+          out += `<span class="tok-fn">${esc(tok)}</span>`;
+        } else if (/^\d+$/.test(tok)) {
+          out += `<span class="tok-num">${esc(tok)}</span>`;
+        } else if (/[/.]/.test(tok)) {
+          out += `<span class="tok-type">${esc(tok)}</span>`;
+        } else {
+          out += esc(tok);
+        }
+        i = j;
+      }
+      return out;
+    }).join("\n");
+  }
+
+  function highlightTree(src) {
+    return src.split("\n").map((line) => {
+      let main = line;
+      let cmt = "";
+      const semi = line.indexOf(";");
+      if (semi !== -1) {
+        main = line.slice(0, semi);
+        cmt = `<span class="tok-cmt">${esc(line.slice(semi))}</span>`;
+      }
+      main = esc(main)
+        .replace(/([├└│─]+)/g, `<span class="tok-op">$1</span>`)
+        .replace(/([A-Za-z0-9_.-]+\/)/g, `<span class="tok-fn">$1</span>`)
+        .replace(/([A-Za-z0-9_.-]+\.vela)\b/g, `<span class="tok-type">$1</span>`);
+      return main + cmt;
+    }).join("\n");
+  }
+
+  function highlightOutput(src) {
+    return src.split("\n").map((line) => {
+      let out = "";
+      let i = 0;
+      const n = line.length;
+      while (i < n) {
+        const c = line[i];
+        if (c === "\"") {
+          let j = i + 1;
+          while (j < n && line[j] !== "\"") {
+            if (line[j] === "\\" && j + 1 < n) j += 2;
+            else j++;
+          }
+          if (j < n) j++;
+          out += `<span class="tok-str">${esc(line.slice(i, j))}</span>`;
+          i = j;
+          continue;
+        }
+        if (c === "[" && line.indexOf("]", i) > i && /^[A-Za-z0-9 #_-]+$/.test(line.slice(i + 1, line.indexOf("]", i)))) {
+          const end = line.indexOf("]", i);
+          const inner = line.slice(i + 1, end);
+          if (/^[a-z]/.test(inner) || /^alert/.test(inner) || /^audit/.test(inner) || /^trace/.test(inner)) {
+            out += `<span class="tok-dir">[${esc(inner)}]</span>`;
+            i = end + 1;
+            continue;
+          }
+        }
+        const two = line.slice(i, i + 2);
+        if (two === "->" || two === "=>") {
+          out += `<span class="tok-op">${esc(two)}</span>`;
+          i += 2;
+          continue;
+        }
+        if (/[A-Za-z_]/.test(c)) {
+          let j = i;
+          while (j < n && /[A-Za-z0-9_]/.test(line[j])) j++;
+          const w = line.slice(i, j);
+          if (line[j] === "=") {
+            out += `<span class="tok-prop">${esc(w)}</span><span class="tok-op">=</span>`;
+            i = j + 1;
+            continue;
+          }
+          if (w === "true" || w === "false" || w === "none") {
+            out += `<span class="tok-const">${esc(w)}</span>`;
+          } else {
+            out += esc(w);
+          }
+          i = j;
+          continue;
+        }
+        if (/[0-9]/.test(c) && (i === 0 || !/[A-Za-z_]/.test(line[i - 1]))) {
+          let j = i;
+          while (j < n && /[0-9._]/.test(line[j])) j++;
+          out += `<span class="tok-num">${esc(line.slice(i, j))}</span>`;
+          i = j;
+          continue;
+        }
+        out += esc(c);
+        i++;
+      }
+      return out;
+    }).join("\n");
+  }
+
+  function wrapLines(highlighted) {
+    const lines = highlighted.split("\n");
+    if (lines.length < 2) return highlighted;
+    return `<span class="code-lines">${lines
+      .map((ln, idx) => `<span class="code-line"><span class="code-line-num" aria-hidden="true">${idx + 1}</span><span class="code-line-body">${ln || " "}</span></span>`)
+      .join("")}</span>`;
+  }
+
+  document.querySelectorAll("pre code[data-lang]").forEach((el) => {
+    const raw = el.textContent;
+    el.dataset.raw = raw;
+    const lang = (el.dataset.lang || "").toLowerCase();
+    if (lang === "vela") {
+      el.innerHTML = wrapLines(highlightVela(raw));
+    } else if (lang === "bash" || lang === "sh" || lang === "shell" || lang === "terminal") {
+      el.innerHTML = highlightBash(raw);
+    } else if (lang === "text" || lang === "tree") {
+      el.innerHTML = highlightTree(raw);
+    }
+  });
+
+  document.querySelectorAll(".code-output pre code").forEach((el) => {
+    const raw = el.textContent;
+    el.dataset.raw = raw;
+    el.innerHTML = highlightOutput(raw);
   });
 
   /* ---------- Copy buttons ---------- */
@@ -518,7 +922,7 @@
       const card = btn.closest(".code-card");
       const code = card && card.querySelector("pre code");
       if (!code) return;
-      const text = code.textContent;
+      const text = code.dataset.raw !== undefined ? code.dataset.raw : code.textContent;
       try {
         await navigator.clipboard.writeText(text);
       } catch {
@@ -584,11 +988,29 @@
     return (start > 0 ? "…" : "") + slice + (start + 165 < body.length ? "…" : "");
   }
 
+  const QUICK_TOPICS = ["regions", "channels", "match", "safe", "std/web", "std/gui", "pools", "rush"];
+
   function renderSearch(query) {
     if (!searchResults) return;
     const q = query.trim().toLowerCase();
     if (!q) {
-      searchResults.innerHTML = `<div class="search-empty">Type to search across all ${searchIndex.length} chapters &amp; appendices.</div>`;
+      const chips = QUICK_TOPICS.map(
+        (t) => `<button type="button" class="search-chip" data-quick-topic="${esc(t)}">${esc(t)}</button>`
+      ).join("");
+      searchResults.innerHTML =
+        `<div class="search-empty">` +
+        `<div>Type to search across all ${searchIndex.length} chapters &amp; appendices.</div>` +
+        `<div class="search-chips">${chips}</div>` +
+        `</div>`;
+      searchResults.querySelectorAll("[data-quick-topic]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          if (searchInput) {
+            searchInput.value = btn.dataset.quickTopic;
+            searchInput.focus();
+            renderSearch(searchInput.value);
+          }
+        });
+      });
       return;
     }
     const terms = q.split(/\s+/).filter(Boolean);
@@ -692,4 +1114,29 @@
       if (next) window.location.href = next.getAttribute("href");
     }
   });
+
+  /* ---------- Subtle scroll-reveal entrance animations ---------- */
+  const revealTargets = document.querySelectorAll(".diagram-card, .callout, .checkpoint, .stat-card, .chapter-card, .info-card");
+  if (revealTargets.length && "IntersectionObserver" in window && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    const revObs = new IntersectionObserver(
+      (entries, observer) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) {
+            entry.target.classList.add("revealed");
+            observer.unobserve(entry.target);
+          }
+        });
+      },
+      { rootMargin: "0px 0px -30px 0px", threshold: 0.04 }
+    );
+    revealTargets.forEach((el) => {
+      const rect = el.getBoundingClientRect();
+      if (rect.top < window.innerHeight + 40) {
+        el.classList.add("revealed");
+      } else {
+        el.classList.add("reveal");
+        revObs.observe(el);
+      }
+    });
+  }
 })();

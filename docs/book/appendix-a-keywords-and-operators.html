@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Writing Idiomatic, Fast Vela — The Vela Book</title>
-  <meta name="description" content="Idiomatic region patterns, binding choices, modeling with kinds/patterns, concurrency guide, and performance highlights.">
+  <title>Keywords, Modifiers &amp; Operators — The Vela Book</title>
+  <meta name="description" content="Reference table of all Vela reserved words, modifiers, operators, and escape sequences.">
   <link rel="stylesheet" href="assets/book.css">
   <script>
     try {
@@ -17,7 +17,7 @@
     } catch (e) {}
   </script>
 </head>
-<body data-page="ch19-writing-idiomatic-vela.html">
+<body data-page="appendix-a-keywords-and-operators.html">
   <div class="read-progress" id="read-progress" aria-hidden="true"></div>
   <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
 
@@ -33,7 +33,7 @@
             <circle class="progress-ring-track" cx="12" cy="12" r="9"/>
             <circle class="progress-ring-fill" id="progress-ring-fill" cx="12" cy="12" r="9"/>
           </svg>
-          <span id="progress-ring-text">0/23</span>
+          <span id="progress-ring-text">0/24</span>
         </div>
       </div>
 
@@ -53,7 +53,7 @@
       <header class="topbar">
         <div class="topbar-left">
           <button type="button" class="icon-btn" id="sidebar-toggle" aria-label="Toggle sidebar" title="Toggle sidebar (S)"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
-          <div class="topbar-crumb"><span class="crumb-book">The Vela Book</span><span>›</span><strong>Writing Idiomatic, Fast Vela</strong></div>
+          <div class="topbar-crumb"><span class="crumb-book">The Vela Book</span><span>›</span><strong>Keywords, Modifiers &amp; Operators</strong></div>
         </div>
 
         <div class="topbar-right">
@@ -103,43 +103,26 @@
       </header>
 
       <main class="content-grid">
-        <article class="article"><div class="chapter-eyebrow"><span>Part VI · Mastery &amp; Tooling</span><span class="chapter-meta" id="reading-time"></span></div><h1>19 · Writing Idiomatic, Fast Vela</h1><p class="lead">Bring everything together with the mental models that make Vela code clean, safe, tiny, and blazing fast.</p>
-<h2 id="five-habits-of-fluent-vela-programmers">Five Habits of Fluent Vela Programmers</h2>
-<div class="card-grid"><div class="info-card"><div class="info-card-tag">1. Default to fixed</div><h4>Narrow mutability</h4><p>Reach for <code>fixed</code> first; step up to <code>bind</code>, <code>hold</code>, or <code>flex</code> only when mutation is genuinely needed.</p></div><div class="info-card"><div class="info-card-tag">2. Think in phases</div><h4>One region per unit of work</h4><p>Loops, HTTP requests, and GUI frames each get a scratch region; only survivors get <code>copy() at kept</code>.</p></div><div class="info-card"><div class="info-card-tag">3. Model states as kinds</div><h4>Let match verify you</h4><p>Prefer exhaustive <code>kind</code> variants and <code>T ~ E</code> over sentinel ints (<code>-1</code>) or boolean flags.</p></div><div class="info-card"><div class="info-card-tag">4. Handle errors inline</div><h4>Crisp Plan B blocks</h4><p>Use <code>!</code> to propagate and <code>{ failure e ... }</code> or pipes <code>|&gt;</code> to recover cleanly at boundaries.</p></div><div class="info-card"><div class="info-card-tag">5. Pick the lightest concurrency</div><h4>Match the problem</h4><p><code>rush</code> for parallel jobs, <code>Chan</code> for queues, <code>actor</code> for isolated state, <code>safe</code> for fast shared tables.</p></div></div>
+        <article class="article"><div class="chapter-eyebrow"><span>Appendices</span><span class="chapter-meta" id="reading-time"></span></div><h1>A · Keywords, Modifiers &amp; Operators</h1><p class="lead">A complete quick-reference table of Vela's 48 reserved keywords, key contextual words, operators, and string escapes.</p>
+<h2 id="reserved-keywords-48">Reserved Keywords (48)</h2>
+<p>These words are reserved directly by the lexer and cannot be used as variable, task, or type names:</p>
 
-<h2 id="why-vela-runs-so-fast-with-tiny-binaries">Why Vela Runs So Fast With Tiny Binaries</h2>
+<div class="table-wrap"><table><thead><tr><th>Category</th><th>Keywords</th></tr></thead><tbody><tr><td>Declarations &amp; bindings</td><td><code>task</code>, <code>shape</code>, <code>kind</code>, <code>type</code>, <code>fixed</code>, <code>flex</code>, <code>bind</code>, <code>hold</code>, <code>priv</code>, <code>shared</code>, <code>safe</code>, <code>own</code>, <code>include</code></td></tr><tr><td>Control flow &amp; blocks</td><td><code>when</code>, <code>else</code>, <code>loop</code>, <code>endless</code>, <code>each</code>, <code>in</code>, <code>break</code>, <code>continue</code>, <code>block</code>, <code>fi</code>, <code>finally</code></td></tr><tr><td>Matching &amp; errors</td><td><code>match</code>, <code>case</code>, <code>otherwise</code>, <code>maybe</code>, <code>is</code>, <code>fail</code>, <code>failure</code>, <code>assert</code></td></tr><tr><td>Memory &amp; values</td><td><code>new</code>, <code>region</code>, <code>at</code>, <code>true</code>, <code>false</code>, <code>none</code></td></tr><tr><td>Logic</td><td><code>and</code>, <code>or</code>, <code>not</code>, <code>xor</code>, <code>nand</code>, <code>nor</code></td></tr><tr><td>Concurrency &amp; reactivity</td><td><code>actor</code>, <code>spawn</code>, <code>rush</code>, <code>event</code></td></tr></tbody></table></div>
+
+<h2 id="common-contextual-words">Common Contextual Words</h2>
+<p>Used in specific positions without stealing identifier names globally:</p>
 <p>
-  You rarely need to "optimize early" in Vela because the language design naturally avoids common
-  sources of overhead:
-</p>
-<ul>
-  <li><strong>Stack-first values</strong> — scalars, fixed arrays <code>[T#n]</code>, and small shapes never touch the heap.</li>
-  <li><strong>Bulk-free regions</strong> — allocating millions of short-lived nodes avoids per-object <code>free()</code> calls and GC pauses.</li>
-  <li><strong>ISO C11 backend</strong> — modern C compilers (<code>gcc</code>, <code>clang</code>, <code>zig cc</code>) vectorize tight loops and optimize straight-line code aggressively.</li>
-  <li><strong>Pay only for what you use</strong> — programs without events, actors, or web code don't pay for them.</li>
-</ul>
-
-<p>Selected highlights from Vela's v0.1.6 benchmark suite (compared against C, Rust, Go, and Zig on Linux):</p>
-
-<div class="table-wrap"><table><thead><tr><th>Workload</th><th>Vela Result</th><th>Highlight</th></tr></thead><tbody><tr><td>Binary Trees (depth 16)</td><td><strong>87.9 ms</strong> · 7.5 MB RSS</td><td><strong>#1 overall</strong> — 2.66× faster than C, 3.68× faster than Go.</td></tr><tr><td>Hash Map (5M ops)</td><td><strong>62.6 ms</strong> · 5.8 MB RSS</td><td><strong>#1 speed &amp; RSS</strong> — beats C, Zig, Rust, and Go.</td></tr><tr><td>Sharded Ledger (SafeBlocks)</td><td><strong>6.1 ms</strong> · 1.8 MB RSS</td><td><strong>#1 overall</strong> — beats Rust (6.2 ms), C (9.0 ms), Go (10.7 ms).</td></tr><tr><td>Token Ring (Channels)</td><td><strong>27.3 ms</strong> · 1.5 MB RSS</td><td><strong>#2 overall</strong> — 9.3× faster than C/Rust/Zig pthread baselines.</td></tr><tr><td>HTTP Web Server</td><td><strong>101,528 req/s</strong> · 2.0 MB RSS</td><td><strong>1.91× Go</strong> throughput; <strong>70.3 KB</strong> binary at <code>-O2</code> (stripped).</td></tr></tbody></table></div>
-
-<h2 id="designing-with-patterns-instead-of-inheritance">Designing With Patterns Instead of Inheritance</h2>
-<p>
-  Whenever you're tempted to build a class hierarchy, define a small <code>shape</code> for your data,
-  a <code>pattern</code> for shared behavior (with default methods where helpful), and generic tasks
-  <code>task process&lt;T: MyPattern&gt;(...)</code>. Your code stays flat, transparent, and easy to
-  test.
+  <code>alias</code>, <code>pattern</code>, <code>alters</code>, <code>read</code>, <code>default</code>,
+  <code>select</code>, <code>after</code>, <code>on</code>, <code>before</code>, <code>auto</code>,
+  <code>native</code>, <code>show</code>, <code>scan</code>.
 </p>
 
-<h2 id="when-in-doubt-keep-it-boring-explicit">When in Doubt, Keep It Boring &amp; Explicit</h2>
-<p>
-  Vela rewards clarity: pass <code>r: region</code> last when a task allocates, prefer
-  <code>m[#k] { default }</code> over unchecked map indexing, close every channel and actor you spawn,
-  and wrap every real module invariant with <code>#test</code> tasks.
-</p>
+<h2 id="operators-symbols">Operators &amp; Symbols</h2>
+<div class="table-wrap"><table><thead><tr><th>Operator</th><th>Meaning</th></tr></thead><tbody><tr><td><code>-&gt;</code> / <code>&lt;-</code></td><td>Return type in signature / return value from task or method</td></tr><tr><td><code>:=</code></td><td>Allocate slice, map, or typed pointer in the active default region</td></tr><tr><td><code>=&gt;</code></td><td>Import alias (<code>Item =&gt; Product</code>) or type alias (<code>alias A =&gt; B</code>)</td></tr><tr><td><code>::</code></td><td>Adopt a <code>pattern</code> or imitate a <code>kind</code></td></tr><tr><td><code>~</code> / <code>!</code> / <code>!&gt;</code> / <code>!&gt;&gt;</code></td><td>Failable return type / propagate error / map error as 1st arg (or plain expr / <code>e -&gt; expr</code>), <code>!&gt;&gt;</code> as 2nd, <code>!&gt;&gt;&gt;</code> as 3rd, etc.</td></tr><tr><td><code>|&gt;</code> / <code>|&gt;&gt;</code></td><td>Call pipe: inserts value as 1st arg (<code>|&gt;</code>), 2nd arg (<code>|&gt;&gt;</code>), 3rd arg (<code>|&gt;&gt;&gt;</code>), etc., short-circuiting on failure</td></tr><tr><td><code>-&gt;&gt;</code> / <code>&lt;&lt;-</code></td><td>Channel send / channel receive or await Commitment</td></tr><tr><td><code>@r</code> / <code>^</code> / <code>&amp;</code></td><td>Region annotation / pointer dereference / reference or bitwise AND</td></tr><tr><td><code>~=</code> / <code>&lt;&gt;</code></td><td>Similar (works across <code>maybe</code>) / not similar</td></tr><tr><td><code>..</code> / <code>..=</code> / <code>||</code></td><td>Exclusive range / inclusive range / three-part loop separator</td></tr><tr><td><code>&amp;</code> / <code>|</code> / <code>^^</code> / <code>~^</code> / <code>~&amp;</code> / <code>~|</code> / <code>&lt;&lt;</code> / <code>&gt;&gt;</code></td><td>Bitwise AND, OR, XOR, XNOR, NAND, NOR, shift left, shift right</td></tr><tr><td><code>**</code> / <code>++</code> / <code>--</code></td><td>Exponentiation / increment / decrement</td></tr><tr><td><code>#NAME</code> / <code>$dec</code></td><td>Macro constant or <code>#test</code> / startup decorator</td></tr></tbody></table></div>
 
-<div class="checkpoint"><div class="checkpoint-head">Checkpoint</div><p>You need to process 1,000,000 JSON lines from a log file, keeping only a tiny summary map. How should you structure regions?</p><details><summary>Reveal answer</summary><div class="checkpoint-answer">Keep a <code>summary_r</code> outside the loop for the final counts, and open a fresh <code>region line_r default</code> inside the loop body so each line's parsed JSON is freed immediately.</div></details></div>
-<div class="chapter-complete-bar"><span>Finished reading this chapter? Track your progress locally.</span><button type="button" id="mark-complete-btn" class="complete-btn">Mark chapter complete</button></div><nav class="chapter-pager" aria-label="Chapter navigation"><a class="pager-card prev" href="ch18-gui-development.html"><span class="pager-dir">← Previous</span><span class="pager-title">18. GUI Development with std/gui</span></a><a class="pager-card next" href="ch20-tooling-and-debugging.html"><span class="pager-dir">Next →</span><span class="pager-title">20. Tooling, Vela Studio &amp; Debugging</span></a></nav></article>
+<h2 id="string-escape-sequences">String Escape Sequences</h2>
+<p>Supported inside double-quoted strings and char literals: <code>\n</code>, <code>\t</code>, <code>\r</code>, <code>\\</code>, <code>\"</code>, <code>\0</code>, <code>\{</code>, <code>\}</code>.</p>
+<div class="chapter-complete-bar"><span>Finished reading this chapter? Track your progress locally.</span><button type="button" id="mark-complete-btn" class="complete-btn">Mark chapter complete</button></div><nav class="chapter-pager" aria-label="Chapter navigation"><a class="pager-card prev" href="ch21-whats-coming.html"><span class="pager-dir">← Previous</span><span class="pager-title">21. What&#x27;s Coming to Vela</span></a><a class="pager-card next" href="appendix-b-stdlib-reference.html"><span class="pager-dir">Next →</span><span class="pager-title">B. Standard Library Reference Map</span></a></nav></article>
         <aside class="outline" aria-label="On this page"><div class="outline-title">On this page</div><ul id="outline-list"></ul></aside>
       </main>
 
@@ -168,6 +151,8 @@
       </div>
     </div>
   </div>
+
+  <button type="button" class="back-to-top" id="back-to-top" aria-label="Back to top" title="Back to top">↑</button>
 
   <script src="assets/toc.js"></script>
   <script src="assets/search-index.js"></script>

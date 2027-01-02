@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Understanding Regions &amp; Memory Safety — The Vela Book</title>
-  <meta name="description" content="Learn how lexical regions, @r pointer annotations, default regions, copy() at r, and deep immutability keep memory safe.">
+  <meta name="description" content="Learn how lexical regions, @r pointer annotations, default regions, .copy() at r, and deep immutability keep memory safe.">
   <link rel="stylesheet" href="assets/book.css">
   <script>
     try {
@@ -33,7 +33,7 @@
             <circle class="progress-ring-track" cx="12" cy="12" r="9"/>
             <circle class="progress-ring-fill" id="progress-ring-fill" cx="12" cy="12" r="9"/>
           </svg>
-          <span id="progress-ring-text">0/23</span>
+          <span id="progress-ring-text">0/24</span>
         </div>
       </div>
 
@@ -138,7 +138,7 @@
   <text x="387" y="114" font-size="11" fill="var(--fg)">temp strings</text>
 
   <path d="M242 104 L208 104" stroke="var(--ok)" stroke-width="2.2" marker-end="url(#arr-ok)"/>
-  <text x="206" y="96" font-size="10" font-weight="700" fill="var(--ok)" text-anchor="middle">copy()</text>
+  <text x="206" y="96" font-size="10" font-weight="700" fill="var(--ok)" text-anchor="middle">.copy()</text>
 
   <rect x="522" y="62" width="124" height="78" rx="8" fill="var(--ok-soft)" stroke="var(--ok)" stroke-width="1.5"/>
   <text x="584" y="92" font-size="12" font-weight="700" fill="var(--ok)" text-anchor="middle">end of loop fi</text>
@@ -216,11 +216,11 @@ task main()
 fi</code></pre><details class="code-output"><summary>Expected output</summary><pre><code>Welcome aboard, Ada!
 count = 3</code></pre></details></div>
 
-<h2 id="scratch-regions-copy-at-to">Scratch Regions &amp; copy() at to</h2>
+<h2 id="scratch-regions-copy-at-to">Scratch Regions &amp; .copy() at to</h2>
 <p>
   The single most powerful Vela memory idiom is a <strong>scratch region inside a loop</strong>.
   Each pass builds temporary structures in <code>region pass</code>, copies out just the winner with
-  <code>copy(val) at kept</code> (or <code>val.copy() at kept</code>), and lets <code>pass</code> vanish
+  <code>val.copy() at kept</code> (or <code>val.copy()@kept</code>, or simply <code>val.copy()</code> when the destination region is already known from context), and lets <code>pass</code> vanish
   cleanly at <code>fi</code> — keeping peak memory flat even across millions of iterations!
 </p>
 
@@ -269,10 +269,21 @@ fi</code></pre><details class="code-output"><summary>Expected output</summary><p
 
 <h2 id="static-data-with-region-global-n">Static Data With region global(N)</h2>
 <p>
-  When a program needs fixed-capacity data that lives for the entire process (such as lookup tables),
-  you can declare a top-level static region <code>region global(N)</code> (reserved in bytes). It uses
-  zero heap allocations and never needs freeing.
+  When a program needs fixed-capacity data that lives for the entire process (such as lookup tables
+  or shared counters), the main file can declare a top-level static region <code>region global(N)</code>
+  with an exact byte capacity. Variables in <code>region global</code> cannot hold dynamically growing
+  slices/maps or pointers into shorter-lived local regions:
 </p>
+
+<div class="code-card" data-verify="run" data-file="global_region.vela" data-expected="port=8080 requests=1"><div class="code-header"><span class="code-title"><span class="code-dot" aria-hidden="true"></span>global_region.vela</span><div class="code-actions"><span class="code-badge-verified" title="Compiled and tested with vela 0.1.6">✓ Verified</span><span class="code-lang">vela</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div></div><pre><code data-lang="vela">region global(256)
+    fixed base_port: int = 8080
+    flex requests: int = 0
+fi
+
+task main()
+    requests++
+    show("port=", base_port, " requests=", requests)
+fi</code></pre><details class="code-output"><summary>Expected output</summary><pre><code>port=8080 requests=1</code></pre></details></div>
 
 <h2 id="whole-values-vs-twofold-values-references">Whole Values vs. Twofold Values &amp; References</h2>
 <p>
@@ -322,6 +333,8 @@ fi</code></pre><details class="code-output"><summary>Expected output</summary><p
       </div>
     </div>
   </div>
+
+  <button type="button" class="back-to-top" id="back-to-top" aria-label="Back to top" title="Back to top">↑</button>
 
   <script src="assets/toc.js"></script>
   <script src="assets/search-index.js"></script>

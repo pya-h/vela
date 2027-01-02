@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>GUI Development with std/gui — The Vela Book</title>
-  <meta name="description" content="std/gui architecture, Point/Rect/Color, Canvas, widgets, event loop, non-blocking rush jobs, and headless testing.">
+  <title>Writing Idiomatic, Fast Vela — The Vela Book</title>
+  <meta name="description" content="Idiomatic region patterns, binding choices, modeling with kinds/patterns, concurrency guide, and performance highlights.">
   <link rel="stylesheet" href="assets/book.css">
   <script>
     try {
@@ -17,7 +17,7 @@
     } catch (e) {}
   </script>
 </head>
-<body data-page="ch18-gui-development.html">
+<body data-page="ch19-writing-idiomatic-vela.html">
   <div class="read-progress" id="read-progress" aria-hidden="true"></div>
   <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
 
@@ -33,7 +33,7 @@
             <circle class="progress-ring-track" cx="12" cy="12" r="9"/>
             <circle class="progress-ring-fill" id="progress-ring-fill" cx="12" cy="12" r="9"/>
           </svg>
-          <span id="progress-ring-text">0/23</span>
+          <span id="progress-ring-text">0/24</span>
         </div>
       </div>
 
@@ -53,7 +53,7 @@
       <header class="topbar">
         <div class="topbar-left">
           <button type="button" class="icon-btn" id="sidebar-toggle" aria-label="Toggle sidebar" title="Toggle sidebar (S)"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
-          <div class="topbar-crumb"><span class="crumb-book">The Vela Book</span><span>›</span><strong>GUI Development with std/gui</strong></div>
+          <div class="topbar-crumb"><span class="crumb-book">The Vela Book</span><span>›</span><strong>Writing Idiomatic, Fast Vela</strong></div>
         </div>
 
         <div class="topbar-right">
@@ -103,94 +103,43 @@
       </header>
 
       <main class="content-grid">
-        <article class="article"><div class="chapter-eyebrow"><span>Part V · Real Applications</span><span class="chapter-meta" id="reading-time"></span></div><h1>18 · GUI Development with std/gui</h1><p class="lead">Build snappy 2D desktop apps with built-in widgets, a software RGBA rasterizer, per-frame region cleanup, and automated headless tests.</p>
-<h2 id="how-std-gui-works">How std/gui Works</h2>
+        <article class="article"><div class="chapter-eyebrow"><span>Part VI · Mastery &amp; Tooling</span><span class="chapter-meta" id="reading-time"></span></div><h1>19 · Writing Idiomatic, Fast Vela</h1><p class="lead">Bring everything together with the mental models that make Vela code clean, safe, tiny, and blazing fast.</p>
+<h2 id="five-habits-of-fluent-vela-programmers">Five Habits of Fluent Vela Programmers</h2>
+<div class="card-grid"><div class="info-card"><div class="info-card-tag">1. Default to fixed</div><h4>Narrow mutability</h4><p>Reach for <code>fixed</code> first; step up to <code>bind</code>, <code>hold</code>, or <code>flex</code> only when mutation is genuinely needed.</p></div><div class="info-card"><div class="info-card-tag">2. Think in phases</div><h4>One region per unit of work</h4><p>Loops, HTTP requests, and GUI frames each get a scratch region; only survivors get <code>.copy() at kept</code>.</p></div><div class="info-card"><div class="info-card-tag">3. Model states as kinds</div><h4>Let match verify you</h4><p>Prefer exhaustive <code>kind</code> variants and <code>T ~ E</code> over sentinel ints (<code>-1</code>) or boolean flags.</p></div><div class="info-card"><div class="info-card-tag">4. Handle errors inline</div><h4>Crisp Plan B blocks</h4><p>Use <code>!</code> to propagate and <code>{ failure e ... }</code> or pipes <code>|&gt;</code> to recover cleanly at boundaries.</p></div><div class="info-card"><div class="info-card-tag">5. Pick the lightest concurrency</div><h4>Match the problem</h4><p><code>rush</code> for parallel jobs, <code>Chan</code> for queues, <code>actor</code> for isolated state, <code>safe</code> for fast shared tables.</p></div></div>
+
+<h2 id="why-vela-runs-so-fast-with-tiny-binaries">Why Vela Runs So Fast With Tiny Binaries</h2>
 <p>
-  <code>std/gui</code> takes a refreshingly minimal approach to desktop interfaces:
+  You rarely need to "optimize early" in Vela because the language design naturally avoids common
+  sources of overhead:
 </p>
-<div class="card-grid"><div class="info-card"><div class="info-card-tag">Software 2D</div><h4>No heavy GPU stack</h4><p>Draws straight into a crisp 32-bit RGBA framebuffer on the CPU — tiny binaries, zero giant dependencies.</p></div><div class="info-card"><div class="info-card-tag">Native + Headless</div><h4>Works in CI too</h4><p>Presents natively (X11 on Linux) when a display server is available, and falls back gracefully to headless mode for tests.</p></div><div class="info-card"><div class="info-card-tag">Frame Regions</div><h4>Zero frame leaks</h4><p>Open <code>region frame default</code> inside the event loop so transient labels and layout strings vanish every frame.</p></div></div>
+<ul>
+  <li><strong>Stack-first values</strong> — scalars, fixed arrays <code>[T#n]</code>, and small shapes never touch the heap.</li>
+  <li><strong>Bulk-free regions</strong> — allocating millions of short-lived nodes avoids per-object <code>free()</code> calls and GC pauses.</li>
+  <li><strong>ISO C11 backend</strong> — modern C compilers (<code>gcc</code>, <code>clang</code>, <code>zig cc</code>) vectorize tight loops and optimize straight-line code aggressively.</li>
+  <li><strong>Pay only for what you use</strong> — programs without events, actors, or web code don't pay for them.</li>
+</ul>
 
-<h2 id="geometry-colors-widgets">Geometry, Colors &amp; Widgets</h2>
+<p>Selected highlights from Vela's v0.1.6 benchmark suite (compared against C, Rust, Go, and Zig on Linux):</p>
+
+<div class="table-wrap"><table><thead><tr><th>Workload</th><th>Vela Result</th><th>Highlight</th></tr></thead><tbody><tr><td>Binary Trees (depth 16)</td><td><strong>87.9 ms</strong> · 7.5 MB RSS</td><td><strong>#1 overall</strong> — 2.66× faster than C, 3.68× faster than Go.</td></tr><tr><td>Hash Map (5M ops)</td><td><strong>62.6 ms</strong> · 5.8 MB RSS</td><td><strong>#1 speed &amp; RSS</strong> — beats C, Zig, Rust, and Go.</td></tr><tr><td>Sharded Ledger (SafeBlocks)</td><td><strong>6.1 ms</strong> · 1.8 MB RSS</td><td><strong>#1 overall</strong> — beats Rust (6.2 ms), C (9.0 ms), Go (10.7 ms).</td></tr><tr><td>Token Ring (Channels)</td><td><strong>27.3 ms</strong> · 1.5 MB RSS</td><td><strong>#2 overall</strong> — 9.3× faster than C/Rust/Zig pthread baselines.</td></tr><tr><td>HTTP Web Server</td><td><strong>101,528 req/s</strong> · 2.0 MB RSS</td><td><strong>1.91× Go</strong> throughput; <strong>70.3 KB</strong> binary at <code>-O2</code> (stripped).</td></tr></tbody></table></div>
+
+<h2 id="designing-with-patterns-instead-of-inheritance">Designing With Patterns Instead of Inheritance</h2>
 <p>
-  <code>std/gui</code> includes geometry primitives (<code>Point</code>, <code>Size</code>, <code>Rect</code>),
-  <code>Color.hex(...)</code> / presets, a <code>Style</code> theming system (<code>Style.primary()</code>,
-  <code>Style.success()</code>, <code>Style.danger()</code>), layout containers (<code>VBox</code>, <code>HBox</code>),
-  and ready-made widgets: <code>Label</code>, <code>Button</code>, <code>TextBox</code>, <code>ListBox</code>,
-  <code>CheckBox</code>, <code>ProgressBar</code>, <code>ImageView</code>, <code>MessageBox</code>, and <code>InputBox</code>.
-</p>
-
-<h2 id="a-complete-interactive-counter-with-headless-test">A Complete Interactive Counter (With Headless Test!)</h2>
-<p>
-  Notice how <code>when not is_interactive()</code> feeds simulated click events via
-  <code>win.push_event(...)</code> — letting you test real GUI logic automatically without a screen:
-</p>
-
-<div class="code-card" data-verify="check" data-file="gui_counter.vela"><div class="code-header"><span class="code-title"><span class="code-dot" aria-hidden="true"></span>gui_counter.vela</span><div class="code-actions"><span class="code-badge-verified" title="Compiled and tested with vela 0.1.6">✓ Verified</span><span class="code-lang">vela</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div></div><pre><code data-lang="vela">include std/gui { Window, Canvas, GuiEvent, Point, Rect, Color, Style, Button, Label, ProgressBar, is_interactive }
-
-task draw_scene(canvas: Canvas, flex&amp; win: Window, count: int, btn_inc: Button, btn_rst: Button, bar: ProgressBar, title: Label, r: region default)
-    canvas.clear(Color.hex(0x0F172A))
-    title.draw(canvas)
-    canvas.draw_text("Count: {count}" at r, Point { x: 24, y: 52 }, Color.hex(0x38BDF8))
-    bar.draw(canvas)
-    btn_inc.draw(canvas, Point { x: 0, y: 0 }, false)
-    btn_rst.draw(canvas, Point { x: 0, y: 0 }, false)
-    win.present()
-fi
-
-task main()
-    flex win = Window.open("Vela Counter", 320, 190) { failure _
-        &lt;-
-    }
-    fixed title = Label { pos: Point { x: 24, y: 22 }, text: "Vela Counter", color: Color.white() }
-    fixed btn_inc = Button { rect: Rect { x: 24, y: 120, width: 110, height: 36 }, label: "+ Add", style: Style.success() }
-    fixed btn_rst = Button { rect: Rect { x: 150, y: 120, width: 110, height: 36 }, label: "Reset", style: Style.danger() }
-    flex bar = ProgressBar { rect: Rect { x: 24, y: 80, width: 236, height: 18 }, fill_color: Color.hex(0x10B981) }
-
-    flex count = 0
-    fixed canvas = win.canvas()
-
-    when not is_interactive()
-        win.push_event(1, 50, 135, 1)   ; click "+ Add"
-        win.push_event(1, 50, 135, 1)   ; click "+ Add"
-        win.push_event(1, 175, 135, 1)  ; click "Reset"
-        win.push_event(7)               ; CloseRequested
-    fi
-
-    loop win.is_open
-        region frame default
-        match win.poll_event()
-        case GuiEvent.Redraw
-            draw_scene(canvas, &amp;win, count, btn_inc, btn_rst, bar, title, frame)
-        case GuiEvent.MouseDown x y _
-            fixed pt = Point { x: x, y: y }
-            when btn_inc.rect.contains(pt)
-                count++
-                bar.set_value(count * 25)
-                show("count=", count)
-            else when btn_rst.rect.contains(pt)
-                count = 0
-                bar.set_value(0)
-                show("reset=", count)
-            fi
-        case GuiEvent.CloseRequested
-            win.close()
-            break
-        case _
-        fi
-    fi
-fi</code></pre></div>
-
-<h2 id="keeping-guis-responsive-with-rush-poll">Keeping GUIs Responsive With rush &amp; .poll()</h2>
-<p>
-  Never block the UI loop on slow network calls or heavy computation. Instead, keep a
-  <code>flex job: maybe Commitment[int] = none</code>, start it on button click with <code>rush</code>,
-  draw a spinner with <code>canvas.draw_spinner(...)</code>, check <code>job.poll()</code> once per
-  frame, and pace frames with <code>win.frame_delay(ms)</code>. If the user closes the window early,
-  Vela automatically requests cancellation on the still-running commitment!
+  Whenever you're tempted to build a class hierarchy, define a small <code>shape</code> for your data,
+  a <code>pattern</code> for shared behavior (with default methods where helpful), and generic tasks
+  <code>task process&lt;T: MyPattern&gt;(...)</code>. Your code stays flat, transparent, and easy to
+  test.
 </p>
 
-<div class="checkpoint"><div class="checkpoint-head">Checkpoint</div><p>Why does the GUI event loop declare <code>region frame default</code> inside <code>loop win.is_open</code>?</p><details><summary>Reveal answer</summary><div class="checkpoint-answer">So every temporary string and layout allocation made while rendering one frame is reclaimed immediately before the next frame begins.</div></details></div>
-<div class="chapter-complete-bar"><span>Finished reading this chapter? Track your progress locally.</span><button type="button" id="mark-complete-btn" class="complete-btn">Mark chapter complete</button></div><nav class="chapter-pager" aria-label="Chapter navigation"><a class="pager-card prev" href="ch17-web-development.html"><span class="pager-dir">← Previous</span><span class="pager-title">17. Web Development with std/web</span></a><a class="pager-card next" href="ch19-writing-idiomatic-vela.html"><span class="pager-dir">Next →</span><span class="pager-title">19. Writing Idiomatic, Fast Vela</span></a></nav></article>
+<h2 id="when-in-doubt-keep-it-boring-explicit">When in Doubt, Keep It Boring &amp; Explicit</h2>
+<p>
+  Vela rewards clarity: pass <code>r: region</code> last when a task allocates, prefer
+  <code>m[#k] { default }</code> over unchecked map indexing, close every channel and actor you spawn,
+  and wrap every real module invariant with <code>#test</code> tasks.
+</p>
+
+<div class="checkpoint"><div class="checkpoint-head">Checkpoint</div><p>You need to process 1,000,000 JSON lines from a log file, keeping only a tiny summary map. How should you structure regions?</p><details><summary>Reveal answer</summary><div class="checkpoint-answer">Keep a <code>summary_r</code> outside the loop for the final counts, and open a fresh <code>region line_r default</code> inside the loop body so each line's parsed JSON is freed immediately.</div></details></div>
+<div class="chapter-complete-bar"><span>Finished reading this chapter? Track your progress locally.</span><button type="button" id="mark-complete-btn" class="complete-btn">Mark chapter complete</button></div><nav class="chapter-pager" aria-label="Chapter navigation"><a class="pager-card prev" href="ch18-gui-development.html"><span class="pager-dir">← Previous</span><span class="pager-title">18. GUI Development with std/gui</span></a><a class="pager-card next" href="ch20-tooling-and-debugging.html"><span class="pager-dir">Next →</span><span class="pager-title">20. Tooling, Vela Studio &amp; Debugging</span></a></nav></article>
         <aside class="outline" aria-label="On this page"><div class="outline-title">On this page</div><ul id="outline-list"></ul></aside>
       </main>
 
@@ -219,6 +168,8 @@ fi</code></pre></div>
       </div>
     </div>
   </div>
+
+  <button type="button" class="back-to-top" id="back-to-top" aria-label="Back to top" title="Back to top">↑</button>
 
   <script src="assets/toc.js"></script>
   <script src="assets/search-index.js"></script>

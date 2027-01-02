@@ -33,7 +33,7 @@
             <circle class="progress-ring-track" cx="12" cy="12" r="9"/>
             <circle class="progress-ring-fill" id="progress-ring-fill" cx="12" cy="12" r="9"/>
           </svg>
-          <span id="progress-ring-text">0/23</span>
+          <span id="progress-ring-text">0/24</span>
         </div>
       </div>
 
@@ -103,7 +103,7 @@
       </header>
 
       <main class="content-grid">
-        <article class="article"><div class="chapter-eyebrow"><span>Part I · Getting Started</span><span class="chapter-meta" id="reading-time"></span></div><h1>2 · Building a First Program</h1><p class="lead">The best way to feel how Vela clicks together is to build a real small program right now: a temperature log & guessing coach.</p>
+        <article class="article"><div class="chapter-eyebrow"><span>Part I · Getting Started</span><span class="chapter-meta" id="reading-time"></span></div><h1>2 · Building a First Program</h1><p class="lead">The best way to feel how Vela clicks together is to build a real small program right now: an interactive number guessing game.</p>
 <h2 id="what-we-re-building">What We're Building</h2>
 <p>
   In this chapter we'll build a tiny interactive <strong>Number Guessing Game</strong> in about 45 lines of Vela.
@@ -202,7 +202,7 @@ task main()
     fi
 fi</code></pre></div>
 
-<aside class="callout callout-note"><div class="callout-title"><span aria-hidden="true">ℹ</span> Why no region was needed here</div><p>Notice <code>evaluate_guess</code> returns string literals (<code>"Too low!"</code>), which live for the entire lifetime of the program. And <code>"Attempt {attempt}/6: "</code> is printed directly inside <code>scan</code> without escaping the loop. When you build new dynamic text that you want to keep or return, you'll place it in a <code>region</code> — we'll master that in Chapter 7.</p></aside>
+<aside class="callout callout-note"><div class="callout-title"><span aria-hidden="true">ℹ</span> Why a small region appeared inside the loop</div><p>Static string literals like <code>"Too low!"</code> live for the entire lifetime of the program without needing a region. Building a new interpolated prompt like <code>"Attempt {attempt}/6: "</code> allocates dynamic text, so <code>region prompt_r default</code> holds it for that turn and frees it automatically when the loop iteration ends. You'll master regions deeply in Chapter 7.</p></aside>
 
 <h2 id="step-4-run-it-with-scripted-input">Step 4: Run It With Scripted Input</h2>
 <p>
@@ -287,6 +287,8 @@ You won!</code></pre></details></div>
       </div>
     </div>
   </div>
+
+  <button type="button" class="back-to-top" id="back-to-top" aria-label="Back to top" title="Back to top">↑</button>
 
   <script src="assets/toc.js"></script>
   <script src="assets/search-index.js"></script>

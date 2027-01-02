@@ -33,7 +33,7 @@
             <circle class="progress-ring-track" cx="12" cy="12" r="9"/>
             <circle class="progress-ring-fill" id="progress-ring-fill" cx="12" cy="12" r="9"/>
           </svg>
-          <span id="progress-ring-text">0/23</span>
+          <span id="progress-ring-text">0/24</span>
         </div>
       </div>
 
@@ -105,7 +105,7 @@
       <main class="content-grid">
         <article class="article"><div class="chapter-eyebrow"><span>Part VI · Mastery &amp; Tooling</span><span class="chapter-meta" id="reading-time"></span></div><h1>20 · Tooling, Vela Studio &amp; Debugging</h1><p class="lead">Work faster with Vela's built-in diagnostics, Language Server, VS Code extension, and the Vela Studio browser IDE.</p>
 <h2 id="essential-compiler-flags">Essential Compiler Flags</h2>
-<div class="table-wrap"><table><thead><tr><th>Flag</th><th>Purpose</th></tr></thead><tbody><tr><td><code>--check</code></td><td>Run lexer, parser, type checker, and safety analysis without invoking a C compiler.</td></tr><tr><td><code>--quick</code></td><td>Fastest compile time during development and learning.</td></tr><tr><td><code>--release</code></td><td>Compile with <code>-O3</code> optimizations for production or benchmarking.</td></tr><tr><td><code>-o &lt;path&gt;</code></td><td>Choose the output binary name.</td></tr><tr><td><code>--emit-c</code></td><td>Inspect the generated ISO C11 code directly.</td></tr><tr><td><code>--cc &lt;cmd&gt;</code></td><td>Use a specific C compiler (e.g. <code>clang</code> or <code>"zig cc"</code>).</td></tr><tr><td><code>--no-notices</code></td><td>Hide style notices while focusing on errors.</td></tr><tr><td><code>--repeat-warnings</code></td><td>Show repeated warning instances instead of deduplicating.</td></tr></tbody></table></div>
+<div class="table-wrap"><table><thead><tr><th>Flag</th><th>Purpose</th></tr></thead><tbody><tr><td><code>--check</code></td><td>Run lexer, parser, type checker, and safety analysis without invoking a C compiler.</td></tr><tr><td><code>--quick</code></td><td>Fastest compile time during development and learning.</td></tr><tr><td><code>--release</code></td><td>For <code>vela run</code> / <code>vela test</code> (which default to <code>--quick</code> / <code>-O0</code>), compile with standard <code>-O2</code> optimizations. Direct <code>vela app.vela -o app</code> already defaults to <code>-O2</code> (pass <code>--cc "gcc -O3"</code> for <code>-O3</code>).</td></tr><tr><td><code>-o &lt;path&gt;</code></td><td>Choose the output binary name.</td></tr><tr><td><code>--emit-c</code></td><td>Inspect the generated ISO C11 code directly.</td></tr><tr><td><code>--cc &lt;cmd&gt;</code></td><td>Use a specific C compiler (e.g. <code>clang</code> or <code>"zig cc"</code>).</td></tr><tr><td><code>--no-notices</code></td><td>Suppress runtime notices printed if a non-critical startup decorator fails (build/run/test only; cannot be used with <code>--check</code>).</td></tr><tr><td><code>--repeat-warnings</code></td><td>Show repeated warning instances instead of deduplicating.</td></tr></tbody></table></div>
 
 <h2 id="vela-studio-browser-ide">Vela Studio (Browser IDE)</h2>
 <p>
@@ -125,10 +125,10 @@
 </p>
 
 <h2 id="common-beginner-errors-quick-fixes">Common Beginner Errors &amp; Quick Fixes</h2>
-<div class="table-wrap"><table><thead><tr><th>Message / Symptom</th><th>Quick Fix</th></tr></thead><tbody><tr><td>Cannot mutate through a <code>fixed</code> name</td><td>Change the binding (or parameter) to <code>bind</code> (contents only), <code>hold</code> (replace whole), or <code>flex</code> (both).</td></tr><tr><td>Unexpected interpolation in string literal</td><td>Escape literal braces as <code>\{</code> and <code>\}</code> (common in JSON strings and web route patterns).</td></tr><tr><td>Pointer/slice cannot outlive its region</td><td>Allocate it in the caller's region (pass <code>r: region</code> last) or return a deep copy using <code>copy() at target</code>.</td></tr><tr><td>Failable call result is unhandled</td><td>Add a Plan B block <code>{ default }</code>, inspect with <code>{ failure e ... }</code>, propagate with <code>!</code>, or handle with <code>match</code>.</td></tr><tr><td><code>safe</code> value accessed outside SafeBlock</td><td>Wrap the read/write in Tier 1 <code>&amp;{ ... }</code> or Tier 2 <code>&amp;[flex&amp; x = &amp;val] { ... }</code>.</td></tr><tr><td><code>own</code> value used after moving into channel</td><td>Once sent via <code>own val</code>, the sender no longer owns it — stop reading it after the send.</td></tr></tbody></table></div>
+<div class="table-wrap"><table><thead><tr><th>Message / Symptom</th><th>Quick Fix</th></tr></thead><tbody><tr><td>Cannot mutate through a <code>fixed</code> name</td><td>Change the binding (or parameter) to <code>bind</code> (contents only), <code>hold</code> (replace whole), or <code>flex</code> (both).</td></tr><tr><td>Unexpected interpolation in string literal</td><td>Escape literal braces as <code>\{</code> and <code>\}</code> (common in JSON strings and web route patterns).</td></tr><tr><td>Pointer/slice cannot outlive its region</td><td>Allocate it in the caller's region (pass <code>r: region</code> last) or return a deep copy using <code>val.copy() at target</code>.</td></tr><tr><td>Failable call result is unhandled</td><td>Add a Plan B block <code>{ default }</code>, inspect with <code>{ failure e ... }</code>, propagate with <code>!</code>, or handle with <code>match</code>.</td></tr><tr><td><code>safe</code> value accessed outside SafeBlock</td><td>Wrap the read/write in Tier 1 <code>&amp;{ ... }</code> or Tier 2 <code>&amp;[flex&amp; x = &amp;val] { ... }</code>.</td></tr><tr><td><code>own</code> value used after moving into channel</td><td>Once sent via <code>own val</code>, the sender no longer owns it — stop reading it after the send.</td></tr></tbody></table></div>
 
 <aside class="callout callout-tip"><div class="callout-title"><span aria-hidden="true">✦</span> See what Vela generated</div><p>Curious about how a feature works under the hood? Run <code>vela hello.vela --emit-c</code> — Vela's generated C11 is deliberately readable and clean.</p></aside>
-<div class="chapter-complete-bar"><span>Finished reading this chapter? Track your progress locally.</span><button type="button" id="mark-complete-btn" class="complete-btn">Mark chapter complete</button></div><nav class="chapter-pager" aria-label="Chapter navigation"><a class="pager-card prev" href="ch19-writing-idiomatic-vela.html"><span class="pager-dir">← Previous</span><span class="pager-title">19. Writing Idiomatic, Fast Vela</span></a><a class="pager-card next" href="appendix-a-keywords-and-operators.html"><span class="pager-dir">Next →</span><span class="pager-title">A. Keywords, Modifiers &amp; Operators</span></a></nav></article>
+<div class="chapter-complete-bar"><span>Finished reading this chapter? Track your progress locally.</span><button type="button" id="mark-complete-btn" class="complete-btn">Mark chapter complete</button></div><nav class="chapter-pager" aria-label="Chapter navigation"><a class="pager-card prev" href="ch19-writing-idiomatic-vela.html"><span class="pager-dir">← Previous</span><span class="pager-title">19. Writing Idiomatic, Fast Vela</span></a><a class="pager-card next" href="ch21-whats-coming.html"><span class="pager-dir">Next →</span><span class="pager-title">21. What&#x27;s Coming to Vela</span></a></nav></article>
         <aside class="outline" aria-label="On this page"><div class="outline-title">On this page</div><ul id="outline-list"></ul></aside>
       </main>
 
@@ -157,6 +157,8 @@
       </div>
     </div>
   </div>
+
+  <button type="button" class="back-to-top" id="back-to-top" aria-label="Back to top" title="Back to top">↑</button>
 
   <script src="assets/toc.js"></script>
   <script src="assets/search-index.js"></script>

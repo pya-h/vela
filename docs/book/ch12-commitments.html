@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dawn" data-font="sans" data-width="normal">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Structured Concurrency with Commitments — The Vela Book</title>
+  <meta name="description" content="Colorless rush and Commitment[T], Plan B recovery, racing in select, .poll(), .cancel(), and cancelled().">
+  <link rel="stylesheet" href="assets/book.css">
+  <script>
+    try {
+      var t = localStorage.getItem("vela-book-theme");
+      if (t) document.documentElement.dataset.theme = t;
+      var f = localStorage.getItem("vela-book-font");
+      if (f) document.documentElement.dataset.font = f;
+      var w = localStorage.getItem("vela-book-width");
+      if (w) document.documentElement.dataset.width = w;
+    } catch (e) {}
+  </script>
+</head>
+<body data-page="ch12-commitments.html">
+  <div class="read-progress" id="read-progress" aria-hidden="true"></div>
+  <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
+
+  <div class="book-shell">
+    <aside class="sidebar" aria-label="Table of contents">
+      <div class="sidebar-brand">
+        <a class="brand-link" href="index.html">
+          <span class="brand-mark"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v14"/><path d="M12 3c4 4 6 8 6 12H12"/><path d="M4 17h16l-2 4H6l-2-4Z"/></svg></span>
+          <span>The Vela Book</span>
+        </a>
+        <div class="progress-ring-wrap" title="Reading progress">
+          <svg class="progress-ring" viewBox="0 0 24 24" aria-hidden="true">
+            <circle class="progress-ring-track" cx="12" cy="12" r="9"/>
+            <circle class="progress-ring-fill" id="progress-ring-fill" cx="12" cy="12" r="9"/>
+          </svg>
+          <span id="progress-ring-text">0/24</span>
+        </div>
+      </div>
+
+      <div class="sidebar-filter">
+        <input id="sidebar-filter-input" type="search" placeholder="Filter chapters…" aria-label="Filter chapters">
+      </div>
+
+      <nav class="sidebar-nav" id="sidebar-nav"></nav>
+
+      <div class="sidebar-footer">
+        <a href="../vela.html">← All Vela Docs</a>
+        <span class="ver-pill">v0.1.6</span>
+      </div>
+    </aside>
+
+    <div class="main-col">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button type="button" class="icon-btn" id="sidebar-toggle" aria-label="Toggle sidebar" title="Toggle sidebar (S)"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
+          <div class="topbar-crumb"><span class="crumb-book">The Vela Book</span><span>›</span><strong>Structured Concurrency with Commitments</strong></div>
+        </div>
+
+        <div class="topbar-right">
+          <button type="button" class="search-trigger" data-open-search aria-label="Search the book">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            <span class="lbl">Search book…</span>
+            <kbd>/</kbd>
+          </button>
+
+          <div class="settings-wrap">
+            <button type="button" class="icon-btn" id="settings-toggle" aria-label="Reading settings" title="Theme & typography (T cycles theme)"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="3.5"/><path d="M12 3v2.5M12 18.5V21M4.2 7.5l2.2 1.3M17.6 15.2l2.2 1.3M4.2 16.5l2.2-1.3M17.6 8.8l2.2-1.3"/></svg></button>
+            <div class="settings-popover" id="settings-popover" role="dialog" aria-label="Reading preferences">
+              <div class="settings-group">
+                <span class="settings-label">Theme</span>
+                <div class="theme-grid">
+                  <button type="button" class="theme-swatch" data-set-theme="dawn"><span class="swatch-dot" style="background:#faf9f6"></span>Dawn</button>
+                  <button type="button" class="theme-swatch" data-set-theme="sail"><span class="swatch-dot" style="background:#0b1220"></span>Sail</button>
+                  <button type="button" class="theme-swatch" data-set-theme="parchment"><span class="swatch-dot" style="background:#f3ecdd"></span>Parchment</button>
+                  <button type="button" class="theme-swatch" data-set-theme="midnight"><span class="swatch-dot" style="background:#101114"></span>Midnight</button>
+                </div>
+              </div>
+              <div class="settings-group">
+                <span class="settings-label">Reading Font</span>
+                <div class="seg-row">
+                  <button type="button" class="seg-btn" data-set-font="sans">Sans</button>
+                  <button type="button" class="seg-btn" data-set-font="serif">Serif</button>
+                </div>
+              </div>
+              <div class="settings-group">
+                <span class="settings-label">Text Size</span>
+                <div class="seg-row tri">
+                  <button type="button" class="seg-btn" id="font-dec">A−</button>
+                  <span class="size-readout" id="size-readout">16.5px</span>
+                  <button type="button" class="seg-btn" id="font-inc">A+</button>
+                </div>
+              </div>
+              <div class="settings-group">
+                <span class="settings-label">Page Width</span>
+                <div class="seg-row">
+                  <button type="button" class="seg-btn" data-set-width="normal">Focused</button>
+                  <button type="button" class="seg-btn" data-set-width="wide">Wide</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <main class="content-grid">
+        <article class="article"><div class="chapter-eyebrow"><span>Part IV · Concurrency &amp; Reactivity</span><span class="chapter-meta" id="reading-time"></span></div><h1>12 · Structured Concurrency with Commitments</h1><p class="lead">Run tasks in parallel without async/await function coloring. Launch with rush, await with <<-, pipe results, and cancel losers automatically.</p>
+<h2 id="no-function-coloring">No Function Coloring!</h2>
+<p>
+  In many languages, adding concurrency splits your entire codebase into <em>sync</em> functions and
+  <em>async</em> functions. Vela skips function coloring completely: <strong>any</strong> normal
+  <code>task</code> can be launched concurrently with <code>rush</code>, returning a
+  <code>Commitment[T]</code> (or <code>Commitment[T ~ E]</code> if the task can fail).
+</p>
+
+<div class="code-card" data-verify="run" data-file="commitments_demo.vela" data-expected="b failed: negative bonus
+totals: 100, 1"><div class="code-header"><span class="code-title"><span class="code-dot" aria-hidden="true"></span>commitments_demo.vela</span><div class="code-actions"><span class="code-badge-verified" title="Compiled and tested with vela 0.1.6">✓ Verified</span><span class="code-lang">vela</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div></div><pre><code data-lang="vela">task compute(name: text, bonus: int) -&gt; int ~ text
+    when bonus &lt; 0
+        &lt;- fail "negative bonus"
+    fi
+    &lt;- name.len + bonus
+fi
+
+task times_ten(x: int) -&gt; int
+    &lt;- x * 10
+fi
+
+task main()
+    ; Run both concurrently!
+    fixed a = rush compute("alpha", 5)
+    fixed b = rush compute("beta", -1)
+
+    ; Await + pipe + Plan B error handling
+    fixed total_a = &lt;&lt;- a |&gt; times_ten() { failure e
+        show("a failed: ", e)
+        0
+    }
+    fixed total_b = &lt;&lt;- b { failure e
+        show("b failed: ", e)
+        1
+    }
+    show("totals: ", total_a, ", ", total_b)
+fi</code></pre><details class="code-output"><summary>Expected output</summary><pre><code>b failed: negative bonus
+totals: 100, 1</code></pre></details></div>
+
+<aside class="callout callout-why"><div class="callout-title"><span aria-hidden="true">◆</span> Structured by default</div><p>A <code>Commitment</code> belongs to the scope where you created it. When a block exits early, still-running commitments don't leak into the background — Vela cancels and joins them cleanly, preventing zombie tasks.</p></aside>
+
+<h2 id="racing-commitments-in-select">Racing Commitments in select</h2>
+<p>
+  You can race commitments right alongside channels inside <code>select</code>. The moment one arm
+  wins, Vela <strong>automatically requests cancellation</strong> on the losing commitment arms:
+</p>
+
+<div class="code-card" data-verify="run" data-file="race_commitments.vela" data-expected="winner: mirror"><div class="code-header"><span class="code-title"><span class="code-dot" aria-hidden="true"></span>race_commitments.vela</span><div class="code-actions"><span class="code-badge-verified" title="Compiled and tested with vela 0.1.6">✓ Verified</span><span class="code-lang">vela</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div></div><pre><code data-lang="vela">task wait_gate(gate: Chan[int], label: text) -&gt; text
+    &lt;&lt;- gate
+    &lt;- label
+fi
+
+task fast(label: text) -&gt; text
+    &lt;- label
+fi
+
+task main()
+    fixed gate = chan_new&lt;int&gt;(1)
+    fixed slow = rush wait_gate(gate, "primary")
+    fixed quick = rush fast("mirror")
+
+    fixed winner = select
+        case res &lt;&lt;- slow = res
+        case res &lt;&lt;- quick = res
+    fi
+    show("winner: ", winner)
+    1 -&gt;&gt; gate
+    gate.close()
+fi</code></pre><details class="code-output"><summary>Expected output</summary><pre><code>winner: mirror</code></pre></details></div>
+
+<h2 id="polling-cooperative-cancellation">Polling &amp; Cooperative Cancellation</h2>
+<p>
+  Inside a GUI event loop or long-running worker, you don't want to block waiting for a commitment:
+</p>
+<ul>
+  <li><code>job.poll()</code> returns <code>maybe T</code> immediately (<code>none</code> while still running).</li>
+  <li><code>job.cancel()</code> asks the background task to stop cooperatively.</li>
+  <li>Inside the worker, call <code>cancelled()</code> periodically to exit early and clean up.</li>
+</ul>
+
+<div class="code-card" data-verify="run" data-file="cancel_demo.vela" data-expected="still running
+stopped cleanly: true"><div class="code-header"><span class="code-title"><span class="code-dot" aria-hidden="true"></span>cancel_demo.vela</span><div class="code-actions"><span class="code-badge-verified" title="Compiled and tested with vela 0.1.6">✓ Verified</span><span class="code-lang">vela</span><button type="button" class="copy-btn" aria-label="Copy code">Copy</button></div></div><pre><code data-lang="vela">task worker(started: Chan[int]) -&gt; int
+    1 -&gt;&gt; started
+    flex steps = 0
+    endless
+        when cancelled()
+            &lt;- steps
+        fi
+        steps++
+    fi
+    &lt;- steps
+fi
+
+task main()
+    fixed started = chan_new&lt;int&gt;(1)
+    fixed job = rush worker(started)
+    &lt;&lt;- started
+    when job.poll() is none
+        show("still running")
+    fi
+    job.cancel()
+    fixed final_steps = &lt;&lt;- job
+    show("stopped cleanly: ", final_steps &gt;= 0)
+    started.close()
+fi</code></pre><details class="code-output"><summary>Expected output</summary><pre><code>still running
+stopped cleanly: true</code></pre></details></div>
+
+<aside class="callout callout-tip"><div class="callout-title"><span aria-hidden="true">✦</span> Returning allocated data from rush</div><p>When a rushed task takes a region parameter (like <code>rush Client.fetch(url, r1)</code>), Vela splices the worker's newly allocated memory straight into <code>r1</code> in O(1) when you await it — zero deep copying required!</p></aside>
+
+<div class="checkpoint"><div class="checkpoint-head">Checkpoint</div><p>When should you prefer <code>job.poll()</code> over <code>&lt;&lt;- job</code>?</p><details><summary>Reveal answer</summary><div class="checkpoint-answer">Whenever the caller must stay responsive — like inside a GUI render loop or game tick — so you can keep drawing frames until <code>job.poll()</code> returns a value.</div></details></div>
+<div class="chapter-complete-bar"><span>Finished reading this chapter? Track your progress locally.</span><button type="button" id="mark-complete-btn" class="complete-btn">Mark chapter complete</button></div><nav class="chapter-pager" aria-label="Chapter navigation"><a class="pager-card prev" href="ch11-channels-and-ownership.html"><span class="pager-dir">← Previous</span><span class="pager-title">11. Channels, Ownership &amp; Select</span></a><a class="pager-card next" href="ch13-actors.html"><span class="pager-dir">Next →</span><span class="pager-title">13. Actors &amp; Isolated State</span></a></nav></article>
+        <aside class="outline" aria-label="On this page"><div class="outline-title">On this page</div><ul id="outline-list"></ul></aside>
+      </main>
+
+      <footer class="book-footer">
+        The Vela Programming Language · v0.1.6 ·
+        <a href="../vela.html">Language Reference</a> ·
+        <a href="../std.html">Stdlib Docs</a> ·
+        <a href="../ide.html">Vela Studio</a> ·
+        <a href="index.html">Book Cover</a>
+        <div style="margin-top:0.25rem;font-size:0.74rem;opacity:0.8">Shortcuts: <kbd>/</kbd> search · <kbd>←</kbd>/<kbd>→</kbd> prev/next · <kbd>T</kbd> theme · <kbd>S</kbd> sidebar</div>
+      </footer>
+    </div>
+  </div>
+
+  <div class="search-modal" id="search-modal" role="dialog" aria-modal="true" aria-label="Search the Vela Book">
+    <div class="search-dialog">
+      <div class="search-input-row">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input id="search-input" type="search" placeholder="Search chapters, syntax, regions, channels, web, gui…" autocomplete="off">
+        <button type="button" class="icon-btn" onclick="document.getElementById('search-modal').classList.remove('open')" aria-label="Close search">Esc</button>
+      </div>
+      <div class="search-results" id="search-results"></div>
+      <div class="search-foot">
+        <span><kbd>↑</kbd><kbd>↓</kbd> navigate · <kbd>Enter</kbd> open</span>
+        <span>Offline instant search</span>
+      </div>
+    </div>
+  </div>
+
+  <button type="button" class="back-to-top" id="back-to-top" aria-label="Back to top" title="Back to top">↑</button>
+
+  <script src="assets/toc.js"></script>
+  <script src="assets/search-index.js"></script>
+  <script src="assets/book.js"></script>
+</body>
+</html>

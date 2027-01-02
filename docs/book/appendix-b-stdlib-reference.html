@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Coming from Rust, Go, Python &amp; C — The Vela Book</title>
-  <meta name="description" content="Side-by-side mental-model cheat sheet for Rust, Go, Python, and C developers.">
+  <title>Standard Library Reference Map — The Vela Book</title>
+  <meta name="description" content="Overview of all 13 Vela standard library modules in std/.">
   <link rel="stylesheet" href="assets/book.css">
   <script>
     try {
@@ -17,7 +17,7 @@
     } catch (e) {}
   </script>
 </head>
-<body data-page="appendix-c-coming-from-other-languages.html">
+<body data-page="appendix-b-stdlib-reference.html">
   <div class="read-progress" id="read-progress" aria-hidden="true"></div>
   <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
 
@@ -33,7 +33,7 @@
             <circle class="progress-ring-track" cx="12" cy="12" r="9"/>
             <circle class="progress-ring-fill" id="progress-ring-fill" cx="12" cy="12" r="9"/>
           </svg>
-          <span id="progress-ring-text">0/23</span>
+          <span id="progress-ring-text">0/24</span>
         </div>
       </div>
 
@@ -53,7 +53,7 @@
       <header class="topbar">
         <div class="topbar-left">
           <button type="button" class="icon-btn" id="sidebar-toggle" aria-label="Toggle sidebar" title="Toggle sidebar (S)"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button>
-          <div class="topbar-crumb"><span class="crumb-book">The Vela Book</span><span>›</span><strong>Coming from Rust, Go, Python &amp; C</strong></div>
+          <div class="topbar-crumb"><span class="crumb-book">The Vela Book</span><span>›</span><strong>Standard Library Reference Map</strong></div>
         </div>
 
         <div class="topbar-right">
@@ -103,18 +103,12 @@
       </header>
 
       <main class="content-grid">
-        <article class="article"><div class="chapter-eyebrow"><span>Appendices</span><span class="chapter-meta" id="reading-time"></span></div><h1>C · Coming from Rust, Go, Python &amp; C</h1><p class="lead">Translate your existing programming instincts into idiomatic Vela in five minutes.</p>
-<h2 id="quick-translation-table">Quick Translation Table</h2>
-<div class="table-wrap"><table><thead><tr><th>Concept</th><th>Rust</th><th>Go</th><th>Python</th><th>Vela</th></tr></thead><tbody><tr><td>Immutable binding</td><td><code>let x = 1;</code></td><td><code>const</code> / convention</td><td>convention</td><td><code>fixed x = 1</code></td></tr><tr><td>Mutable binding</td><td><code>let mut x = 1;</code></td><td><code>x := 1</code></td><td><code>x = 1</code></td><td><code>flex x = 1</code></td></tr><tr><td>Function</td><td><code>fn f(a: i64) -&gt; i64</code></td><td><code>func f(a int) int</code></td><td><code>def f(a):</code></td><td><code>task f(a: int) -&gt; int</code></td></tr><tr><td>Struct / Sum type</td><td><code>struct</code> / <code>enum</code></td><td><code>struct</code> / interface</td><td><code>dataclass</code> / <code>Union</code></td><td><code>shape</code> / <code>kind</code></td></tr><tr><td>Interface / Trait</td><td><code>trait</code></td><td><code>interface</code></td><td><code>Protocol</code></td><td><code>pattern</code></td></tr><tr><td>Optional</td><td><code>Option&lt;T&gt;</code></td><td><code>*T</code> / <code>(T, bool)</code></td><td><code>Optional[T]</code></td><td><code>maybe T</code> (<code>none</code>)</td></tr><tr><td>Errors</td><td><code>Result&lt;T, E&gt;</code> + <code>?</code></td><td><code>(T, error)</code></td><td><code>try / except</code></td><td><code>T ~ E</code> + <code>!</code> / Plan B</td></tr><tr><td>Memory cleanup</td><td>RAII + Borrow Checker</td><td>Garbage Collector</td><td>Refcount + GC</td><td>Lexical <code>region</code> arenas</td></tr><tr><td>Async / Spawn</td><td><code>async</code> / <code>tokio::spawn</code></td><td><code>go fn()</code></td><td><code>asyncio</code></td><td><code>rush task()</code> (colorless!)</td></tr><tr><td>Channel</td><td><code>mpsc::channel</code></td><td><code>make(chan T, n)</code></td><td><code>queue.Queue</code></td><td><code>chan_new&lt;T&gt;(n)</code> / <code>own</code></td></tr><tr><td>Block end</td><td><code>}</code></td><td><code>}</code></td><td>indentation</td><td><code>fi</code></td></tr></tbody></table></div>
+        <article class="article"><div class="chapter-eyebrow"><span>Appendices</span><span class="chapter-meta" id="reading-time"></span></div><h1>B · Standard Library Reference Map</h1><p class="lead">Every module bundled inside std/ so you know what ships with Vela out of the box.</p>
+<h2 id="all-13-built-in-modules">All 13 Built-In Modules</h2>
+<div class="table-wrap"><table><thead><tr><th>Module</th><th>Key Types &amp; Tasks</th><th>Primary Use</th></tr></thead><tbody><tr><td><code>std/collections</code></td><td><code>map</code>, <code>filter</code>, <code>fold</code>, <code>zip</code>, <code>enumerate</code>, <code>take</code>, <code>skip</code>, <code>find</code>, <code>all</code>, <code>any</code>, <code>sort</code>, <code>sort_by</code>, <code>reverse</code>, <code>binary_search</code>, <code>contains</code>, <code>index_of</code></td><td>Lazy iterators &amp; slice algorithms</td></tr><tr><td><code>std/files</code></td><td><code>File</code>, <code>FileMode</code>, <code>FileState</code>, <code>FileError</code></td><td>Region-scoped disk file I/O</td></tr><tr><td><code>std/gui</code></td><td><code>Window</code>, <code>Canvas</code>, <code>GuiEvent</code>, <code>Point</code>, <code>Size</code>, <code>Rect</code>, <code>Color</code>, <code>Style</code>, <code>Button</code>, <code>Label</code>, <code>TextBox</code>, <code>ListBox</code>, <code>CheckBox</code>, <code>ProgressBar</code>, <code>ImageView</code>, <code>MessageBox</code>, <code>InputBox</code>, <code>VBox</code>, <code>HBox</code>, <code>is_interactive</code></td><td>Software 2D desktop GUIs &amp; headless testing</td></tr><tr><td><code>std/int512</code></td><td><code>Int512</code>, <code>zero512</code>, <code>int512</code>, <code>int512_from_uint64</code>, <code>int512_parse</code></td><td>Exact 512-bit signed integers</td></tr><tr><td><code>std/json</code></td><td><code>Json</code> (incl. <code>BigInt</code>), <code>JsonError</code>, <code>parse</code>, <code>stringify</code>, <code>to_json</code>, <code>json_of</code></td><td>JSON parsing &amp; serialization</td></tr><tr><td><code>std/loops</code></td><td><code>LoopResult&lt;B, M&gt;</code></td><td>Outcomes for value-producing loops</td></tr><tr><td><code>std/math</code></td><td><code>#P</code>, <code>#TAU</code>, <code>#e</code>, <code>sqrt</code>, <code>pow</code>, <code>hypot</code>, <code>sin</code>, <code>cos</code>, <code>tan</code>, <code>exp</code>, <code>log</code>, <code>floor</code>, <code>ceil</code>, <code>round</code>, <code>fabs</code>, <code>abs</code>, <code>sign</code>, <code>min</code>, <code>max</code>, <code>clamp</code>, <code>is_nan</code>, <code>is_inf</code>, <code>is_finite</code></td><td>Math constants &amp; numeric utilities</td></tr><tr><td><code>std/random</code></td><td><code>Rng</code>, <code>random_int</code>, <code>random_float</code>, <code>random_bool</code>, <code>shuffle</code>, <code>choice</code></td><td>Random generation &amp; shuffling</td></tr><tr><td><code>std/sync</code></td><td><code>channel&lt;T&gt;(capacity)</code> (wraps <code>chan_new</code>)</td><td>Channel convenience helper</td></tr><tr><td><code>std/sys</code></td><td><code>args</code>, <code>cwd</code>, <code>flag</code>, <code>env</code>, <code>os_env</code>, <code>env_parsed</code>, <code>envs&lt;T&gt;</code>, <code>os_envs&lt;T&gt;</code>, <code>exit</code>, <code>EnvNameCastModes</code></td><td>CLI flags, env vars &amp; <code>.env</code> loading</td></tr><tr><td><code>std/time</code></td><td><code>Duration</code>, <code>now_ms</code>, <code>now_unix</code>, <code>monotonic_ns</code>, <code>monotonic_ms</code>, <code>sleep</code></td><td>Clocks &amp; sleeping</td></tr><tr><td><code>std/txt</code></td><td><code>starts_with</code>, <code>ends_with</code>, <code>contains</code>, <code>eq_ignore_case</code>, <code>find</code>, <code>rfind</code>, <code>trim</code>, <code>trim_start</code>, <code>trim_end</code>, <code>strip_prefix</code>, <code>strip_suffix</code>, <code>split</code>, <code>lines</code>, <code>replace</code>, <code>join</code>, <code>repeat</code>, <code>to_lower</code>, <code>to_upper</code>, <code>is_digit</code>, <code>is_alpha</code>, <code>is_alnum</code>, <code>is_space</code></td><td>UTF-8 text helpers</td></tr><tr><td><code>std/web</code></td><td><code>Server</code>, <code>Router</code>, <code>Request</code>, <code>Response</code>, <code>Client</code>, <code>fetch</code>, <code>WebSocket</code>, <code>sse</code>, <code>stream</code>, <code>serve</code>, <code>serve_concurrent</code>, <code>serve_files</code>, <code>RpcServer</code>, <code>JsonRpcConn</code>, <code>WebError</code></td><td>HTTP/1.1, WebSockets, SSE, static files, JSON-RPC</td></tr></tbody></table></div>
 
-<h2 id="key-mindset-shifts">Key Mindset Shifts</h2>
-<ul>
-  <li><strong>From Rust:</strong> Instead of per-value lifetimes, group allocations into lexical <code>region</code> blocks. Keep <code>fixed</code> deep immutability, use <code>!</code> instead of <code>?</code>, and enjoy colorless <code>rush</code>!</li>
-  <li><strong>From Go:</strong> You keep crisp channels, <code>select</code>, and simple syntax — while gaining zero GC, sum types (<code>kind</code>), exhaustive <code>match</code>, and tiny ~14–98 KB binaries.</li>
-  <li><strong>From Python:</strong> Decorators (<code>$get</code>), readable words (<code>and</code>, <code>or</code>, <code>not</code>), and <code>std/json</code> / <code>std/web</code> feel instantly familiar — backed by static types and native speed.</li>
-  <li><strong>From C:</strong> You keep stack-first layout and predictable C11 performance — while dropping <code>malloc</code>/<code>free</code>, null pointers, buffer guesswork, and manual mutex ordering.</li>
-</ul>
-<div class="chapter-complete-bar"><span>Finished reading this chapter? Track your progress locally.</span><button type="button" id="mark-complete-btn" class="complete-btn">Mark chapter complete</button></div><nav class="chapter-pager" aria-label="Chapter navigation"><a class="pager-card prev" href="appendix-b-stdlib-reference.html"><span class="pager-dir">← Previous</span><span class="pager-title">B. Standard Library Reference Map</span></a></nav></article>
+<aside class="callout callout-note"><div class="callout-title"><span aria-hidden="true">ℹ</span> Explore the full API docs</div><p>For exhaustive method signatures and extra examples for each module, see the <a href="../std.html">Standard Library Reference</a>.</p></aside>
+<div class="chapter-complete-bar"><span>Finished reading this chapter? Track your progress locally.</span><button type="button" id="mark-complete-btn" class="complete-btn">Mark chapter complete</button></div><nav class="chapter-pager" aria-label="Chapter navigation"><a class="pager-card prev" href="appendix-a-keywords-and-operators.html"><span class="pager-dir">← Previous</span><span class="pager-title">A. Keywords, Modifiers &amp; Operators</span></a><a class="pager-card next" href="appendix-c-coming-from-other-languages.html"><span class="pager-dir">Next →</span><span class="pager-title">C. Coming from Rust, Go, Python &amp; C</span></a></nav></article>
         <aside class="outline" aria-label="On this page"><div class="outline-title">On this page</div><ul id="outline-list"></ul></aside>
       </main>
 
@@ -143,6 +137,8 @@
       </div>
     </div>
   </div>
+
+  <button type="button" class="back-to-top" id="back-to-top" aria-label="Back to top" title="Back to top">↑</button>
 
   <script src="assets/toc.js"></script>
   <script src="assets/search-index.js"></script>

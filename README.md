@@ -25,6 +25,12 @@ Vela avoids the overhead of garbage collection runtimes, reference-counting cycl
 
 ---
 
+## The Vela Book
+
+New to Vela? Start with **[The Vela Book](https://pya-h.github.io/vela/book)**, a complete, interactive guide modeled after *The Rust Programming Language*. Across 21 guided chapters and 3 quick-reference appendices, it walks you from your first `show("Hello, Vela!")` through regions, collections, generics, concurrency (channels, commitments, actors, SafeBlocks, and events), CLI/JSON tools, `std/web`, and `std/gui`, with compiler-verified examples, instant offline search, progress tracking, and multiple reading themes.
+
+---
+
 ## A Taste of Vela
 
 ### REST API with Routing and Middleware (`std/web`)
